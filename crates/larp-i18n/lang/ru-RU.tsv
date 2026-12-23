@@ -1,0 +1,277 @@
+# VC Network — Русский (ru-RU)
+# One row a line: the English line <TAB> this language's line.
+# `\n` is a line break, `#` starts a comment. A row holding
+# `one|few|many` forms is a plural row; fill the forms this language uses.
+
+Vehicles	Транспорт
+Homes	Недвижимость
+Businesses	Бизнес
+Drugs	Наркотики
+Bribes	Взятки
+Guards	Охрана
+Cars	Автомобили
+Motorcycles & bicycles	Мотоциклы и велосипеды
+Trucks, vans & service	Грузовики, фургоны и спецтехника
+Boats	Катера и яхты
+Helicopters	Вертолёты
+Planes	Самолёты
+Other	Прочее
+Garages	Гаражи
+Empire	Империя
+Bodyguards	Телохранители
+Private Clients	Частные клиенты
+VC Network Private Clients. Discretion is included in the price.	VC Network, частные клиенты. Деликатность включена в цену.
+Sort	Сортировка
+By price	По цене
+A to Z	А–Я
+Price	Цена
+The full list	Полный список
+Every listing on one plain page	Всё на одной странице
+Nothing on offer here at present.	Сейчас ничего не продаётся.
+These are offered to business owners only. Buy a business first, and the operations show here.	Только для владельцев бизнеса. Сначала купите дело — операции появятся здесь.
+Press A to switch	Нажмите A, чтобы сменить
+Free	Бесплатно
+Game's price	Цена игры
+Prices are final. So is everything else.	Цены окончательные. Как и всё остальное.
+No photograph on file.	Фотографии нет.
+{0} of {1}	{0} из {1}
+1 listing	{0} объявление|{0} объявления|{0} объявлений
+{0} listings	{0} объявлений
+Listing {0} of {1} · {2}	Позиция {0} из {1} · {2}
+Back	Назад
+Phone	Телефон
+Previous owner	Прежний владелец
+Unavailable for comment	Отказался от комментариев
+Status	Статус
+On the payroll	В штате
+Buy	Купить
+Get it free	Получить бесплатно
+Owned	Куплено
+Yours	Ваше
+Yours x{0}	Ваше ×{0}
+Price at checkout	Цена при оформлении
+No charge	Без оплаты
+Inside	Внутри
+{0} listed. {1}	{0} позиция в продаже. {1}|{0} позиции в продаже. {1}|{0} позиций в продаже. {1}
+Vehicle and house shop	Транспорт и недвижимость
+free (where the game allows it)	бесплатно (если игра позволяет)
+the game's price	цена игры
+A again buys it	A ещё раз купит
+{0}: asked for.	{0}: запрошено.
+Up/Down move   A buy or change   B close	Вверх/Вниз выбор   A купить или сменить   B закрыть
+Your driver is discreet.	Ваш водитель молчалив.
+Clean papers, unclear history.	Документы чистые, история тёмная.
+Light, quick, forgettable.	Лёгкий, быстрый, неприметный.
+Nobody looks twice at a van.	На фургон никто не смотрит дважды.
+The sea keeps no records.	Море не ведёт записей.
+Airspace by arrangement.	Воздушное пространство по договорённости.
+Flight plans are optional.	План полёта — по желанию.
+Roller doors. No questions.	Роллеты. Без вопросов.
+The neighbours do not ask questions.	Соседи не задают вопросов.
+Every one of them legitimate.	Все до единого легальны.
+The less said, the better.	Чем меньше слов, тем лучше.
+They do not discuss their work.	Они не обсуждают работу.
+Strictly donations.	Строго пожертвования.
+Available on request.	По запросу.
+Vehicles you buy park in your garages. A home has its own map blip; hold Y at its door to go in.	Купленный транспорт стоит в ваших гаражах. У каждого дома есть метка на карте; удерживайте Y у двери, чтобы войти.
+Premises with steady takings. Hold Y at the door of one you own to collect them. Owning one opens the Drugs tab.	Помещения со стабильным доходом. Удерживайте Y у двери своего заведения, чтобы забрать выручку. Своё дело открывает вкладку «Наркотики».
+Operations make stock as game time passes. Load it at the door and sell it to a buyer.	Производства выпускают товар по игровому времени. Загрузите у двери и продайте покупателю.
+Arrangements with the police, paid by the job. Some prices depend on your wanted level or the distance to your map marker.	Договорённости с полицией, оплата по факту. Цена зависит от уровня розыска или расстояния до метки на карте.
+Armed people who follow you and fight anyone who attacks you. Up to three at a time.	Вооружённые люди, которые идут за вами и дают отпор любому нападающему. Не больше трёх одновременно.
+Buying {0}.	Покупка: {0}.
+Paid. Buying {0}.	Оплачено. Покупка: {0}.
+Paying {0} for {1}.	Плата {0} за {1}.
+Paying {0} for the {1}.	Плата {0} за {1}.
+Paying {0} for the {1} at {2}.	Плата {0} за {1} в {2}.
+Paying {0} for the {1} in {2}.	Плата {0} за {1} в {2}.
+Paying {0} for the {1} on your {2}.	Плата {0} за {1} на вашей {2}.
+Paying {0} for the cruise ship.	Плата {0} за круизное судно.
+The cruise ship is now yours, for {0}. She waits south of Fisher Island. Press Go aboard on this page to go to her.	Круизное судно ваше, за {0}. Оно ждёт южнее Фишер-Айленда. Нажмите «Подняться на борт» на этой странице.
+The {0} not bought. {1}	{0} не куплен. {1}
+The {0} not bought. {1}.	{0} не куплен. {1}.
+Bought the {0} for {1}.	{0} куплен за {1}.
+Bought the {0} for {1} for {2}. {3}	{0} куплен за {1} в {2}. {3}
+Added the {0} for free.	{0} добавлен бесплатно.
+{0} is now yours, for {1}.	{0} теперь ваш, за {1}.
+{0} is now yours, for {1}.{2}	{0} теперь ваш, за {1}.{2}
+{0} is now yours, for {1}. It earns {2} a day, up to {3}. Hold Y {4} to collect.	{0} теперь ваш, за {1}. Он приносит {2} в день, до {3}. Удерживайте Y {4}, чтобы забрать.
+{0} not bought. {1}	{0} не куплен. {1}
+{0} not bought. {1}{2}	{0} не куплен. {1}{2}
+{0} not bought: {1}. Nothing was taken.	{0} не куплен: {1}. Деньги не списаны.
+{0} not bought. The game refused the home.{1}	{0} не куплен. Игра отказала в доме.{1}
+You already own {0}.	{0} у вас уже есть.
+Guard {0} is not hired.	Охранник {0} не нанят.
+Hiring a {0} for {1}.	Наём: {0} за {1}.
+Not hired. You have {0} bodyguards, the most you can have.	Не нанят. У вас {0} телохранителей — это максимум.
+Not hired. {0}	Не нанят. {0}
+Not hired: {0}. Nothing was taken.	Не нанят: {0}. Деньги не списаны.
+Not bought. {0}	Не куплено. {0}
+Not bought: {0}. Nothing was taken.	Не куплено: {0}. Деньги не списаны.
+Not paid. {0}	Не оплачено. {0}
+Not paid: {0}. Nothing was taken.	Не оплачено: {0}. Деньги не списаны.
+Parking lot. {0}.	Парковка. {0}.
+Adding 50 bays. {0}.	Добавляем 50 мест. {0}.
+You own the parking lot: {0} of {1} bays used.	Парковка ваша: занято {0} из {1} мест.
+Your parking lot has {0} bays, the most it can have.	На вашей парковке {0} мест — это максимум.
+Buy {0} first.	Сначала купите {0}.
+{0}: {1}.	{0}: {1}.
+{0} {1} for your {2} for {3}.{4}	{0} {1} для вашей {2} за {3}.{4}
+Enter	Войти
+Leave	Выйти
+Collect takings	Забрать выручку
+Stash cash	Спрятать деньги
+Take cash	Взять деньги
+Sleep and save	Поспать и сохраниться
+Sleep	Поспать
+Shower	В душ
+Tidy up	Привести себя в порядок
+Work out	Потренироваться
+Eat	Поесть
+Have a coffee	Выпить кофе
+Have a drink	Выпить
+Have a meal	Поесть
+Get ready	Собраться
+Go ashore	На берег
+Go below	Вниз
+Go to your terrace	На террасу
+Take the helm	Встать за штурвал
+Board the helicopter	В вертолёт
+Park this vehicle here	Оставить машину здесь
+Ride to your waypoint	Ехать к метке
+Up to your ship's deck	На палубу
+A private terrace on the sun deck: a king-size bed and a sofa under parasols, two sunbeds, a minibar and a hot tub.	A private terrace on the sun deck: a king-size bed and a sofa under parasols, two sunbeds, a minibar and a hot tub.
+A treadmill, a bench press and kettlebells on the sun deck. Press Y at a piece for the game's own exercise.	A treadmill, a bench press and kettlebells on the sun deck. Press Y at a piece for the game's own exercise.
+A bartender on the sun deck, a steward in the cabin corridor, a receptionist on deck 4 and a housekeeper on your terrace.	A bartender on the sun deck, a steward in the cabin corridor, a receptionist on deck 4 and a housekeeper on your terrace.
+A doorman, armed with a pistol. He follows you on foot, rides in your car and fights anyone who attacks you, without being asked.	A doorman, armed with a pistol. He follows you on foot, rides in your car and fights anyone who attacks you, without being asked.
+A security detail, armed with a submachine gun, with half again a doorman's health. He follows you, rides in your car and fights anyone who attacks you.	A security detail, armed with a submachine gun, with half again a doorman's health. He follows you, rides in your car and fights anyone who attacks you.
+A private contractor, armed with a carbine rifle, with two and a half times a doorman's health. He follows you, rides in your car and fights anyone who attacks you.	A private contractor, armed with a carbine rifle, with two and a half times a doorman's health. He follows you, rides in your car and fights anyone who attacks you.
+A fridge with food in it. Hold Y at it to eat: {meal} pass and your health fills up.	A fridge with food in it. Hold Y at it to eat: {meal} pass and your health fills up.
+A shower. Hold Y in it to get clean: {shower} pass.	A shower. Hold Y in it to get clean: {shower} pass.
+A 35 lb kettlebell. Press Y at it for the game's kettlebell swings.	A 35 lb kettlebell. Press Y at it for the game's kettlebell swings.
+A 53 lb kettlebell beside the first. Press Y at it for heavier swings.	A 53 lb kettlebell beside the first. Press Y at it for heavier swings.
+A treadmill. Press Y at it to run.	A treadmill. Press Y at it to run.
+A weight bench with a barbell. Press Y at it to bench press.	A weight bench with a barbell. Press Y at it to bench press.
+The gym's WORK BAR machine, with the game's own menu.	The gym's WORK BAR machine, with the game's own menu.
+A wardrobe for the bedroom.	A wardrobe for the bedroom.
+Rugs and plants for the rooms. No charge.	Rugs and plants for the rooms. No charge.
+A five-level steel shelf in the corner. Clears the boxes and loose toolboxes.	A five-level steel shelf in the corner. Clears the boxes and loose toolboxes.
+A red tool cabinet with a socket set, a tool board with hand tools, and a trolley jack.	A red tool cabinet with a socket set, a tool board with hand tools, and a trolley jack.
+A vice and a bench grinder on the workbench.	A vice and a bench grinder on the workbench.
+A housekeeper, on hand whenever you are home. Hold Y beside her for a meal: {meal} pass and your health fills up.	A housekeeper, on hand whenever you are home. Hold Y beside her for a meal: {meal} pass and your health fills up.
+A cook, in the kitchen whenever you are home. Hold Y beside him for a meal: {meal} pass and your health fills up.	A cook, in the kitchen whenever you are home. Hold Y beside him for a meal: {meal} pass and your health fills up.
+Hold Y beside him in the gym for a meal and a clean-up. In {meal}, your health and stamina fill up and he reports takings awaiting collection.	Hold Y beside him in the gym for a meal and a clean-up. In {meal}, your health and stamina fill up and he reports takings awaiting collection.
+A poster above the shelf corner. No charge.	A poster above the shelf corner. No charge.
+Room service, brought by a housekeeper while you are in. Hold Y beside her for a meal: {meal} pass and your health fills up.	Room service, brought by a housekeeper while you are in. Hold Y beside her for a meal: {meal} pass and your health fills up.
+A motor yacht, 28 m long, with decks you can walk on. Open My Vehicles on the phone and choose Request: it waits at the nearest berth, and you with it. Once it is yours, a crew and deck furniture can be bought from this page.	A motor yacht, 28 m long, with decks you can walk on. Open My Vehicles on the phone and choose Request: it waits at the nearest berth, and you with it. Once it is yours, a crew and deck furniture can be bought from this page.
+A motor yacht, 26 m long, with a flybridge and decks you can walk on. Open My Vehicles on the phone and choose Request: it waits at the nearest berth, and you with it. Once it is yours, a crew and deck furniture can be bought from this page.	A motor yacht, 26 m long, with a flybridge and decks you can walk on. Open My Vehicles on the phone and choose Request: it waits at the nearest berth, and you with it. Once it is yours, a crew and deck furniture can be bought from this page.
+A deckhand on the after deck, aboard whenever you are near the yacht, at sea too.	A deckhand on the after deck, aboard whenever you are near the yacht, at sea too.
+A bartender at the lounge. He pours and does not listen. Hold Y beside him for a drink: {meal} pass and your health fills up.	A bartender at the lounge. He pours and does not listen. Hold Y beside him for a drink: {meal} pass and your health fills up.
+A steward on the after deck, aboard whenever you are near the yacht, at sea too.	A steward on the after deck, aboard whenever you are near the yacht, at sea too.
+Sunbeds for the decks.	Sunbeds for the decks.
+A dining table on the after deck.	A dining table on the after deck.
+A low table for the lounge seats.	A low table for the lounge seats.
+Pay {0}	Заплатить {0}
+Buy {0}	Купить {0}
+Hire {0}	Нанять {0}
+Dismiss guard {0}	Уволить охранника {0}
+Time left: {0}:{1}.	Осталось: {0}:{1}.
+Takings waiting: {0}.	Выручка ждёт: {0}.
+at its door	у двери
+at the bar inside	у стойки внутри
+not enough money	не хватает денег
+the game did not answer	игра не ответила
+the game refused the payment	игра отклонила платёж
+You can make it private from this page once you own it.	Сделав её своей, вы сможете сделать её закрытой на этой странице.
+You already own {0}. Hold Y {1} to collect its takings.	{0} у вас уже есть. Удерживайте Y {1}, чтобы забрать выручку.
+{0} is now yours, at no charge. It earns {1} a day, up to {2}. Hold Y {3} to collect.	{0} теперь ваш, бесплатно. Он приносит {1} в день, до {2}. Удерживайте Y {3}, чтобы забрать.
+A {0}. Earns {1} per day and pays for itself in {2} days. Takings wait for up to {3}; hold Y {4} to collect them.{5}	{0}. Приносит {1} в день и окупается за {2} дн. Выручка ждёт до {3}; удерживайте Y {4}, чтобы забрать её.{5}
+Hold Y {0} to collect them.	Удерживайте Y {0}, чтобы забрать их.
+A home with its own map blip. Hold Y at its door to go in.	Дом со своей меткой на карте. Удерживайте Y у двери, чтобы войти.
+A garage with its own map blip and roller door. Vehicles you buy park in your garages.	Гараж со своей меткой на карте и роллетной дверью. Купленные машины стоят в ваших гаражах.
+bar	бар
+car tuning shop	тюнинг-ателье
+car wash	автомойка
+coffee shop	кофейня
+nightclub	ночной клуб
+strip club	стрип-клуб
+1 day	1 день
+{0} days	{0} день|{0} дня|{0} дней
+Wanted level: none.	Розыск: нет.
+Wanted level: 1 star.	Розыск: 1 звезда.
+Wanted level: {0} stars.	Розыск: {0} звезды|{0} звезды|{0} звёзд
+To your marker: {0}.	До вашей метки: {0}.
+You are on the promenade.	You are on the promenade.
+You are on the deck 4 lobby.	You are on the deck 4 lobby.
+You are on the cabin corridor.	You are on the cabin corridor.
+You are {0}.	You are {0}.
+in the cabin corridor	in the cabin corridor
+on deck 4	on deck 4
+on the helipad	on the helipad
+on the stairs deck	on the stairs deck
+on the sun deck	on the sun deck
+Its lifts go up to the top deck.	Its lifts go up to the top deck.
+The captain sets course: {0}.	The captain sets course: {0}.
+We have arrived: {0}.	We have arrived: {0}.
+Your {0} is here.	Your {0} is here.
+Your {0} is at {1}.	Your {0} is at {1}.
+Not now: {0}.	Not now: {0}.
+A harbour pilot takes her in.	A harbour pilot takes her in.
+A harbour pilot takes her out.	A harbour pilot takes her out.
+Press Y to stop and go back on deck.	Press Y to stop and go back on deck.
+The captain cannot go on this way. The ship has stopped.	The captain cannot go on this way. The ship has stopped.
+The captain stopped the ship. Choose a destination again to sail without walking.	The captain stopped the ship. Choose a destination again to sail without walking.
+The lift did not come. Try again.	The lift did not come. Try again.
+The lift is unavailable.	The lift is unavailable.
+You are on the Dalton Island jetties. Your cruise ship waits where you left her.	You are on the Dalton Island jetties. Your cruise ship waits where you left her.
+You are on the top deck of your cruise ship.	You are on the top deck of your cruise ship.
+You are on the top deck of your cruise ship. Hold Y here to take the helm.	You are on the top deck of your cruise ship. Hold Y here to take the helm.
+You left your cruise ship. She waits where you left her.	You left your cruise ship. She waits where you left her.
+Hold Y   Lift to the promenade	Hold Y   Lift to the promenade
+Hold Y   Lift to the deck 4 lobby	Hold Y   Lift to the deck 4 lobby
+Hold Y   Lift to the cabin corridor	Hold Y   Lift to the cabin corridor
+Lift	Lift
+My Vehicles	Мой транспорт
+Active	Активно
+Loading	Загрузка
+Payment pending	Ожидание оплаты
+Close	Закрыть
+Edit furniture	Изменить мебель
+Confirm purchase	Подтвердить покупку
+Set waypoint	Поставить метку
+Request	Вызвать
+Request aircraft	Вызвать самолёт
+Go aboard	На борт
+Recovery address	Адрес эвакуации
+for {0}	за {0}
+at no charge	бесплатно
+Welcome back, Chairman.	С возвращением, председатель.
+Up/Down move   A / Enter select   B / R / Backspace close	↑/↓ Выбор   A / Enter Принять   B / R / Backspace Закрыть
+Your businesses paid {0} into BuckMe.	Ваши предприятия перевели {0} в BuckMe.
+{0} is now yours, {1}. It pays {2} a day into BuckMe. Hold Y {3} to collect early.	Теперь {0} у вас, {1}. Каждый день в BuckMe поступает {2}. Удерживайте Y {3}, чтобы забрать деньги раньше.
+Back to collection	К коллекции
+Retrieve from storage	Забрать со склада
+Move my piece	Переместить предмет
+Preview another	Посмотреть другой
+Preview in room	Посмотреть в комнате
+Make room	Освободить место
+My furniture	Моя мебель
+Shop by department	Выбрать отдел
+Departments	Отделы
+Your home	Ваш дом
+{0} items	Товаров · {0}
+{0} owned	В наличии · {0}
+{0}  ·  {1} free slots	{0}  ·  Свободно мест · {1}
+Visit your home to preview and place items.	Дома можно примерить и расставить мебель.
+Open Pandakea inside a home you own.	Откройте Pandakea у себя дома.
+Store furniture to free space for a new piece.	Уберите мебель на склад, чтобы освободить место.
+Pay only when you confirm placement.	Оплата при подтверждении размещения.
+Room needed   ·   {0}	Нужно мест   ·   {0}
+{0}   ·   {1} bought   ·   {2} stored	{0}   ·   Куплено {1}   ·   На складе {2}
+1 slot	1 место
+{0} slots	Мест · {0}
+Base earnings are disabled.	Базовый доход отключён.
+Base earnings of {0} a day cover the price in {1}.	При доходе {0} в день срок окупаемости — {1}.
+The venue stays open to the public.	Заведение остаётся открытым для публики.
+A {0}. {1} The standard safe holds {2} of earnings. Each full game day pays into BuckMe. Hold Y {3} to collect early.{4}	{0}. {1} Обычный сейф вмещает доход за {2}. Каждые полные игровые сутки деньги поступают в BuckMe. Удерживайте Y {3}, чтобы забрать их раньше.{4}
+Buy VC Network outright? The sale is final. Press Back to cancel.	Купить VC Network целиком? Возврата нет. Для отмены нажмите «Назад».
+Pay once. At 35% health or less on foot, fresh damage calls four armed medics. Fly home or ride armored if landing is unsafe. Dispatch resets in 90 seconds.	Платите один раз. Если вы пешком и здоровья не больше 35%, новый урон вызовет четырёх вооружённых медиков. Домой доставят вертолётом, а при опасной посадке — броневиком. Перерыв 90 с.

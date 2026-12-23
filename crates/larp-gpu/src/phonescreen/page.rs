@@ -1,0 +1,1705 @@
+//! A page of the shop's phone app drawn into pixels, in the look of the
+//! title's own phone apps (phone-mod\PHONEAPP.md: a dark page, a header
+//! with a back mark and the title in the middle, rounded row cards, the
+//! chosen one ringed in white, round icon badges, dark price chips).
+//! Text is the system's Segoe UI through GDI (grey-scale smoothing); the
+//! icons are Segoe UI Symbol's; pictures are the catalogue's PNG files.
+//! Lengths are given for a screen 360 units wide and scaled to the
+//! target's width.
+
+use std::path::PathBuf;
+
+use super::text::{Font, Surface};
+
+#[path = "pandakea.rs"]
+mod pandakea;
+#[path = "alarm.rs"]
+mod alarm;
+pub use alarm::Alarm;
+#[path = "network.rs"]
+mod network;
+pub use network::{ACROSS, AppIcon, Network};
+#[path = "bank.rs"]
+mod bank;
+#[path = "radio.rs"]
+mod radio;
+pub use radio::{Radio, Tile};
+#[path = "chat.rs"]
+mod chat;
+pub use chat::{Bubble, Chat, ChatRow, Side};
+pub use bank::Bank;
+#[path = "shillow.rs"]
+mod shillow;
+pub use shillow::{Holding, Listing, Shillow, Sketch, Tone, View as ShillowView};
+
+/// The ids select illustrations without using translated names or prices.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Showroom {
+    Departments(Vec<u16>),
+    Products(Vec<u16>),
+    Item(u16),
+}
+
+/// Another mod's app: its name under the grid and its round icon, square
+/// RGBA rows of side `side`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestIcon {
+    pub name: String,
+    pub side: u32,
+    pub rgba: Vec<[u8; 4]>,
+}
+
+/// What a row is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    /// A card: icon, label, a second line, a value or a mark on the right.
+    Item,
+    /// A small heading between cards.
+    Header,
+    /// A card in the accent colour (the action of a detail page).
+    Button,
+    /// A card of text lines (what the item is, how it is paid).
+    Note,
+    /// A bar: the label, the value on the right (`value`), the bar filled
+    /// to `fill` (0..1) below them.
+    Bar,
+    /// Choices side by side: the names in `label`, a line each, the one in
+    /// force by its number in `fill`.
+    Chips,
+    /// A line of state, not selectable: the label and its value on the
+    /// right ("Equipment  Bought").
+    State,
+}
+
+/// A face beside a text: its side.
+const FACE: f32 = 78.0;
+
+/// One row of a page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub kind: RowKind,
+    /// A symbol (Segoe UI Symbol) in the row's badge.
+    pub icon: Option<char>,
+    pub label: String,
+    /// The second line.
+    pub detail: Option<String>,
+    /// Shown on the right (a price); a chevron when none and `more`.
+    pub value: Option<String>,
+    pub more: bool,
+    /// A chip beside the label ("Owned").
+    pub tag: Option<String>,
+    /// A button that does nothing now: drawn dimmed.
+    pub disabled: bool,
+    /// A bar's fill, 0..1.
+    pub fill: f32,
+    /// A photo shown small at the row's start (in place of the icon).
+    pub thumb: Option<PathBuf>,
+    /// A face in a ring, at the start of a card or beside a text.
+    pub face: Option<AppIcon>,
+}
+
+impl Row {
+    pub fn item(icon: Option<char>, label: impl Into<String>) -> Row {
+        Row { kind: RowKind::Item, icon, label: label.into(), detail: None, value: None, more: false, tag: None, disabled: false, fill: 0.0, thumb: None, face: None }
+    }
+
+    pub fn of(kind: RowKind, icon: Option<char>, label: impl Into<String>) -> Row {
+        Row { kind, ..Row::item(icon, label) }
+    }
+}
+
+/// A page: its title, its rows (all of them; the page scrolls to keep the
+/// chosen one in view), the chosen row, an optional picture above the
+/// rows, an optional notice, and a line at the bottom.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Page {
+    /// A whole picture given as it is (another mod's app).
+    pub raw: Option<std::sync::Arc<Vec<[u8; 4]>>>,
+    /// The other mod's tile on the home screen: its icon, its slot, and
+    /// whether the title's cursor is on it.
+    pub guest_icon: Option<std::sync::Arc<GuestIcon>>,
+    pub guest_slot: Option<u8>,
+    pub guest_selected: bool,
+    pub showroom: Option<Showroom>,
+    /// The bed's alarm (alarm.rs).
+    pub alarm: Option<Alarm>,
+    /// The network's own home, and Shillow (network.rs, shillow.rs).
+    pub network: Option<Network>,
+    pub shillow: Option<Shillow>,
+    pub bank: Option<Bank>,
+    /// The Radio app (radio.rs).
+    pub radio: Option<Radio>,
+    /// The Crew app's texts (chat.rs).
+    pub chat: Option<Chat>,
+    pub title: String,
+    pub back: bool,
+    pub rows: Vec<Row>,
+    pub chosen: Option<usize>,
+    pub picture: Option<PathBuf>,
+    /// A second picture, drawn under the rows (a home's inside).
+    pub picture2: Option<PathBuf>,
+    /// The picture's caption when the file cannot be read.
+    pub no_picture: Option<String>,
+    pub notice: Option<String>,
+    /// The notice reports a refusal: a marked border (its text says why).
+    pub notice_refused: bool,
+    pub footer: Option<String>,
+    /// The player's money, at the right of the header.
+    pub money: Option<String>,
+    /// Only the app's icon, in the home screen's empty place
+    /// ([`HOME_SLOT`]) with a "Y" badge: the title's home screen around it.
+    pub home_icon: bool,
+    /// Current row-major native slot. The unregistered icon uses HOME_SLOT.
+    pub home_slot: Option<u8>,
+    /// The home screen is Lucia's phone's, whose icons are taller
+    /// ([`home_icon`]).
+    pub lucia: bool,
+    /// The icon is the chosen one: the title's white ring around it, its
+    /// name in the label at the bottom, and the last app's ring taken away
+    /// (from a clean picture of the screen, `super::clean`).
+    pub home_selected: bool,
+    /// While our icon is the chosen one: the title's slot whose ring is
+    /// taken away (0..14 row by row; the title's cursor stays there).
+    pub ring_off: Option<u8>,
+    /// No "Y" mark on the icon (the d-pad reaches it).
+    pub no_badge: bool,
+    /// The ring around the chosen icon is the title's own (the shop is a
+    /// real app in its grid): only the label is ours.
+    pub game_ring: bool,
+    /// The PandaMart badge before the header's title.
+    pub title_mark: bool,
+    /// Only a strip at the top of the screen ([`BANNER_UNITS`] tall, over
+    /// the title's header): the title's own page stays below it.
+    pub banner: bool,
+    /// The small line under the title ("Listing 3 of 9 · Homes").
+    pub kicker: Option<String>,
+    /// What the back mark goes back to, beside it ("Homes"); none: the mark alone.
+    pub back_to: Option<String>,
+}
+
+/// The screen's width in units: every length below is in these (320 makes
+/// the text as large as the title's own apps' on the phone, run 221).
+const UNITS: f32 = 320.0;
+
+/// The banner's height in units.
+pub const BANNER_UNITS: f32 = 70.0;
+
+/// The home screen's empty place (row 4, column 3 of its 4 x 4 grid) on a
+/// 512 x 1024 screen: centre and radius of an app icon there, measured on
+/// run 220's dump of the home screen (look220 frame-8081-303): icons 80 px
+/// across, columns at x 100 / 206 / 310 / 416, rows at y 372 / 490 / 606 /
+/// 724.
+#[cfg(test)]
+pub const HOME_SLOT: (f32, f32, f32) = (310.0, 724.0, 40.0);
+/// The "Y" badge on the icon: centre offset and radius.
+const BADGE_AT: (f32, f32, f32) = (30.0, -30.0, 14.0);
+/// The label under the grid that names the chosen app (run 220's dump: a
+/// pill centred at 254, 882): the strip drawn anew with our app's name.
+pub const LABEL_BOX: [u32; 4] = [80, 844, 432, 922];
+/// The app's name in the label.
+pub const APP_NAME: &str = "VC Network";
+
+/// The app's round badge (network.rs `mark`). Drawn
+/// straight into RGBA `px` (w x h) at centre (cx, cy), radii (rx, ry), 4 x 4
+/// samples a pixel, over what is there.
+fn badge(px: &mut [[u8; 4]], w: u32, h: u32, (cx, cy): (f32, f32), (rx, ry): (f32, f32)) {
+    // One sample in badge units (the badge is the unit circle): its colour,
+    // or none outside the badge.
+    let shade = |u: f32, v: f32| (u * u + v * v <= 1.0).then(|| network::mark(u, v));
+    const S: usize = 4;
+    let (x0, x1) = ((cx - rx - 1.0).floor().max(0.0) as u32, ((cx + rx + 1.0).ceil() as u32).min(w.saturating_sub(1)));
+    let (y0, y1) = ((cy - ry - 1.0).floor().max(0.0) as u32, ((cy + ry + 1.0).ceil() as u32).min(h.saturating_sub(1)));
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (mut acc, mut n) = ([0f32; 3], 0usize);
+            for sy in 0..S {
+                for sx in 0..S {
+                    let fx = x as f32 + (sx as f32 + 0.5) / S as f32;
+                    let fy = y as f32 + (sy as f32 + 0.5) / S as f32;
+                    if let Some(c) = shade((fx - cx) / rx, (fy - cy) / ry) {
+                        (0..3).for_each(|i| acc[i] += c[i]);
+                        n += 1;
+                    }
+                }
+            }
+            if n == 0 {
+                continue;
+            }
+            let cover = n as f32 / (S * S) as f32;
+            let p = &mut px[(y * w + x) as usize];
+            // Straight alpha for the native phone picture. The existing
+            // opaque on-screen badge is composited over the page below.
+            if p[3] == 0 {
+                *p = [0, 0, 0, (255.0 * cover).round() as u8];
+                for i in 0..3 {
+                    p[i] = (acc[i] / n as f32).round() as u8;
+                }
+                continue;
+            }
+            for i in 0..3 {
+                let ours = acc[i] / n as f32;
+                p[i] = (ours * cover + f32::from(p[i]) * (1.0 - cover)).round() as u8;
+            }
+        }
+    }
+}
+
+/// The same badge as the standalone grid, with transparent corners for VISE.
+pub fn panda_icon_png() -> &'static [u8] {
+    static PNG: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PNG.get_or_init(|| {
+        const SIDE: u32 = 128;
+        let r = SIDE as f32 / 2.0;
+        let mut px = vec![[0; 4]; (SIDE * SIDE) as usize];
+        badge(&mut px, SIDE, SIDE, (r, r), (r, r));
+        super::png::encode(SIDE, SIDE, &px, true)
+    })
+}
+
+/// The centre of the title's home-screen slot `slot` (row by row, four to
+/// a row) on a 512 x 1024 screen: on Lucia's phone the rows are lower.
+pub fn slot_centre(slot: u8, lucia: bool) -> (f32, f32) {
+    const COLUMNS: [f32; 4] = [100.0, 206.0, 310.0, 416.0];
+    const ROWS: [f32; 4] = [372.0, 490.0, 606.0, 724.0];
+    const LUCIA_ROWS: [f32; 4] = [379.0, 497.5, 616.0, 734.0];
+    let rows = if lucia { LUCIA_ROWS } else { ROWS };
+    (COLUMNS[usize::from(slot % 4)], rows[usize::from(slot / 4).min(3)])
+}
+
+/// The icon's centre and its radii across and down: the title draws round
+/// icons taller than wide.
+fn home_icon(page: &Page, scale: f32) -> (f32, f32, f32, f32) {
+    slot_circle(page.home_slot.unwrap_or(14), page, scale)
+}
+
+fn slot_circle(slot: u8, page: &Page, scale: f32) -> (f32, f32, f32, f32) {
+    let (x, y) = slot_centre(slot, page.lucia);
+    // (Jason's phone: the player's screenshot of 2026-12-22, the title's
+    // icons 76 x 86 about a line 1.5 lower, its ring the same.)
+    let (down, rx, ry) = if page.lucia { (0.0, 39.0, 43.0) } else { (1.5, 39.0, 43.5) };
+    (x * scale, (y + down) * scale, rx * scale, ry * scale)
+}
+
+#[test]
+fn native_panda_icon_follows_the_actual_free_slot() {
+    let mut tile = Page { home_icon: true, home_slot: Some(14), no_badge: true, ..Page::default() };
+    assert_eq!(home_icon(&tile, 1.0), (HOME_SLOT.0, HOME_SLOT.1 + 1.5, 39.0, 43.5));
+    tile.home_slot = Some(15);
+    assert_eq!(home_icon(&tile, 1.0), (416.0, 725.5, 39.0, 43.5));
+    assert!(region(&tile, 512, 1024).iter().all(|rect| rect[0] > 350 && rect[2] <= 512));
+    // Lucia's phone: the whole of the title's taller icon is covered.
+    (tile.home_slot, tile.lucia) = (Some(12), true);
+    let boxes = region(&tile, 512, 1024);
+    assert_eq!((boxes[0][1], boxes[boxes.len() - 1][3]), (691, 777));
+    assert_eq!((boxes.iter().map(|b| b[0]).min(), boxes.iter().map(|b| b[2]).max()), (Some(61), Some(139)));
+}
+
+/// The other app's icon on its tile, smoothed, over what is there.
+fn paint_guest(px: &mut [[u8; 4]], w: u32, h: u32, page: &Page) {
+    let (Some(icon), Some(slot)) = (&page.guest_icon, page.guest_slot) else { return };
+    let side = icon.side as usize;
+    if side == 0 || icon.rgba.len() != side * side {
+        return;
+    }
+    let (cx, cy, rx, ry) = slot_circle(slot, page, w as f32 / 512.0);
+    const S: usize = 3;
+    for y in (cy - ry).floor().max(0.0) as u32..((cy + ry).ceil() as u32).min(h) {
+        for x in (cx - rx).floor().max(0.0) as u32..((cx + rx).ceil() as u32).min(w) {
+            let (mut sum, mut n) = ([0f32; 3], 0f32);
+            for k in 0..S * S {
+                let u = (x as f32 + ((k % S) as f32 + 0.5) / S as f32 - cx) / rx;
+                let v = (y as f32 + ((k / S) as f32 + 0.5) / S as f32 - cy) / ry;
+                if u * u + v * v > 1.0 {
+                    continue;
+                }
+                let at = |t: f32| (((t + 1.0) / 2.0 * side as f32) as usize).min(side - 1);
+                let p = icon.rgba[at(v) * side + at(u)];
+                for i in 0..3 {
+                    sum[i] += f32::from(p[i]);
+                }
+                n += 1.0;
+            }
+            if n > 0.0 {
+                let cover = n / (S * S) as f32;
+                let p = &mut px[(y * w + x) as usize];
+                for i in 0..3 {
+                    p[i] = (sum[i] / n * cover + f32::from(p[i]) * (1.0 - cover)).round() as u8;
+                }
+                p[3] = 255;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_guest_tile_shows_beside_ours_and_only_there() {
+    let icon = std::sync::Arc::new(GuestIcon { name: "Guest".into(), side: 2, rgba: vec![[200, 10, 20, 255]; 4] });
+    let mut tile = Page { home_icon: true, home_slot: Some(14), no_badge: true, game_ring: true, ..Page::default() };
+    let ours = region(&tile, 512, 1024);
+    tile.guest_icon = Some(icon);
+    tile.guest_slot = Some(15);
+    let both = region(&tile, 512, 1024);
+    assert_eq!(both[..ours.len()], ours[..]);
+    assert!(both.len() > ours.len() && both[ours.len()..].iter().all(|b| b[0] >= 376 && b[2] <= 456));
+    assert_eq!(draw(&tile, 512, 1024)[724 * 512 + 416], [200, 10, 20, 255]);
+    tile.guest_selected = true;
+    let label = LABEL_BOX;
+    assert!(region(&tile, 512, 1024).contains(&label));
+}
+
+/// The ring's room around a slot's icon: from just outside the icon to
+/// just outside the ring (run 220: the ring reads white 44-46 px out).
+const RING_FROM: f32 = 41.0;
+const RING_TO: f32 = 50.0;
+
+/// The parts of a `width` x `height` screen the page covers, as boxes
+/// (x0, y0, x1, y1): the whole screen, the banner's strip, or for the
+/// home-screen icon one box per pixel row of the icon's circle and its
+/// badge's (the title's wallpaper shows around them).
+pub fn region(page: &Page, width: u32, height: u32) -> Vec<[u32; 4]> {
+    if page.banner {
+        let (y0, y1) = banner_rows(width, height);
+        return vec![[0, y0, width, y1]];
+    }
+    if !page.home_icon {
+        return vec![[0, 0, width, height]];
+    }
+    let s = width as f32 / 512.0;
+    let (cx, cy, mut rx, mut ry) = home_icon(page, s);
+    let mut boxes = Vec::new();
+    if page.home_selected || page.guest_selected {
+        // The ring's room, the last app's place and the label.
+        if !page.game_ring {
+            rx += 8.0 * s;
+            ry += 8.0 * s;
+        }
+        let sc = |b: [u32; 4]| {
+            let v = b.map(|v| (v as f32 * s) as u32);
+            [v[0].min(width), v[1].min(height), v[2].min(width), v[3].min(height)]
+        };
+        if let Some(slot) = page.ring_off {
+            let (x, y) = slot_centre(slot, page.lucia);
+            let m = RING_TO + 2.0;
+            boxes.push(sc([(x - m) as u32, (y - m) as u32, (x + m) as u32, (y + m) as u32]));
+        }
+        boxes.push(sc(LABEL_BOX));
+    }
+    let (bx, by, br) = if page.no_badge { (cx, cy, 0.0) } else { (cx + BADGE_AT.0 * s, cy + BADGE_AT.1 * s, BADGE_AT.2 * s) };
+    let top = (by - br).min(cy - ry).floor().max(0.0) as u32;
+    let bottom = ((cy + ry).ceil() as u32).min(height);
+    for y in top..bottom {
+        let fy = y as f32 + 0.5;
+        let mut span: Option<(f32, f32)> = None;
+        for (x, yc, across, down) in [(cx, cy, rx, ry), (bx, by, br, br)] {
+            let dy = (fy - yc).abs();
+            if dy < down {
+                let dx = across * (1.0 - (dy / down).powi(2)).sqrt();
+                span = Some(match span {
+                    Some((a, b)) => (a.min(x - dx), b.max(x + dx)),
+                    None => (x - dx, x + dx),
+                });
+            }
+        }
+        if let Some((a, b)) = span {
+            let (x0, x1) = (a.round().max(0.0) as u32, (b.round() as u32).min(width));
+            if x1 > x0 {
+                boxes.push([x0, y, x1, y + 1]);
+            }
+        }
+    }
+    if let (Some(_), Some(slot)) = (&page.guest_icon, page.guest_slot) {
+        let (cx, cy, rx, ry) = slot_circle(slot, page, s);
+        for y in (cy - ry).floor().max(0.0) as u32..((cy + ry).ceil() as u32).min(height) {
+            let dy = (y as f32 + 0.5 - cy).abs();
+            if dy < ry {
+                let dx = rx * (1.0 - (dy / ry).powi(2)).sqrt();
+                let (x0, x1) = ((cx - dx).round().max(0.0) as u32, ((cx + dx).round() as u32).min(width));
+                if x1 > x0 {
+                    boxes.push([x0, y, x1, y + 1]);
+                }
+            }
+        }
+    }
+    boxes
+}
+
+/// The rows of a `width` x `height` screen the banner covers: the top,
+/// where the title's apps have their header (a banner at the bottom hid
+/// the vehicle list's last, chosen row: run 222).
+pub fn banner_rows(width: u32, height: u32) -> (u32, u32) {
+    let h = ((BANNER_UNITS * width as f32 / UNITS).round() as u32).min(height);
+    (0, h)
+}
+
+// The "classifieds" look (the player's choice, 2026-12-21): a white page under
+// a yellow head, wide photos, bold prices; the chosen row a black card.
+const BACKGROUND: u32 = 0xffffff;
+/// Behind the app's name under the title's dark grid.
+const STRIP: u32 = 0x0b0c0f;
+const SUN: u32 = 0xffcf24;
+/// Text, and the chosen row's card.
+const INK: u32 = 0x15181d;
+/// Text on the yellow that is not a name.
+const ON_SUN: u32 = 0x3d3515;
+/// Sales lines, labels.
+const SOFT: u32 = 0x3a4048;
+/// Second lines, the footer.
+const DIM: u32 = 0x5b626c;
+/// A second line on the black card.
+const ON_INK: u32 = 0xc9ced5;
+/// Buttons and chips not chosen, a photo's place.
+const GREY: u32 = 0xeef0f3;
+const LINE: u32 = 0xdfe2e6;
+/// "Yours", and a notice that went well.
+const GREEN: u32 = 0x1b6e3c;
+const RED: u32 = 0xb3261e;
+const SANS: &str = "Segoe UI";
+/// The page's side margin, the header's lines (units).
+const MARGIN: f32 = 14.0;
+const HEAD_Y: f32 = 11.0;
+const TITLE_Y: f32 = 29.0;
+const TITLE_SIZE: f32 = 23.0;
+const KICK_Y: f32 = 60.0;
+const HEAD_H: f32 = 84.0;
+/// The panda mark before the first page's title: its centre and radius (units).
+const MARK: (f32, f32, f32) = (MARGIN + 13.0, TITLE_Y + 16.5, 12.0);
+
+/// The page drawn at `width` x `height`: RGBA rows top to bottom.
+pub fn draw(page: &Page, width: u32, height: u32) -> Vec<[u8; 4]> {
+    draw_on(page, width, height, None)
+}
+
+/// As [`draw`], over `base` (RGBA rows of the same size) where the page
+/// leaves the picture as it is (the home-screen icon's surroundings).
+pub fn draw_on(page: &Page, width: u32, height: u32, base: Option<&[[u8; 4]]>) -> Vec<[u8; 4]> {
+    if let Some(raw) = page.raw.as_ref().filter(|r| r.len() == (width * height) as usize) {
+        return raw.to_vec();
+    }
+    let mut c = Canvas::new(width, height);
+    if let Some(base) = base.filter(|b| b.len() == (width * height) as usize) {
+        c.fill_from(base);
+    }
+    c.based = base.is_some();
+    c.paint(page);
+    let mut px = c.pixels();
+    let s = width as f32 / 512.0;
+    if page.home_icon {
+        let (x, y, rx, ry) = home_icon(page, s);
+        badge(&mut px, width, height, (x, y), (rx, ry));
+        paint_guest(&mut px, width, height, page);
+    } else if page.title_mark && !page.banner {
+        // Before the serif title (units of UNITS across).
+        let u = width as f32 / UNITS;
+        badge(&mut px, width, height, (MARK.0 * u, MARK.1 * u), (MARK.2 * u, MARK.2 * u));
+    }
+    // The title's ring taken off the slot its cursor stays on: each pixel
+    // of the ring's room becomes the picture's pixel just outside it on the
+    // same line from the centre (the wallpaper; a ring in an older picture
+    // does not reach that far).
+    if let (true, Some(slot), Some(base)) = (page.home_icon && page.home_selected, page.ring_off, base.filter(|b| b.len() == (width * height) as usize)) {
+        let s = width as f32 / 512.0;
+        let (cx, cy) = slot_centre(slot, page.lucia);
+        let (cx, cy) = (cx * s, cy * s);
+        let (r0, r1) = (RING_FROM * s, RING_TO * s);
+        let take = (RING_TO + 1.5) * s;
+        let (x0, x1) = ((cx - r1).floor().max(0.0) as u32, ((cx + r1).ceil() as u32).min(width - 1));
+        let (y0, y1) = ((cy - r1).floor().max(0.0) as u32, ((cy + r1).ceil() as u32).min(height - 1));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < r0 || d > r1 || d == 0.0 {
+                    continue;
+                }
+                let (sx, sy) = ((cx + dx / d * take) as i64, (cy + dy / d * take) as i64);
+                if sx >= 0 && sy >= 0 && (sx as u32) < width && (sy as u32) < height {
+                    // Only what is whiter than the wallpaper there (the ring
+                    // and its soft edge; an app's red notice dot stays).
+                    let wall = base[(sy as u32 * width + sx as u32) as usize];
+                    let here = px[(y * width + x) as usize];
+                    let low = |p: [u8; 4]| p[0].min(p[1]).min(p[2]);
+                    if low(here) > low(wall).saturating_add(14) {
+                        px[(y * width + x) as usize] = wall;
+                    }
+                }
+            }
+        }
+    }
+    px
+}
+
+/// The picture (32-bit, top-down) the page is drawn into.
+struct Canvas {
+    surface: Surface,
+    lang: larp_i18n::Lang,
+    w: i32,
+    h: i32,
+    /// Pixels per unit.
+    u: f32,
+    /// The picture began as a given one (the home screen).
+    based: bool,
+    /// How far text may shrink to fit before an ellipsis (a share).
+    shrink: f32,
+    /// Some list row of this page has a photo: every list row keeps its
+    /// room and its height, so the names line up (one without a photo shows
+    /// no box, only the room).
+    indent: bool,
+    /// The page lists kinds of things, not things: small photos.
+    small: bool,
+    /// The rows drawn into: nothing above .0 or from .1 down (the page's
+    /// scrolled part, under the title and over the footer).
+    clip: (i32, i32),
+}
+
+impl Canvas {
+    fn new(width: u32, height: u32) -> Canvas {
+        let (w, h) = (width.max(1) as i32, height.max(1) as i32);
+        Canvas { surface: Surface::new(w, h), lang: larp_i18n::current(), w, h, u: w as f32 / UNITS, based: false, shrink: 0.78, indent: false, small: false, clip: (0, h) }
+    }
+
+    /// The bitmap takes `base`'s pixels (RGBA, w x h).
+    fn fill_from(&mut self, base: &[[u8; 4]]) {
+        for (i, p) in base.iter().enumerate() {
+            let (x, y) = ((i as i32) % self.w, (i as i32) / self.w);
+            if let Some(q) = self.at(x, y) {
+                q.copy_from_slice(&[p[2], p[1], p[0], 255]);
+            }
+        }
+    }
+
+    fn px(&self, units: f32) -> i32 {
+        (units * self.u).round() as i32
+    }
+
+    /// The BGRA bytes of pixel (x, y).
+    fn at(&mut self, x: i32, y: i32) -> Option<&mut [u8]> {
+        if x < 0 || y < self.clip.0 || x >= self.w || y >= self.h || y >= self.clip.1 {
+            return None;
+        }
+        let i = ((y * self.w + x) * 4) as usize;
+        self.surface.bytes().get_mut(i..i + 4)
+    }
+
+    /// `rgb` laid over pixel (x, y) by `cover` (0..1).
+    fn blend(&mut self, x: i32, y: i32, rgb: u32, cover: f32) {
+        if cover <= 0.0 {
+            return;
+        }
+        let c = cover.min(1.0);
+        if let Some(p) = self.at(x, y) {
+            let src = [(rgb & 0xff) as f32, ((rgb >> 8) & 0xff) as f32, ((rgb >> 16) & 0xff) as f32];
+            for k in 0..3 {
+                p[k] = (f32::from(p[k]) * (1.0 - c) + src[k] * c).round() as u8;
+            }
+            p[3] = 255;
+        }
+    }
+
+    /// A rectangle with corners of radius `r` (pixels), smoothed.
+    fn round_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, rgb: u32) {
+        let r = r.min((x1 - x0) as f32 / 2.0).min((y1 - y0) as f32 / 2.0).max(0.0);
+        // Square corners: every pixel whole. (The smoothing below gives a
+        // corner-less box only half its colour: run 1091, the green bars,
+        // the background and the notice box all at half strength.)
+        if r < 1.0 {
+            for y in y0.max(0)..y1.min(self.h) {
+                for x in x0.max(0)..x1.min(self.w) {
+                    self.blend(x, y, rgb, 1.0);
+                }
+            }
+            return;
+        }
+        for y in y0.max(0)..y1.min(self.h) {
+            for x in x0.max(0)..x1.min(self.w) {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let cx = fx.clamp(x0 as f32 + r, x1 as f32 - r);
+                let cy = fy.clamp(y0 as f32 + r, y1 as f32 - r);
+                let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                self.blend(x, y, rgb, r - d + 0.5);
+            }
+        }
+    }
+
+    /// A ring of `t` pixels along the edge of a rounded rectangle.
+    fn round_ring(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, t: f32, rgb: u32) {
+        for y in y0.max(0)..y1.min(self.h) {
+            for x in x0.max(0)..x1.min(self.w) {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let cx = fx.clamp(x0 as f32 + r, x1 as f32 - r);
+                let cy = fy.clamp(y0 as f32 + r, y1 as f32 - r);
+                let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                // Inside the outer edge and outside the inner one.
+                let outer = r - d + 0.5;
+                let inner = d - (r - t) + 0.5;
+                self.blend(x, y, rgb, outer.min(inner).min(1.0));
+            }
+        }
+    }
+
+    fn circle(&mut self, cx: f32, cy: f32, r: f32, rgb: u32) {
+        let (x0, x1) = ((cx - r - 1.0) as i32, (cx + r + 1.0) as i32);
+        let (y0, y1) = ((cy - r - 1.0) as i32, (cy + r + 1.0) as i32);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                self.blend(x, y, rgb, r - d + 0.5);
+            }
+        }
+    }
+
+    fn font(&self, units: f32, weight: i32, face: &str) -> Font {
+        let face = if self.lang.unspaced() && face == SANS {
+            self.lang.faces(false).first().copied().unwrap_or(face)
+        } else {
+            face
+        };
+        Font::new(self.px(units), weight, face)
+    }
+
+    // Both row sizing and painting use the same font and pixel width.
+    fn wrap_px(&self, text: &str, width: i32, face: &str, units: f32) -> Vec<String> {
+        let font = self.font(units, 400, face);
+        larp_i18n::wrap(text, width.max(1), &|s| self.measure(&font, s))
+    }
+
+    /// The width of `text` in pixels with `font`.
+    fn measure(&self, font: &Font, text: &str) -> i32 {
+        self.surface.measure(font, text)
+    }
+
+    /// `text` with its top left at (x, y), cut with an ellipsis to `max`
+    /// pixels wide. `align`: 0 left, 1 centred on x, 2 right-aligned to x.
+    fn text(&mut self, x: i32, y: i32, units: f32, weight: i32, face: &str, rgb: u32, text: &str, max: i32, align: u8) {
+        if text.is_empty() {
+            return;
+        }
+        // Smaller (down to 78 %, not under 10 units) before cutting with an
+        // ellipsis.
+        let least = (units * self.shrink).max(10.0);
+        let mut units = units;
+        let mut font = self.font(units, weight, face);
+        while self.measure(&font, text) > max && units - 0.5 >= least {
+            units -= 0.5;
+            font = self.font(units, weight, face);
+        }
+        let mut shown = text.to_owned();
+        while self.measure(&font, &shown) > max && shown.chars().count() > 1 {
+            shown.pop();
+            while shown.ends_with(' ') {
+                shown.pop();
+            }
+            if !shown.ends_with('\u{2026}') {
+                shown.pop();
+                shown.push('\u{2026}');
+            }
+        }
+        let width = self.measure(&font, &shown);
+        let x = match align {
+            1 => x - width / 2,
+            2 => x - width,
+            _ => x,
+        };
+        // (Cut at the scrolled part's edges.)
+        self.surface.text(&font, x, y, rgb, &shown, [0, self.clip.0, self.w, self.clip.1]);
+    }
+
+    /// The picture at `path` scaled to cover the box, its corners rounded.
+    fn picture(&mut self, path: &std::path::Path, x0: i32, y0: i32, x1: i32, y1: i32, r: f32) -> bool {
+        let (bw, bh) = ((x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32);
+        let Some(img) = scaled(path, bw, bh) else { return false };
+        self.paint_photo(&img,x0,y0,x1,y1,r);
+        true
+    }
+
+    fn paint_photo(&mut self, img: &super::png::Image, x0:i32,y0:i32,x1:i32,y1:i32,r:f32) {
+        let bw=img.width;
+        for y in y0.max(0)..y1.min(self.h) {
+            for x in x0.max(0)..x1.min(self.w) {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let cx = fx.clamp(x0 as f32 + r, x1 as f32 - r);
+                let cy = fy.clamp(y0 as f32 + r, y1 as f32 - r);
+                // (Square corners: whole, as in `round_rect`; photos were drawn
+                // at half strength before, run 1091.)
+                let cover = if r < 1.0 { 1.0 } else { r - ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt() + 0.5 };
+                let p = img.pixels[((y - y0) as u32 * bw + (x - x0) as u32) as usize];
+                self.blend(x, y, u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2]), cover);
+            }
+        }
+    }
+
+    fn paint(&mut self, page: &Page) {
+        let (w, h) = (self.w, self.h);
+        if let Some(view) = &page.showroom {
+            return pandakea::paint(self, page, view);
+        }
+        if let Some(view) = &page.alarm {
+            return alarm::paint(self, view);
+        }
+        if let Some(view) = &page.network {
+            return network::paint(self, view);
+        }
+        if let Some(view) = &page.chat {
+            return chat::paint(self, view);
+        }
+        if let Some(view) = &page.radio {
+            return radio::paint(self, view);
+        }
+        if let Some(view) = &page.bank {
+            return bank::paint(self, view);
+        }
+        if let Some(view) = &page.shillow {
+            return shillow::paint(self, view);
+        }
+        if page.home_icon {
+            // The icon as the title's: a round badge with a symbol; the
+            // "Y" badge where the title puts its red notice dots. Only the
+            // circles are copied (`region`), so what is drawn around them
+            // does not show.
+            let s = w as f32 / 512.0;
+            let (cx, cy, r, _) = home_icon(page, s);
+            if !self.based {
+                self.round_rect(0, 0, w, h, 0.0, STRIP);
+            }
+            if page.home_selected || page.guest_selected {
+                let name = page.guest_icon.as_ref().filter(|_| page.guest_selected).map_or(APP_NAME, |i| i.name.as_str());
+                // The title's ring: white, a few pixels out (the title's
+                // own when the shop is in its grid).
+                if !page.game_ring {
+                    self.round_ring((cx - r - 7.0 * s) as i32, (cy - r - 7.0 * s) as i32, (cx + r + 7.0 * s) as i32, (cy + r + 7.0 * s) as i32, r + 7.0 * s, 3.0 * s, 0xf6f6f6);
+                }
+                // The label: a dark pill with the app's name.
+                let font = self.font(14.0, 400, "Segoe UI");
+                let tw = self.measure(&font, name);
+                let (lx, ly) = (254.0 * s, 882.0 * s);
+                // (A little larger than the title's own, which lies under it.)
+                let (pw, ph) = (tw as f32 + 46.0 * s, 42.0 * s);
+                let (x0, y0, x1, y1) = ((lx - pw / 2.0) as i32, (ly - ph / 2.0) as i32, (lx + pw / 2.0) as i32, (ly + ph / 2.0) as i32);
+                self.round_rect(x0, y0, x1, y1, ph / 2.0, 0x2c3036);
+                self.round_ring(x0, y0, x1, y1, ph / 2.0, 1.5 * s, 0x6a6f78);
+                self.text(lx as i32, (ly - 12.0 * s) as i32, 14.0, 400, "Segoe UI", 0xf0f0f0, name, (pw as i32).max(10), 1);
+            }
+            // (The badge itself: `panda`, after GDI.)
+            if !page.no_badge {
+                let (bx, by, br) = (cx + BADGE_AT.0 * s, cy + BADGE_AT.1 * s, BADGE_AT.2 * s);
+                self.circle(bx, by, br, 0xf2c230);
+                self.text(bx as i32, (by - 10.0 * s) as i32, 13.0, 700, "Segoe UI Semibold", 0x1a1a1a, "Y", (2.0 * br) as i32, 1);
+            }
+            return;
+        }
+        if page.banner {
+            let (y0, y1) = banner_rows(w as u32, h as u32);
+            let (y0, y1) = (y0 as i32, y1 as i32);
+            self.round_rect(0, y0, w, y1, 0.0, BACKGROUND);
+            let margin = self.px(12.0);
+            if let Some(row) = page.rows.first() {
+                self.row(row, false, margin, y0 + self.px(8.0), w - margin, y1 - self.px(8.0));
+            }
+            return;
+        }
+        self.round_rect(0, 0, w, h, 0.0, BACKGROUND);
+        let margin = self.px(MARGIN);
+        // The yellow head: where Back goes, the name, a line under it; the
+        // cash on the right.
+        self.round_rect(0, 0, w, self.px(HEAD_H), 0.0, SUN);
+        let mut free = w - margin;
+        if let Some(m) = &page.money {
+            let font = self.font(17.0, 700, SANS);
+            let mw = self.measure(&font, m);
+            self.text(w - margin, self.px(HEAD_Y + 3.0), 12.0, 400, SANS, ON_SUN, &larp_i18n::tr("Your cash"), self.px(90.0), 2);
+            self.text(w - margin, self.px(TITLE_Y + 3.0), 17.0, 700, SANS, INK, m, mw + 4, 2);
+            free -= mw + self.px(12.0);
+        }
+        if page.back {
+            let back = match &page.back_to {
+                Some(to) => format!("\u{2039}  {to}"),
+                None => "\u{2039}".to_owned(),
+            };
+            self.text(margin, self.px(HEAD_Y), 13.5, 400, SANS, ON_SUN, &back, w - margin - self.px(110.0), 0);
+        }
+        if let Some(k) = &page.kicker {
+            self.text(margin, self.px(KICK_Y), 13.0, 400, SANS, ON_SUN, k, w - 2 * margin, 0);
+        }
+        let title_x = if page.title_mark { self.px(MARK.0 + MARK.2 + 8.0) } else { margin };
+        // (A long name gets smaller, to 60 %, before it is cut.)
+        self.shrink = 0.6;
+        self.text(title_x, self.px(TITLE_Y), TITLE_SIZE, 700, SANS, INK, &page.title, free - title_x, 0);
+        self.shrink = 0.78;
+        let y = self.px(HEAD_H);
+        // Under the title the page scrolls as one: the photo (or the line
+        // saying there is none), the rows and the inside photo. It moves so
+        // the chosen row is in view with a little of the next one; what goes
+        // on past an edge fades there. (Run 1091: whole rows skipped hid a
+        // long text and the rows under the chosen button with no sign.)
+        let top = y;
+        // (A clear gap over the footer: run 1092, a faded row ran into it.)
+        let bottom = h - self.px(if page.footer.is_some() { 38.0 } else { 8.0 });
+        let room = bottom - top;
+        let ph = (w as f32 * 0.5625) as i32;
+        let photo = page.picture.as_ref().filter(|p| scaled(p, w as u32, ph as u32).is_some());
+        let lead = if photo.is_some() || page.no_picture.is_some() { ph + self.px(6.0) } else { self.px(6.0) };
+        self.indent = page.rows.iter().any(|r| r.kind == RowKind::Item && (r.thumb.is_some() || r.face.is_some()));
+        self.small = page.rows.iter().any(|r| r.more);
+        let heights: Vec<i32> = page.rows.iter().map(|r| self.row_height(r, w - 2 * margin)).collect();
+        let rows_h: i32 = heights.iter().sum();
+        // The inside photo under the rows: in view when it fits, else when the
+        // last button is chosen (the page scrolls to its end).
+        let inside = page.picture2.as_ref().filter(|p| scaled(p, w as u32, ph as u32).is_some());
+        let last_button = page.rows.iter().rposition(|r| r.kind == RowKind::Button);
+        let content = lead + rows_h + inside.map_or(0, |_| self.px(8.0) + ph);
+        let mut off = 0;
+        if content > room {
+            if let Some(c) = page.chosen.filter(|&c| c < page.rows.len()) {
+                let row_top = lead + heights[..c].iter().sum::<i32>();
+                let after = heights.get(c + 1).map_or(0, |v| (v / 2).min(self.px(30.0)));
+                off = (row_top + heights[c] + after - room).clamp(0, content - room).min(row_top);
+                if inside.is_some() && Some(c) == last_button {
+                    off = content - room;
+                }
+                // A list starts at a whole row (no cut photo under the title,
+                // run 1092); a text may start part way.
+                let mut at = lead;
+                for (i, rh) in heights.iter().enumerate() {
+                    if off > at && off < at + rh {
+                        if page.rows[i].kind == RowKind::Item {
+                            off = (at + rh).min(row_top);
+                        }
+                        break;
+                    }
+                    at += rh;
+                }
+            }
+        }
+        self.clip = (top, bottom);
+        let mut y = top - off;
+        if let Some(path) = photo {
+            self.round_rect(0, y, w, y + ph, 0.0, GREY);
+            self.picture(path, 0, y, w, y + ph, 0.0);
+        } else if let Some(none) = &page.no_picture {
+            // The photo's place, plain, saying there is none (the page keeps
+            // its siblings' shape).
+            self.round_rect(0, y, w, y + ph, 0.0, GREY);
+            self.text(w / 2, y + ph / 2 - self.px(10.0), 14.0, 400, SANS, DIM, none, w - 2 * margin, 1);
+        }
+        y += lead;
+        for (i, row) in page.rows.iter().enumerate() {
+            let rh = heights[i];
+            if y + rh > top && y < bottom {
+                self.row(row, page.chosen == Some(i), margin, y, w - margin, y + rh);
+            }
+            y += rh;
+        }
+        // The second photo (a home's inside) under the rows.
+        if let Some(path) = inside {
+            let y0 = y + self.px(8.0);
+            if self.picture(path, 0, y0, w, y0 + ph, 0.0) {
+                let inside = larp_i18n::tr("Inside");
+                let font = self.font(12.5, 600, SANS);
+                let tw = self.measure(&font, &inside);
+                self.round_rect(margin, y0 + self.px(8.0), margin + tw + self.px(16.0), y0 + self.px(29.0), self.px(6.0) as f32, INK);
+                self.text(margin + self.px(8.0), y0 + self.px(9.0), 12.5, 600, SANS, 0xffffff, &inside, w / 2, 0);
+            }
+        }
+        // The fades: above when scrolled, below when more follows.
+        let fade = self.px(20.0).max(1);
+        if off > 0 {
+            for k in 0..fade {
+                for x in 0..w {
+                    self.blend(x, top + k, BACKGROUND, 1.0 - k as f32 / fade as f32);
+                }
+            }
+        }
+        if top - off + content > bottom {
+            for k in 0..fade {
+                for x in 0..w {
+                    self.blend(x, bottom - 1 - k, BACKGROUND, 1.0 - k as f32 / fade as f32);
+                }
+            }
+        }
+        self.clip = (0, h);
+        if let Some(footer) = &page.footer {
+            // One line, 13 units: smaller is hard to read on the tilted phone.
+            self.round_rect(0, h - self.px(36.0), w, h - self.px(36.0) + self.px(1.0).max(1), 0.0, LINE);
+            self.text(w / 2, h - self.px(29.0), 13.0, 400, SANS, DIM, footer, w - 2 * margin, 1);
+        }
+        if let Some(notice) = &page.notice {
+            // A card over the top of the page: green, or red for a refusal.
+            let (x0, x1) = (self.px(8.0), w - self.px(8.0));
+            let lines = self.wrap_px(notice, x1 - x0 - self.px(28.0), SANS, 14.0);
+            let nh = self.px(20.0 + 19.0 * lines.len().min(4) as f32);
+            let y0 = self.px(HEAD_H + 7.0);
+            self.round_rect(x0 - 2, y0 - 2, x1 + 2, y0 + nh + 2, self.px(12.0) as f32, BACKGROUND);
+            self.round_rect(x0, y0, x1, y0 + nh, self.px(11.0) as f32, if page.notice_refused { RED } else { GREEN });
+            for (n, line) in lines.iter().take(4).enumerate() {
+                self.text(x0 + self.px(14.0), y0 + self.px(9.0 + 19.0 * n as f32), 14.0, 600, SANS, 0xffffff, line, x1 - x0 - self.px(28.0), 0);
+            }
+        }
+    }
+
+    fn hairline(&mut self, x0: i32, x1: i32, y: i32) {
+        self.round_rect(x0, y, x1, y + self.px(1.0).max(1), 0.0, LINE);
+    }
+
+    fn row_height(&self, row: &Row, width: i32) -> i32 {
+        match row.kind {
+            RowKind::Header => self.px(26.0),
+            RowKind::Chips => self.px(46.0),
+            RowKind::Note => {
+                let aside = if row.face.is_some() { self.px(FACE + 12.0) } else { 0 };
+                let lines = self.wrap_px(row.detail.as_deref().unwrap_or(""), width - aside, SANS, 14.5).len().max(1) as f32;
+                let text = 14.0 + 19.0 * lines + if row.label.is_empty() { 0.0 } else { 24.0 };
+                self.px(if row.face.is_some() { text.max(FACE + 16.0) } else { text })
+            }
+            RowKind::Button if row.detail.is_some() => {
+                let lines = self.wrap_px(row.detail.as_deref().unwrap_or(""), width - 2 * self.px(14.0), SANS, 13.0).len() as f32;
+                self.px(26.0 + 24.0 + 18.0 * lines)
+            }
+            RowKind::Button => self.px(54.0),
+            RowKind::Bar => self.px(46.0),
+            RowKind::State => self.px(38.0),
+            RowKind::Item if row.thumb.is_some() && !self.small => self.px(82.0),
+            RowKind::Item if row.thumb.is_some() || row.detail.is_some() || self.small => self.px(58.0),
+            RowKind::Item => self.px(46.0),
+        }
+    }
+
+    /// Money and counts right-aligned at `right`, the label's room left of it.
+    fn value_right(&mut self, right: i32, ty: i32, size: f32, weight: i32, rgb: u32, value: &str) -> i32 {
+        let font = self.font(size, weight, SANS);
+        let vw = self.measure(&font, value);
+        self.text(right, ty, size, weight, SANS, rgb, value, vw + 4, 2);
+        right - vw - self.px(10.0)
+    }
+
+    fn row(&mut self, row: &Row, chosen: bool, x0: i32, y0: i32, x1: i32, y1: i32) {
+        match row.kind {
+            RowKind::Header => {
+                self.text(x0, y0 + self.px(8.0), 12.5, 600, SANS, DIM, &row.label, x1 - x0, 0);
+                return;
+            }
+            RowKind::Chips => {
+                let (cy0, cy1) = (y0 + self.px(8.0), y1 - self.px(8.0));
+                let mut x = x0;
+                for (i, name) in row.label.split('\n').enumerate() {
+                    let font = self.font(13.5, 600, SANS);
+                    let cw = self.measure(&font, name) + self.px(20.0);
+                    let on = i == row.fill as usize;
+                    if on && chosen {
+                        let g = self.px(3.0);
+                        self.round_rect(x - g, cy0 - g, x + cw + g, cy1 + g, self.px(11.0) as f32, SUN);
+                    }
+                    self.round_rect(x, cy0, x + cw, cy1, self.px(8.0) as f32, if on { INK } else { GREY });
+                    self.text(x + cw / 2, cy0 + self.px(5.5), 13.5, 600, SANS, if on { 0xffffff } else { INK }, name, cw, 1);
+                    x += cw + self.px(7.0);
+                }
+                return;
+            }
+            RowKind::State | RowKind::Bar => {
+                let bar = row.kind == RowKind::Bar;
+                let ty = y0 + self.px(6.0);
+                let right = match &row.value {
+                    Some(v) => self.value_right(x1, ty, 14.5, 600, INK, v),
+                    None => x1,
+                };
+                self.text(x0, ty, 14.5, 400, SANS, DIM, &row.label, (right - x0).max(self.px(40.0)), 0);
+                if bar {
+                    let (by0, by1) = (y0 + self.px(30.0), y0 + self.px(37.0));
+                    self.round_rect(x0, by0, x1, by1, self.px(3.5) as f32, LINE);
+                    let fx = x0 + ((x1 - x0) as f32 * row.fill.clamp(0.0, 1.0)).round() as i32;
+                    if fx > x0 {
+                        self.round_rect(x0, by0, fx.max(x0 + self.px(7.0)), by1, self.px(3.5) as f32, INK);
+                    }
+                } else {
+                    self.hairline(x0, x1, y1 - self.px(5.0));
+                }
+                return;
+            }
+            RowKind::Note => {
+                let mut ty = y0 + self.px(6.0);
+                let x0 = match row.face.and_then(network::picture) {
+                    Some(p) => {
+                        let u = self.u;
+                        self.icon(p, x0 as f32 / u, (y0 + self.px(8.0)) as f32 / u, FACE);
+                        x0 + self.px(FACE + 12.0)
+                    }
+                    None => x0,
+                };
+                if !row.label.is_empty() {
+                    self.text(x0, ty, 12.5, 600, SANS, DIM, &row.label, x1 - x0, 0);
+                    ty += self.px(24.0);
+                }
+                for line in self.wrap_px(row.detail.as_deref().unwrap_or(""), x1 - x0, SANS, 14.5) {
+                    self.text(x0, ty, 14.5, 400, SANS, SOFT, &line, x1 - x0, 0);
+                    ty += self.px(19.0);
+                }
+                return;
+            }
+            RowKind::Button => {
+                // An action: a grey card; the chosen one black in a yellow ring.
+                let (bx0, by0, bx1, by1) = (x0, y0 + self.px(5.0), x1, y1 - self.px(5.0));
+                let r = self.px(11.0) as f32;
+                let (fg, sub, price) = if chosen {
+                    let g = self.px(3.5);
+                    self.round_rect(bx0 - g, by0 - g, bx1 + g, by1 + g, r + g as f32, SUN);
+                    self.round_rect(bx0, by0, bx1, by1, r, INK);
+                    (0xffffff, ON_INK, SUN)
+                } else {
+                    self.round_rect(bx0, by0, bx1, by1, r, GREY);
+                    (if row.disabled { DIM } else { INK }, DIM, INK)
+                };
+                let pad = self.px(14.0);
+                let ty = if row.detail.is_some() { by0 + self.px(7.0) } else { (by0 + by1) / 2 - self.px(12.0) };
+                let right = match &row.value {
+                    Some(v) => self.value_right(bx1 - pad, ty, 17.0, 700, price, v),
+                    None => bx1 - pad,
+                };
+                self.text(bx0 + pad, ty, 17.0, 600, SANS, fg, &row.label, (right - bx0 - pad).max(self.px(40.0)), 0);
+                if let Some(detail) = &row.detail {
+                    let mut ly = by0 + self.px(31.0);
+                    for line in self.wrap_px(detail, bx1 - bx0 - 2 * pad, SANS, 13.0) {
+                        self.text(bx0 + pad, ly, 13.0, 400, SANS, sub, &line, bx1 - bx0 - 2 * pad, 0);
+                        ly += self.px(18.0);
+                    }
+                }
+                return;
+            }
+            RowKind::Item => {}
+        }
+        // A list row: a wide photo, the name, and under it the price (or at
+        // the right, for a row without one). The chosen row is a black card.
+        let pad = self.px(6.0);
+        if chosen {
+            self.round_rect(x0 - pad, y0 + self.px(1.0), x1 + pad, y1 - self.px(1.0), self.px(12.0) as f32, INK);
+        }
+        let (name, sub, price) = if chosen { (0xffffff, ON_INK, SUN) } else { (if row.disabled { DIM } else { INK }, DIM, INK) };
+        let mut tx = x0;
+        let ph = y1 - y0 - 2 * self.px(7.0);
+        let pw = ph * 5 / 3;
+        if let Some(path) = &row.thumb {
+            let (py, r) = (y0 + self.px(7.0), self.px(7.0) as f32);
+            self.round_rect(tx, py, tx + pw, py + ph, r, GREY);
+            self.picture(path, tx, py, tx + pw, py + ph, r);
+            tx += pw + self.px(11.0);
+        } else if let Some(p) = row.face.and_then(network::picture) {
+            let u = self.u;
+            self.icon(p, (tx + (pw - ph) / 2) as f32 / u, (y0 + self.px(7.0)) as f32 / u, ph as f32 / u);
+            tx += pw + self.px(11.0);
+        } else if self.indent && row.more {
+            // No photo: a plain tile with a mark or the name's first letter.
+            let py = y0 + self.px(7.0);
+            self.round_rect(tx, py, tx + pw, py + ph, self.px(7.0) as f32, if chosen { 0x2c313a } else { GREY });
+            let mark = row.icon.or_else(|| row.label.chars().next()).map_or(String::new(), String::from);
+            self.text(tx + pw / 2, py + ph / 2 - self.px(14.0), 20.0, 700, SANS, sub, &mark, pw, 1);
+            tx += pw + self.px(11.0);
+        }
+        let wide = row.thumb.is_some() && !self.small;
+        let max = (x1 - tx).max(self.px(40.0));
+        self.shrink = 0.66;
+        if wide {
+            // Name, price, second line: centred on the photo's height.
+            let three = row.detail.is_some() && (row.value.is_some() || row.tag.is_some());
+            let mut ty = (y0 + y1) / 2 - self.px(if three { 31.0 } else { 23.0 });
+            self.text(tx, ty, 16.0, 600, SANS, name, &row.label, max, 0);
+            ty += self.px(20.0);
+            if let Some(v) = &row.value {
+                self.text(tx, ty, 18.0, 700, SANS, price, v, max, 0);
+                ty += self.px(22.0);
+            } else if let Some(tag) = &row.tag {
+                self.text(tx, ty + self.px(1.0), 15.0, 600, SANS, if chosen { SUN } else { GREEN }, tag, max, 0);
+                ty += self.px(22.0);
+            }
+            if let Some(d) = &row.detail {
+                self.text(tx, ty, 13.0, 400, SANS, sub, d, max, 0);
+            }
+            self.shrink = 0.78;
+            return;
+        }
+        let ty = if row.detail.is_some() { y0 + self.px(8.0) } else { (y0 + y1) / 2 - self.px(12.0) };
+        let mut right = x1;
+        if let Some(value) = &row.value {
+            right = self.value_right(x1, ty + self.px(1.5), 15.0, 600, if chosen { SUN } else { DIM }, value);
+        }
+        if let Some(tag) = &row.tag {
+            right = self.value_right(right, ty + self.px(1.5), 14.0, 600, if chosen { SUN } else { GREEN }, tag);
+        }
+        self.text(tx, ty, 17.0, 600, SANS, name, &row.label, (right - tx).max(self.px(40.0)), 0);
+        self.shrink = 0.78;
+        if let Some(detail) = &row.detail {
+            self.text(tx, y0 + self.px(32.0), 13.0, 400, SANS, sub, detail, max, 0);
+        }
+    }
+
+    /// The picture as RGBA, every pixel opaque.
+    fn pixels(&mut self) -> Vec<[u8; 4]> {
+        self.surface.flush();
+        let n = (self.w * self.h) as usize;
+        let mut out: Vec<[u8; 4]> = self.surface.bytes().chunks_exact(4).map(|p| [p[2], p[1], p[0], 255]).collect();
+        out.resize(n, [0, 0, 0, 255]);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes RGBA pixels as an RGB PNG (for looking at a page by eye).
+    fn write_png(path: &std::path::Path, w: u32, h: u32, px: &[[u8; 4]]) {
+        std::fs::write(path, super::super::png::encode(w, h, px, false)).unwrap();
+    }
+
+    #[test]
+    fn browsing_past_four_hundred_photos_keeps_recent_visible_sizes() {
+        let mut cache = PhotoCache::default();
+        let key = |id| (Source::Furniture(id), 105, 61);
+        let large = (Source::Furniture(0), 480, 270);
+        let visible = std::sync::Arc::new(super::super::png::Image { width: 1, height: 1, pixels: vec![[0; 3]] });
+        cache.put(key(0), Some(visible.clone()));
+        for id in 1..400 { cache.put(key(id), None); }
+        assert!(cache.get(&key(0)).unwrap().is_some());
+        cache.put(large.clone(), None);
+        cache.put(large.clone(), None);
+        cache.put(key(400), None);
+        assert_eq!(cache.entries.len(), PhotoCache::LIMIT);
+        assert!(std::sync::Arc::ptr_eq(&cache.get(&key(0)).unwrap().unwrap(), &visible));
+        assert!(cache.get(&key(1)).is_none() && cache.get(&key(2)).is_none());
+        assert!(matches!(cache.get(&large), Some(None)));
+        assert!(matches!(cache.get(&key(3)), Some(None)));
+    }
+
+    #[test]
+    fn native_badge_is_a_transparent_rgba_png() {
+        let png = panda_icon_png();
+        assert_eq!(png[25], 6);
+        let image = super::super::png::decode(png).unwrap();
+        assert_eq!((image.width, image.height), (128, 128));
+        // White letters; violet above them, orange below.
+        assert_eq!(image.pixels[64 * 128 + 62], [255; 3]);
+        let ([r, _, b], [r2, g2, b2]) = (image.pixels[8 * 128 + 50], image.pixels[118 * 128 + 70]);
+        assert!(b > r && r2 > g2 && g2 > b2);
+        let mut pixels = [[0; 4]; 16 * 16];
+        badge(&mut pixels, 16, 16, (8.0, 8.0), (8.0, 8.0));
+        assert_eq!(pixels[0][3], 0);
+        assert_eq!(pixels[8 * 16 + 8][3], 255);
+        assert!(pixels.iter().any(|p| (1..255).contains(&p[3])));
+        if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT") {
+            std::fs::write(std::path::PathBuf::from(dir).join("pandamart-icon.png"), png).unwrap();
+        }
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the page kinds
+    /// (a long page scrolled, a page with no photo, a notice) drawn flat.
+    #[test]
+    fn broker_pages() {
+        let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT") else { return };
+        let out = std::path::PathBuf::from(out);
+        let pictures = std::env::var_os("LARP_SHOP_PICTURES").map(std::path::PathBuf::from).unwrap_or_default();
+        let about = "A ship for the client who finds islands confining. A 300 m cruise ship with a captain. Choose a place on this page and he sails her there, or drive her yourself from the helm. When she is stopped you can walk her top deck. A few steps from the helm, hold Y to go below: the cabins, deck 4, the sun deck, the pool deck and the helipad. She waits in open water south of Fisher Island.";
+        let mut rows = vec![Row { detail: Some(about.into()), ..Row::of(RowKind::Note, None, "") }];
+        rows.push(Row { value: Some("Yours".into()), ..Row::of(RowKind::State, None, "Status") });
+        rows.push(Row::of(RowKind::Button, None, "Go aboard"));
+        for d in ["Sail south of Fisher Island", "Sail to the open sea", "Sail east of Fisher Island", "Sail to Dalton Island", "Sail to the Keys", "Sail to Port Vice City harbour"] {
+            rows.push(Row::of(RowKind::Button, None, d));
+        }
+        rows.push(Row { value: Some("$400,000".into()), ..Row::of(RowKind::Button, None, "Buy owner's terrace") });
+        let ship = Page {
+            title: "Cruise ship".into(),
+            back: true,
+            back_to: Some("Boats".into()),
+            kicker: Some("Listing 2 of 8 \u{b7} Boats".into()),
+            money: Some("$974,478,359".into()),
+            footer: Some("VC Network Private Clients. Discretion is included in the price.".into()),
+            picture: Some(pictures.join("vehicles").join("207709b7.png")),
+            chosen: Some(2),
+            rows: rows.clone(),
+            ..Page::default()
+        };
+        for (name, chosen) in [("ship-top", 2), ("ship-mid", 5), ("ship-end", rows.len() - 1)] {
+            let px = draw(&Page { chosen: Some(chosen), ..ship.clone() }, 512, 1024);
+            write_png(&out.join(format!("broker-{name}.png")), 512, 1024, &px);
+        }
+        let sub = Page {
+            title: "Submersible".into(),
+            back: true,
+            back_to: Some("Boats".into()),
+            kicker: Some("Listing 7 of 8 \u{b7} Boats".into()),
+            money: Some("$974,478,359".into()),
+            footer: Some("VC Network Private Clients. Discretion is included in the price.".into()),
+            no_picture: Some("No photograph on file.".into()),
+            chosen: Some(1),
+            rows: vec![
+                Row { detail: Some("The sea keeps no records. Neither do we. A boat. It parks in a free spot in one of your garages and shows in My Vehicles at once.".into()), ..Row::of(RowKind::Note, None, "") },
+                Row { value: Some("$5,250,000".into()), ..Row::of(RowKind::Button, None, "Buy") },
+            ],
+            notice: Some("Not enough money. You are $25,865,316 short.".into()),
+            notice_refused: true,
+            ..Page::default()
+        };
+        let px = draw(&sub, 512, 1024);
+        write_png(&out.join("broker-nophoto-refused.png"), 512, 1024, &px);
+        // A tab with one group: its photo and the tab's line.
+        let tab = Page {
+            title: "VC Network".into(),
+            title_mark: true,
+            back: true,
+            back_to: Some("Phone".into()),
+            kicker: Some("Private Clients".into()),
+            money: Some("$976,846,268".into()),
+            footer: Some("VC Network Private Clients. Discretion is included in the price.".into()),
+            picture: Some(pictures.join("buildings").join("5c9c70e7.png")),
+            chosen: Some(0),
+            rows: vec![
+                Row { detail: Some("7 listed. Every one of them legitimate.".into()), more: true, thumb: Some(pictures.join("buildings").join("5c9c70e7.png")), ..Row::item(None, "Businesses") },
+                Row { detail: Some("Premises with steady takings. Hold Y at the door of one you own to collect them. Owning one opens the Drugs tab.".into()), ..Row::of(RowKind::Note, None, "") },
+            ],
+            ..Page::default()
+        };
+        let px = draw(&tab, 512, 1024);
+        write_png(&out.join("broker-tab-one-group.png"), 512, 1024, &px);
+        // A home with its inside photo, the last button chosen.
+        let home = Page {
+            title: "Watson Bay House".into(),
+            back: true,
+            back_to: Some("Homes".into()),
+            kicker: Some("Listing 9 of 9 \u{b7} Homes".into()),
+            money: Some("$976,846,268".into()),
+            footer: Some("VC Network Private Clients. Discretion is included in the price.".into()),
+            picture: Some(pictures.join("buildings").join("85e736e9.png")),
+            picture2: Some(pictures.join("buildings").join("85e736e9-inside.png")),
+            chosen: Some(3),
+            rows: vec![
+                Row { detail: Some("A quiet street. It stays quiet. A home with its own map blip. Hold Y at its door to go in. This home is yours.".into()), ..Row::of(RowKind::Note, None, "") },
+                Row { value: Some("Unavailable for comment".into()), ..Row::of(RowKind::State, None, "Previous owner") },
+                Row::of(RowKind::Button, None, "Make it your main home"),
+                Row { value: Some("2 of 3 installed".into()), ..Row::of(RowKind::Button, None, "Customize") },
+            ],
+            ..Page::default()
+        };
+        let px = draw(&home, 512, 1024);
+        write_png(&out.join("broker-home-inside.png"), 512, 1024, &px);
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the network's home and Shillow.
+    #[test]
+    fn network_pages() {
+        use super::{AppIcon::*, *};
+        let s = String::from;
+        let show = |name: &str, page: Page| {
+            let px = draw(&page, 512, 1024);
+            assert_eq!(px.len(), 512 * 1024);
+            if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT") {
+                write_png(&std::path::PathBuf::from(dir).join(format!("vc-{name}.png")), 512, 1024, &px);
+            }
+        };
+        let apps = [(Shillow, "Shillow"), (Market, "Market"), (Dock, "Dock Tease"), (Homes, "Homes"), (Mine, "My Business"), (Business, "ZitBuySell"), (Underworld, "Underworld"), (Crew, "Crew"), (Weather, "Weather"), (Bank, "Bank"), (super::AppIcon::Radio, "Radio"), (Wait, "Wait"), (Casino, "Casino")];
+        let l = |a: &str, b: &str, c: &str, d| (a.to_owned(), b.to_owned(), c.to_owned(), d);
+        show("bank", Page { bank: Some(super::Bank { balance: s("$148,350"), cash: s("$1,044,797"), acts: [(s("Move all to BuckMe"), s("$148,350")), (s("Move some"), s("\u{25c4}  $10,000  \u{25ba}")), (s("Deposit"), s("\u{25c4}  $10,000  \u{25ba}"))], chosen: 2, off: [false; 3], log: vec![l("Rent", "Today", "+$1,840", true), l("Drug sale", "Today", "+$96,000", true), l("Moved to BuckMe", "Yesterday", "-$25,000", false), l("Business takings", "Yesterday", "+$900", true), l("Sold: Sultan", "3 days ago", "+$16,500", true)], hints: [s("A  Move the money"), s("B  Back")], notice: None }), ..Page::default() });
+        let crew = |chosen, thread, bubbles: Vec<super::Bubble>, replies: &[&'static str]| Page { chat: Some(super::Chat {
+            rows: [("Mandy", "42470004", "With you", "nobody shoots at my man but me", 0), ("Cal", "42470005", "Available", "bro i found a lizard", 1), ("Lucia", "lucia", "Blocked", "ill take care of ur car", 0)].map(|(n, p, st, last, unread)| super::ChatRow { name: s(n), photo: std::env::var_os("LARP_CHAT_PHOTOS").map(|d| std::path::PathBuf::from(d).join(format!("{p}.png"))), status: s(st), near: n == "Mandy", last: s(last), unread }).into(),
+            chosen, thread, bubbles, replies: replies.iter().map(|&r| String::from(r)).collect(), reply: 0, hints: [s("A  Send"), s("B  Back")] }), ..Page::default() };
+        let bub = |side, t: &'static str, sticker| super::Bubble { side, text: String::from(t), sticker };
+        use super::Side;
+        show("crew-list", crew(1, false, vec![], &[]));
+        show("crew-mandy", crew(0, true, vec![bub(Side::Mine, "You busy babe?", None), bub(Side::Theirs, "always busy missing you. dinner date or shootout date?", Some(EmKiss)), bub(Side::Mine, "Shootout. Bring the gun", None), bub(Side::Theirs, "ooh my favorite kind of date. omw babe", Some(EmEyes)), bub(Side::Note, "Mandy joined you", None), bub(Side::Theirs, "nobody shoots at my man but me", Some(EmLips))], &["Wait here babe", "You're the best", "Head home babe"]));
+        show("crew-cal", crew(1, true, vec![bub(Side::Theirs, "bro i found a lizard", Some(EmLaugh)), bub(Side::Mine, "Come hang out", None), bub(Side::Theirs, "say less. bringing beers", Some(EmBeer)), bub(Side::Theirs, "...", None)], &["Come hang out", "I need backup, bring a gun", "Yo you up?"]));
+        show("crew-lucia", crew(2, true, vec![bub(Side::Mine, "its over lucia. im breaking up with you", None), bub(Side::Theirs, "excuse me??", None), bub(Side::Theirs, "over TEXT jason. TEXT", None), bub(Side::Theirs, "after i did TIME for you", None), bub(Side::Mine, "take care of yourself", None), bub(Side::Theirs, "ill take care of ur car. keys are in the canal btw", None), bub(Side::Note, "You blocked Lucia", None)], &[]));
+        show("crew", Page { network: Some(Network { title: s("Crew"), cash: s("$80,255"), apps: vec![(Messages, s("Messages")), (Merryweather, s("Merryweather"))], chosen: 0, card: [s("Messages"), String::new(), s("Cal: bro i found a lizard")], hints: [s("A  Open"), s("B  Back")], badges: vec![(0, 1)], ..Network::default() }), ..Page::default() });
+        let t = |l: &'static str, ground, ink| super::Tile { letters: String::from(l), ground, ink };
+        let dial = |on| Page { radio: Some(super::Radio { on, name: s(if on { "Vice City FM" } else { "Radio is off" }), about: s(if on { "80s pop" } else { "Press A to turn it on" }), song: s(if on { "Song name - Artist" } else { "" }), volume: 7, tiles: [("F", 0xff3d8b, 0xffd23f), ("VC", 0x7a3cff, 0x5ff0ff), ("V", 0xc3202f, 0xffffff), ("LO", 0xff8a1f, 0xfff3c4), ("BC", 0x2c7a4b, 0xffe08a), ("E", 0xe85d9c, 0xffffff), ("X", 0x32323c, 0xe9e9ef), ("H", 0xf0a81c, 0x3a1d00), ("J", 0x1f5fae, 0xffe9b0), ("AB", 0x0f8a5f, 0xffd23f)].map(|(l, g, i)| t(l, g, i)).into(), chosen: 1, hints: [s(if on { "A  Turn off" } else { "A  Turn on" }), s("B  Back")], keys: s("\u{25c4} \u{25ba}  Station        \u{25b2} \u{25bc}  Volume"), notice: None }), ..Page::default() };
+        show("radio", dial(true));
+        show("radio-off", dial(false));
+        show("weather", Page { network: Some(Network {
+            title: s("Weather"), label: s("Right now"), cash: s("Sunny"), apps: [(WxNormal, "Normal"), (WxSunny, "Sunny"), (WxClear, "Clear"), (WxCloudy, "Cloudy"), (WxOvercast, "Overcast"), (WxFoggy, "Fog"), (WxRain, "Rain"), (WxStorm, "Storm"), (WxHurricane, "Hurricane"), (WxDynamic, "Dynamic"), (WxHaarp, "HAARP")].map(|(i, n)| (i, n.into())).into(), chosen: 10,
+            card: [s("HAARP"), s("$5,000,000"), s("Government surplus. Controls the weather")], change: None, hints: [s("A  Buy it"), s("B  Back")], notice: None, ..Network::default()
+        }), ..Page::default() });
+        show("lawyer", Page { title: s("Phil T. Lucre, Esq."), back: true, back_to: Some(s("Underworld")), money: Some(s("$80,255")), rows: vec![Row { value: Some(s("$5,000")), ..Row::item(None, "Clear wanted level") }, Row { value: Some(s("$25,000")), ..Row::item(None, "Police look away") }, Row { face: Some(Lawyer), detail: Some(s("Attorney at law, mostly around it. Phil arranges things with the police, paid by the job. Some prices depend on your wanted level or the distance to your map marker.")), ..Row::of(RowKind::Note, None, "") }], chosen: Some(0), ..Page::default() });
+        show("underworld", Page { title: s("Underworld"), back: true, rows: vec![Row { value: Some(s("9")), more: true, ..Row::item(None, "Empire") }, Row { value: Some(s("3")), more: true, face: Some(Lawyer), ..Row::item(None, "Phil T. Lucre, Esq.") }], chosen: Some(1), ..Page::default() });
+        show("home", Page { network: Some(Network {
+            cash: s("$80,255"), apps: apps.map(|(i, n)| (i, n.into())).into(), chosen: 0, card: [s("Shillow"), s("$181,300"), s("Buy property, rent it, sell it")],
+            change: Some((s("+11.2%"), true)), hints: [s("A  Open"), s("B  Close")], notice: None, ..Network::default()
+        }), ..Page::default() });
+        let own = |n: &str, st: &str, p: &str, w: &str, g: &str, tone| Holding { name: n.into(), state: st.into(), paid: p.into(), worth: w.into(), gain: g.into(), tone };
+        let of = |tab, view, chosen, notice: Option<&str>| Page { shillow: Some(super::Shillow { cash: s("$80,255"), tab, view, chosen, hints: [s("A  Open"), s("LB RB  Homes, land"), s("B  Back")], notice: notice.map(Into::into) }), ..Page::default() };
+        let rows = vec![own("Parlor Apartments", "Rented, 9 days left", "95,000", "108,300", "+14.0%", Tone::Good), own("Keys Roadside Lot", "Land", "40,000", "46,400", "+16.0%", Tone::Good), own("Dunk's Trailer", "Empty, 2 days", "28,000", "26,600", "-5.0%", Tone::Bad)];
+        let full = |rows| ShillowView::Statement { worth: s("$181,300"), paid: s("Paid $163,000"), gain: s("Gain $18,300, +11.2%"), tone: Tone::Good, parts: [(0.6, s("Rented 60%")), (0.15, s("Empty 15%")), (0.25, s("Land 25%"))], rows, total: [s("163,000"), s("181,300"), s("+11.2%")], rent: s("$1,900 a day") };
+        show("portfolio", of(Some(0), full(rows.clone()), 0, None));
+        show("portfolio-many", of(Some(0), full(rows.iter().cycle().take(9).cloned().collect()), 7, None));
+        show("portfolio-none", of(Some(0), full(vec![]), 0, None));
+        let sale = |n: &str, l: &str, p: &str, c: &str, tone, sketch| Listing { name: n.into(), line: l.into(), price: p.into(), change: c.into(), tone, photo: None, sketch };
+        show("homes", of(Some(1), ShillowView::Listings(vec![sale("Dunk's Trailer", "$560 a day", "$28,000", "Down 0.4%", Tone::Bad, Sketch::Trailer), sale("Southside House", "$1,240 a day", "$62,000", "Up 1.1%", Tone::Good, Sketch::House), sale("Beach Rose Apartments", "$4,200 a day", "$210,000", "Steady", Tone::Plain, Sketch::Flats), sale("Aichi Condominiums", "$6,800 a day", "$340,000", "Up 2%", Tone::Good, Sketch::Tower), sale("Keys Beach Plot", "The Keys", "$76,000", "Up 4%", Tone::Good, Sketch::Lot)]), 1, None));
+        let f = |a: &str, b: &str, t| (a.to_owned(), b.to_owned(), t);
+        show("property", of(None, ShillowView::Property { photo: None, sketch: Sketch::Flats, name: s("Parlor Apartments"), value: s("$108,300"), worth: vec![95., 96.2, 94.8, 97.9, 99.4, 98.1, 101., 103.6, 102.2, 105.7, 107.1, 108.3], tone: Tone::Good,
+            facts: vec![f("You paid", "$95,000", Tone::Plain), f("Gain in value", "$13,300", Tone::Good), f("Rent collected", "$22,800", Tone::Good), f("Agent's fee if sold, 5%", "-$5,415", Tone::Bad), f("Total profit if sold today", "$30,685", Tone::Good)],
+            buttons: vec![s("Keep it"), s("Sell for $102,885"), s("Mark on the map")] }, 0, Some("Setting the waypoint...")));
+        show("dear", of(None, ShillowView::Property { photo: None, sketch: Sketch::House, name: s("Starfish Estate"), value: s("$35,412,300"), worth: vec![95., 96.2, 94.8, 97.9], tone: Tone::Good,
+            facts: vec![f("You need", "$35,332,045 more", Tone::Bad), f("Made after", "Star Island", Tone::Plain), f("Today", "Up 0.4%", Tone::Good), f("Price a week ago", "$35,100,000", Tone::Plain), f("Rent", "$354,120 a day", Tone::Plain), f("Pays for itself in", "about 100 days", Tone::Plain)],
+            buttons: vec![s("Keep looking"), s("Buy for $35,412,300"), s("Mark on the map")] }, 0, None));
+        show("dear-list", of(Some(1), ShillowView::Listings([("Starfish Estate", "$354,120 a day", "$35,412,300"), ("Gellhorn Trailer", "$1,240 a day", "$62,000"), ("Keys Mobile Home", "$8,800 a day", "$440,000"), ("Vice Beach Lot", "Vice Beach", "$2,900,000")].map(|(n, l, p)| Listing { name: s(n), line: s(l), price: s(p), change: s("Up 0.4%"), tone: Tone::Good, photo: None, sketch: Sketch::House }).into()), 0, None));
+        let icon = Page { home_icon: true, home_slot: Some(14), no_badge: true, ..Page::default() };
+        show("icon", icon);
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the smuggler among the contacts.
+    #[test]
+    fn grouper_pages() {
+        use super::{AppIcon::EmBeer, Bubble, Side, *};
+        let s = String::from;
+        let crew = |name: &str, thread, status: &'static str, last: &'static str, unread, bubbles: &[(Side, &'static str, Option<super::AppIcon>)], replies: &[&'static str]| {
+            let rows = [("Pete", "pete", status, last, unread), ("Mandy", "42470004", "Available", "saw a car like yours", 0), ("Cal", "42470005", "Available", "bro i found a lizard", 0), ("Dunk", "dunk", "Available", "you wanna buy a boat motor", 1), ("Vicki", "vicki", "Available", "bored. do a crime with me", 0), ("Lucia", "lucia", "Blocked", "ill take care of ur car", 0)]
+                .map(|(n, p, st, last, unread)| super::ChatRow { name: s(n), photo: std::env::var_os("LARP_CHAT_PHOTOS").map(|d| std::path::PathBuf::from(d).join(format!("{p}.png"))), status: s(st), near: false, last: s(last), unread });
+            let page = Page { chat: Some(super::Chat { rows: rows.into(), chosen: 0, thread, bubbles: bubbles.iter().map(|b| Bubble { side: b.0, text: s(b.1), sticker: b.2 }).collect(), replies: replies.iter().map(|r| s(r)).collect(), reply: 0, hints: [s(if thread { "A  Send" } else { "A  Open" }), s("B  Back")] }), ..Page::default() };
+            let px = draw(&page, 512, 1024);
+            assert_eq!(px.len(), 512 * 1024);
+            if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT") {
+                write_png(&std::path::PathBuf::from(dir).join(format!("vc-{name}.png")), 512, 1024, &px);
+            }
+        };
+        use Side::{Mine, Note, Theirs};
+        let friend = |file: &str, who: &'static str, photo: &str, bubbles: &[(Side, &'static str)], replies: &[&'static str]| {
+            let row = super::ChatRow { name: s(who), photo: std::env::var_os("LARP_CHAT_PHOTOS").map(|d| std::path::PathBuf::from(d).join(format!("{photo}.png"))), status: s(if file == "lucia5" { "In the hospital" } else if who == "Lucia" { "Mad at you" } else { "With you" }), near: true, last: String::new(), unread: 0 };
+            let page = Page { chat: Some(super::Chat { rows: vec![row].into(), chosen: 0, thread: true, bubbles: bubbles.iter().map(|b| Bubble { side: b.0, text: s(b.1), sticker: None }).collect(), replies: replies.iter().map(|r| s(r)).collect(), reply: 0, hints: [s("A  Send"), s("B  Back")] }), ..Page::default() };
+            if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT") {
+                write_png(&std::path::PathBuf::from(dir).join(format!("vc-{file}.png")), 512, 1024, &draw(&page, 512, 1024));
+            }
+        };
+        friend("mandy2", "Mandy", "42470004", &[(Theirs, "a pelican stole my sandwich. handle it"), (Mine, "Shootout. Bring the gun"), (Theirs, "canceling my nail appointment for this. you owe me"), (Note, "Mandy joined you"), (Theirs, "he said hi to me first. so technically he started it"), (Mine, "You're the best"), (Theirs, "screenshotted. framing it")], &["Wait here babe", "You're the best", "Head home babe"]);
+        friend("cal2", "Cal", "42470005", &[(Theirs, "there is a gator in the pool. its chill"), (Mine, "Come hang out"), (Theirs, "already in the car bro. whose car is this"), (Note, "Cal joined you"), (Mine, "Wait here"), (Theirs, "bet. gonna practice my kickflip. no board")], &["Let's go", "You're a legend", "Head home bro"]);
+        friend("dunk", "Dunk", "dunk", &[(Mine, "Dunk. You alive?"), (Theirs, "yeah man. in a bush. long story"), (Mine, "I need backup, bring a gun"), (Theirs, "i can bring the gun or the courage. not both"), (Note, "Dunk joined you"), (Theirs, "my mullet has a hole in it. MY MULLET")], &["Wait here", "You're alright, Dunk", "Head home Dunk", "You hungry?", "You vs a gator, who wins?"]);
+        friend("vicki", "Vicki", "vicki", &[(Theirs, "dunk tried to pay me back in batteries"), (Mine, "I need backup, bring a gun"), (Theirs, "is it an ex. please let it be an ex"), (Note, "Vicki joined you"), (Theirs, "that was for every table that never tipped"), (Mine, "You're the coolest neighbor"), (Theirs, "who died. why are you being nice")], &["Wait here", "You're the coolest neighbor", "Go home Vicki"]);
+        friend("lucia2", "Lucia", "lucia", &[(Note, "You unblocked Lucia"), (Mine, "Mandy is a better shot than you"), (Theirs, "put her on the phone. put her on the phone RIGHT NOW"), (Theirs, "im coming for you jason. youre cooked")], &["Your cooking is a crime", "I kept the good couch", "Prison was more fun than you", "You snore like an airboat"]);
+        friend("lucia5", "Lucia", "lucia", &[(Theirs, "you put me in the hospital. the gown has DUCKS on it"), (Mine, "You still owe me 40 bucks"), (Theirs, "i took a BULLET for you. thats 40 bucks"), (Theirs, "im writing your name on my cast. then hitting it")], &["I deleted all our pictures", "Even Cal liked me more", "Bet you miss me", "You drive like you're blindfolded"]);
+        friend("lucia6", "Lucia", "lucia", &[(Theirs, "im on so much medicine i almost forgave you. almost"), (Theirs, "im out. they gave me a lollipop and a REASON TO LIVE"), (Mine, "Bet you miss me"), (Theirs, "i miss my toaster. you i would run over"), (Theirs, "im coming for you jason. youre cooked")], &["You drive like you're blindfolded", "Mandy is a better shot than you", "Your cooking is a crime", "I kept the good couch"]);
+        friend("lucia3", "Lucia", "lucia", &[(Mine, "I kept the good couch"), (Theirs, "that couch was stolen anyway. i stole it. its MINE"), (Mine, "Even Cal liked me more"), (Theirs, "cal thinks a lizard is his cousin jason"), (Mine, "Bet you miss me"), (Theirs, "like a mosquito misses a windshield")], &["You drive like you're blindfolded", "New phone who dis", "I never liked your music", "You still owe me 40 bucks"]);
+        friend("pete2", "Pete", "pete", &[(Theirs, "couldnt sleep. want to commit a federal crime?"), (Mine, "Depends. What's the job?"), (Theirs, "same deal. 4 bales in the water, nobody around"), (Theirs, "or 6 bales of the white stuff. $152,000 but its hot. your call"), (Mine, "Give me the cocaine"), (Theirs, "its on your map. grab all 6 and get out of there")], &["On my way", "Call it off"]);
+        let pic = std::env::var_os("LARP_SHOP_PICTURES").map(std::path::PathBuf::from).unwrap_or_default();
+        let unit = |n: u32, name: &'static str, price: &'static str| Row { value: Some(s(price)), thumb: Some(pic.join(format!("guards/4247001{n}.png"))), more: true, ..Row::item(None, name) };
+        let base = Page { back: true, back_to: Some(s("Crew")), money: Some(s("$1,109,598")), footer: Some(s("A  Look     B  Back")), ..Page::default() };
+        let list = Page { title: s("Merryweather"), kicker: Some(s("4 of 6")), chosen: Some(3), rows: vec![unit(1, "Watchman", "$1,000"), unit(2, "Patrol unit", "$5,000"), unit(3, "Close protection", "$10,000"), unit(4, "Contractor team", "$25,000"), unit(5, "Black ops", "$75,000")], ..base.clone() };
+        let state = |l: &'static str, v: &'static str| Row { value: Some(s(v)), ..Row::of(RowKind::State, None, l) };
+        let trooper = Page { title: s("LHP Buffalo"), back_to: Some(s("Cars")), kicker: Some(s("Listing 40 of 85 \u{b7} Cars")), chosen: Some(5), picture: Some(pic.join("guards/lhp.png")), rows: vec![Row { detail: Some(s("Leonida Highway Patrol state trooper car. '19 Buffalo, push bar, hidden lights. Sold at auction. The troopers would like it back.")), ..Row::of(RowKind::Note, None, "") }, state("Livery", "State Trooper"), state("Lights", "All blue"), state("Delivery", "To the road near you"), state("Cash after", "$1,077,598"), Row { value: Some(s("$32,000")), ..Row::of(RowKind::Button, None, "Buy") }], footer: Some(s("A  Choose     B  Back")), ..base.clone() };
+        if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) {
+            write_png(&dir.join("vc-lhp.png"), 512, 1024, &draw(&trooper, 512, 1024));
+        }
+        let mut offers = Vec::new();
+        for (n, name, team, weapons, rate, price, about) in [
+            (2u32, "Patrol unit", "3 soldiers", "Pistols, shotgun", "$2,000 a day, at midnight", "$5,000", "Three soldiers in combat fatigues, one training video. They follow you, ride in your car and fight anyone who attacks you."),
+            (3, "Close protection", "2 operators", "Submachine guns", "$3,500 a day, at midnight", "$10,000", "Two operators in light tactical gear, with twice a watchman's health. They clear every room, even the bathroom."),
+            (4, "Contractor team", "3 contractors", "Carbine rifles", "$6,000 a day, at midnight", "$25,000", "Three contractors in heavy combat gear who are not allowed back in four countries. Good shots, with two and a half times a watchman's health."),
+        ] {
+            offers.push((n, Page { title: s(name), back_to: Some(s("Merryweather")), kicker: Some(format!("Listing {n} of 5").into()), chosen: Some(4), picture: Some(pic.join(format!("guards/4247001{n}.png"))), rows: vec![Row { detail: Some(s(about)), ..Row::of(RowKind::Note, None, "") }, state("Team", team), state("Weapons", weapons), state("Rate", rate), Row { value: Some(s(price)), ..Row::of(RowKind::Button, None, "Sign the contract") }], footer: Some(s("A  Choose     B  Back")), ..base.clone() }));
+        }
+        if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) {
+            write_png(&dir.join("vc-mw-list.png"), 512, 1024, &draw(&list, 512, 1024));
+            for (n, p) in &offers {
+                write_png(&dir.join(format!("vc-mw-{n}.png")), 512, 1024, &draw(p, 512, 1024));
+            }
+        }
+        crew("grouper-list", false, "Has work for you", "you know how to run an airboat?", 1, &[], &[]);
+        crew("grouper-1", true, "Has work for you", "", 0, &[(Theirs, "you know how to run an airboat?", None), (Mine, "Depends. What's the job?", None), (Theirs, "flying in low tonight, lights off. 4 bales going down in the mangroves", None), (Theirs, "get them to skeeter before sunup. $60,000 cash", None)], &["I'm in. Send the spot", "Not tonight"]);
+        crew("grouper-2", true, "On a job", "", 0, &[(Mine, "I'm in. Send the spot", None), (Theirs, "marked it. stay off the main channel", None), (Note, "4 of 4 bales picked up", None), (Theirs, "now run it to skeeter. old stilt shack out in grassrivers", None), (Theirs, "walk up slow. he dont like surprises", None)], &["On my way", "Cops are on me", "Call it off"]);
+        crew("grouper-3", true, "Next run tomorrow night", "", 0, &[(Theirs, "walk up slow. he dont like surprises", None), (Note, "Sold to Skeeter for $60,000", None), (Theirs, "skeeter counted it twice. says youre alright", None), (Mine, "Got anything else?", None), (Theirs, "let the swamp cool off. tomorrow night", Some(EmBeer))], &["Text me when you fly", "How do I earn more?"]);
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the bed's alarm.
+    #[test]
+    fn alarm_page() {
+        let p = |n: &str, t: &str, on| (n.to_owned(), t.to_owned(), on);
+        for (name, time, half, on) in [("alarm-4pm", "4:00", "PM", false), ("alarm-midnight", "12:00", "AM", true)] {
+            let page = Page {
+                alarm: Some(super::Alarm {
+                    title: "Alarm".into(), now: "Now 8:44 AM".into(), time: (time.into(), half.into()), length: "7 h 16 min of sleep".into(),
+                    presets: vec![p("Morning", "7:00 AM", false), p("Noon", "12:00 PM", false), p("Evening", "6:00 PM", false), p("Night", "12:00 AM", on)],
+                    button: "Sleep and save".into(),
+                    hints: ["Left / Right: one hour".into(), "Up / Down: morning, noon, evening, night".into(), "Select: sleep     Back: get up".into()],
+                }),
+                ..Page::default()
+            };
+            let px = draw(&page, 512, 1024);
+            assert_eq!(px.len(), 512 * 1024);
+            // The whole screen is the page's, to its last row.
+            assert_eq!([px[0], px[512 * 1024 - 1]], [[0x10, 0x14, 0x26, 255]; 2]);
+            if let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT") {
+                write_png(&std::path::PathBuf::from(out).join(format!("{name}.png")), 512, 1024, &px);
+            }
+        }
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the three main pages as the app makes them.
+    #[test]
+    fn classifieds_pages() {
+        let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) else { return };
+        let pic = std::env::var_os("LARP_SHOP_PICTURES").map(std::path::PathBuf::from).unwrap_or_default();
+        let photo = |n: &str| Some(pic.join(format!("{n}.png")));
+        let kinds = [("Cars", 84, "vehicles/893f984b"), ("Motorcycles & bicycles", 16, "vehicles/0e4b5625"), ("Trucks, vans & service", 31, "vehicles/f6e35ff6"), ("Boats", 14, "vehicles/090e2137"), ("Homes", 1, "buildings/3bbf01dd"), ("Garages", 21, "buildings/ea17bc53"), ("Businesses", 22, "buildings/d72e7e9f"), ("Bribes", 3, ""), ("Bodyguards", 3, "guards/42470001"), ("Predators", 7, "pets/5054ff2a")];
+        let mut rows: Vec<Row> = kinds.iter().map(|(n, c, p)| Row { value: Some(c.to_string()), more: true, thumb: photo(p).filter(|_| !p.is_empty()), ..Row::item(None, *n) }).collect();
+        rows.push(Row { value: Some("Game's price".into()), more: true, ..Row::item(Some('$'), "Price") });
+        let base = Page { back: true, money: Some("$1,025,114".into()), ..Page::default() };
+        let home = Page { title: "VC Network".into(), title_mark: true, back_to: Some("Phone".into()), kicker: Some("Buy anything in Leonida".into()), footer: Some("A  Open     LB RB  Skip     B  Close".into()), chosen: Some(0), rows, ..base.clone() };
+        let car = |n: &str, p: &str, v: &str| Row { value: Some(v.into()), thumb: photo(p), ..Row::item(None, n) };
+        let list = Page {
+            title: "Cars".into(), back_to: Some("VC Network".into()), kicker: Some("2 of 84".into()), footer: Some("A  Look     LB RB  Skip 8     B  Back".into()), chosen: Some(2),
+            rows: vec![
+                Row { fill: 1.0, ..Row::of(RowKind::Chips, None, "A to Z\nCheapest\nCan afford") },
+                car("Outlaw", "vehicles/0e4b5625", "$24,500"), car("Dominator", "vehicles/893f984b", "$38,000"), car("'90 Elegy", "vehicles/f856efdb", "$52,000"),
+                Row { value: None, tag: Some("Yours x2".into()), ..car("'74 Vamos", "vehicles/ff4fb00a", "") },
+                car("Fire Truck", "vehicles/f6e35ff6", "$550,000"), car("Benefactor Schwartzer Special Edition", "vehicles/f856efdb", "$1,250,000"),
+            ],
+            ..base.clone()
+        };
+        let item = Page {
+            title: "Dominator".into(), back_to: Some("Cars".into()), kicker: Some("Listing 23 of 84 \u{b7} Cars".into()), footer: Some("A  Choose     B  Back".into()), chosen: Some(2), picture: photo("vehicles/893f984b"),
+            rows: vec![
+                Row { detail: Some("Popular muscle car with an imposing profile. Parked in a free spot of a garage you own, and in My Vehicles at once.".into()), ..Row::of(RowKind::Note, None, "") },
+                Row { value: Some("$987,114".into()), ..Row::of(RowKind::State, None, "Cash after") },
+                Row { value: Some("$38,000".into()), ..Row::of(RowKind::Button, None, "Buy") },
+            ],
+            ..base.clone()
+        };
+        let parked = |n: &str, p: &str, v: Option<&str>, d: &str| Row { value: v.map(Into::into), detail: Some(d.into()), disabled: v.is_none(), thumb: photo(p), ..Row::item(None, n) };
+        let sell = Page {
+            title: "Sell a vehicle".into(), back_to: Some("VC Network".into()), kicker: Some("1 of 4".into()), footer: Some("A  Look     B  Back".into()), chosen: Some(0),
+            rows: vec![parked("Dominator", "vehicles/893f984b", Some("$10,000"), "7th Avenue Garage"), parked("Growler", "vehicles/f856efdb", None, "Empty the trunk first."), parked("'74 Vamos", "vehicles/ff4fb00a", Some("$18,000"), "Port Gellhorn Station Garage"), parked("Outlaw", "vehicles/0e4b5625", None, "It is out. Park it first.")],
+            ..base.clone()
+        };
+        let one = Page {
+            title: "Dominator".into(), back_to: Some("Your vehicles".into()), footer: Some("A  Choose     B  Back".into()), chosen: Some(4), picture: photo("vehicles/893f984b"),
+            rows: vec![
+                Row { detail: Some("VC Network buys it back for half its price. It leaves your garage for good, with everything fitted to it.".into()), ..Row::of(RowKind::Note, None, "") },
+                Row { value: Some("7th Avenue Garage".into()), ..Row::of(RowKind::State, None, "Parked at") },
+                Row { value: Some("1".into()), ..Row::of(RowKind::State, None, "Spot") },
+                Row::of(RowKind::Button, None, "Keep it"),
+                Row { value: Some("$10,000".into()), ..Row::of(RowKind::Button, None, "Sell it") },
+            ],
+            ..base.clone()
+        };
+        for (n, p) in [("6sell", &sell), ("7one", &one)] {
+            write_png(&out.join(format!("new-{n}.png")), 512, 1024, &draw(p, 512, 1024));
+        }
+        let shop = Page {
+            title: "Peewees - Belville".into(), back_to: Some("Businesses".into()), kicker: Some("Listing 14 of 22 \u{b7} Businesses".into()), footer: Some("A  Choose     B  Back".into()), chosen: Some(4), picture: photo("buildings/d72e7e9f"),
+            rows: vec![
+                Row { detail: Some("A diner partnership. Hold Y at its door to collect the takings.".into()), ..Row::of(RowKind::Note, None, "") },
+                Row { value: Some("$8,400".into()), ..Row::of(RowKind::State, None, "Ready to collect") },
+                Row { value: Some("12/40".into()), fill: 0.3, ..Row::of(RowKind::Bar, None, "Supplies") },
+                Row::of(RowKind::Button, None, "Show on the map"),
+                Row { value: Some("$8,400".into()), detail: Some("Keeps the takings safe while you are away.".into()), ..Row::of(RowKind::Button, None, "Night safe") },
+                Row { value: Some("1 of 2".into()), ..Row::of(RowKind::Button, None, "Upgrades") },
+            ],
+            notice: Some("Not enough money. You are $25,865,316 short.".into()), notice_refused: true,
+            ..base
+        };
+        for (n, p) in [("1home", &home), ("2list", &list), ("3item", &item), ("4shop", &shop)] {
+            write_png(&out.join(format!("new-{n}.png")), 512, 1024, &draw(p, 512, 1024));
+        }
+        write_png(&out.join("new-5end.png"), 512, 1024, &draw(&Page { chosen: Some(10), ..home }, 512, 1024));
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: sample pages drawn to PNG files.
+    #[test]
+    fn sample_pages() {
+        let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT") else { return };
+        let out = std::path::PathBuf::from(out);
+        let pictures = std::env::var_os("LARP_SHOP_PICTURES").map(std::path::PathBuf::from).unwrap_or_default();
+        let groups = [("Cars", '\u{1F697}', 98), ("Motorcycles & bicycles", '\u{1F3CD}', 16), ("Boats", '\u{1F6A4}', 5), ("Garages", '\u{1F17F}', 21), ("Homes", '\u{1F3E0}', 9)];
+        let mut rows: Vec<Row> = groups.iter().map(|(n, i, c)| Row { detail: Some(format!("{c} for sale")), more: true, ..Row::item(Some(*i), *n) }).collect();
+        rows.push(Row { detail: Some("A changes it".into()), value: Some("Game's price".into()), ..Row::item(Some('\u{1F4B0}'), "Price") });
+        let home = Page { title: "VC Network".into(), title_mark: true, back: true, chosen: Some(1), money: Some("$1,234,567".into()), rows, ..Page::default() };
+        let cars = ["Banshee", "Buffalo", "Carbonizzare", "Cheetah Classic", "Comet S2", "Coquette", "Dominator", "Elegy", "Emerus", "Sultan", "Tempesta"];
+        let list = Page {
+            title: "Cars".into(),
+            back: true,
+            chosen: Some(9),
+            rows: cars.iter().enumerate().map(|(i, c)| Row { value: Some(format!("${},{:03}", 5 + i * 3, (i * 250) % 1000)), tag: (i == 3).then(|| "Owned".to_owned()), thumb: Some(pictures.join("vehicles").join(["207709b7.png", "66a60ae5.png", "10b20896.png"][i % 3])), ..Row::item(None, *c) }).collect(),
+            money: Some("$1,234,567".into()),
+            footer: Some("10 / 98".into()),
+            ..Page::default()
+        };
+        let item = Page {
+            title: "Sultan".into(),
+            back: true,
+            chosen: Some(1),
+            rows: vec![
+                Row { detail: Some("Car. Parked in a free spot of a garage you own; it is in My Vehicles at once and can be requested.".into()), value: Some("$5,400".into()), ..Row::of(RowKind::Note, None, "Cars") },
+                Row { tag: None, ..Row::of(RowKind::Button, Some('\u{2714}'), "Buy for $5,400") },
+                Row { value: Some("12/40".into()), fill: 0.3, ..Row::of(RowKind::Bar, None, "Supplies") },
+                Row { disabled: true, ..Row::of(RowKind::Button, Some('\u{2714}'), "Staff: bought") },
+            ],
+            picture: Some(pictures.join("vehicles").join("207709b7.png")),
+            no_picture: Some("No photo yet".into()),
+            ..Page::default()
+        };
+        let home2 = Page {
+            title: "Port Gellhorn Motel Suite".into(),
+            back: true,
+            chosen: Some(1),
+            rows: vec![
+                Row { detail: Some("A home of your own: its blip shows on the map; hold Y at its door to go in. This home is yours. Garage spots: 1, vehicles parked: 0.".into()), value: Some("Owned".into()), ..Row::of(RowKind::Note, None, "Homes") },
+                Row { disabled: true, ..Row::of(RowKind::Button, Some('\u{2022}'), "Owned") },
+            ],
+            picture: Some(pictures.join("buildings").join("85e736e9.png")),
+            picture2: Some(pictures.join("buildings").join("85e736e9-inside.png")),
+            money: Some("$1,234,567".into()),
+            ..Page::default()
+        };
+        let px = draw(&home2, 512, 1024);
+        write_png(&out.join("page-home2.png"), 512, 1024, &px);
+        // A home's Customize page (shoppacks.rs): packs with their text.
+        let packs = Page {
+            title: "Customize: Vice Seven Condo".into(),
+            back: true,
+            chosen: Some(1),
+            rows: vec![
+                Row { detail: Some("Add to Vice Seven Condo. What you buy is in place at once if you are inside, and stays with the home.".into()), value: Some("2 of 4 installed".into()), ..Row::of(RowKind::Note, None, "Homes") },
+                Row { value: Some("$2,500".into()), detail: Some("A shower. Hold Y in it to get clean: 20 minutes pass.".into()), ..Row::of(RowKind::Button, None, "Buy shower") },
+                Row { value: Some("$6,000".into()), detail: Some("A treadmill. Press Y at it to run. It takes the kettlebell's corner: buying it takes the kettlebell out.".into()), ..Row::of(RowKind::Button, None, "Buy treadmill") },
+                Row { value: Some("Installed".into()), ..Row::of(RowKind::State, None, "Kettlebell") },
+                Row { value: Some("Installed".into()), ..Row::of(RowKind::State, None, "25 lb kettlebell") },
+            ],
+            picture: Some(pictures.join("buildings").join("5c9c70e7.png")),
+            money: Some("$1,234,567".into()),
+            ..Page::default()
+        };
+        let px = draw(&packs, 512, 1024);
+        write_png(&out.join("page-packs.png"), 512, 1024, &px);
+        let bought = Page { notice: Some("Sultan: bought for $5,400 and parked. It is in the phone's My Vehicles list, under Garage.".into()), ..item.clone() };
+        let banner = Page {
+            rows: vec![Row { detail: Some("Press Y: vehicles and property".into()), value: Some("Y".into()), ..Row::of(RowKind::Button, Some('\u{1F6CD}'), "Shop") }],
+            chosen: Some(0),
+            banner: true,
+            ..Page::default()
+        };
+        for (name, page) in [("home", &home), ("list", &list), ("item", &item), ("bought", &bought), ("banner", &banner)] {
+            let px = draw(page, 512, 1024);
+            write_png(&out.join(format!("page-{name}.png")), 512, 1024, &px);
+        }
+        // The home-screen icon over the title's home screen (run 220's dump,
+        // half size: doubled), only the region copied.
+        if let Some(home) = std::env::var_os("LARP_PHONE_HOME_DUMP").and_then(|p| std::fs::read(p).ok()).and_then(|b| super::super::png::decode(&b).ok()) {
+            let page = Page { home_icon: true, ..Page::default() };
+            let px = draw(&page, 512, 1024);
+            let mut out_px: Vec<[u8; 4]> = (0..1024u32 * 512).map(|i| {
+                let (x, y) = (i % 512, i / 512);
+                let p = home.pixels[((y / 2).min(home.height - 1) * home.width + (x / 2).min(home.width - 1)) as usize];
+                [p[0], p[1], p[2], 255]
+            }).collect();
+            for [x0, y0, x1, y1] in region(&page, 512, 1024) {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        out_px[(y * 512 + x) as usize] = px[(y * 512 + x) as usize];
+                    }
+                }
+            }
+            write_png(&out.join("page-home-icon.png"), 512, 1024, &out_px);
+            // Chosen with the d-pad, the title's ring (on slot
+            // LARP_PHONE_RING_SLOT, else 0) taken away.
+            let ring: u8 = std::env::var("LARP_PHONE_RING_SLOT").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            let base: Vec<[u8; 4]> = if home.width == 512 {
+                home.pixels.iter().map(|p| [p[0], p[1], p[2], 255]).collect()
+            } else {
+                (0..1024u32 * 512).map(|i| {
+                    let (x, y) = (i % 512, i / 512);
+                    let p = home.pixels[((y / 2).min(home.height - 1) * home.width + (x / 2).min(home.width - 1)) as usize];
+                    [p[0], p[1], p[2], 255]
+                }).collect()
+            };
+            let page = Page { home_icon: true, home_selected: true, ring_off: Some(ring), no_badge: true, ..Page::default() };
+            let px = draw_on(&page, 512, 1024, Some(&base));
+            let mut out_px = base.clone();
+            for [x0, y0, x1, y1] in region(&page, 512, 1024) {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        out_px[(y * 512 + x) as usize] = px[(y * 512 + x) as usize];
+                    }
+                }
+            }
+            write_png(&out.join("page-home-chosen.png"), 512, 1024, &out_px);
+        }
+    }
+}
+
+/// The picture at `path` read and scaled to cover `w` x `h` (centred),
+/// kept for the next drawing (lists draw the same thumbnails again).
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Source {
+    File(PathBuf),
+    Furniture(u16),
+}
+
+fn scaled(path: &std::path::Path, w: u32, h: u32) -> Option<std::sync::Arc<super::png::Image>> {
+    scaled_photo(Source::File(path.to_owned()), w, h)
+}
+
+type PhotoKey = (Source, u32, u32);
+type Photo = std::sync::Arc<super::png::Image>;
+
+#[derive(Default)]
+struct PhotoCache {
+    entries: std::collections::HashMap<PhotoKey, (u64, Option<Photo>)>,
+    tick: u64,
+}
+
+impl PhotoCache {
+    const LIMIT: usize = 400;
+
+    // Retain cached misses too. Opening one more product should never
+    // evict the rest of the visible page and decode it all over again.
+    fn get(&mut self, key: &PhotoKey) -> Option<Option<Photo>> {
+        let (seen, photo) = self.entries.get_mut(key)?;
+        self.tick += 1;
+        *seen = self.tick;
+        Some(photo.clone())
+    }
+
+    fn put(&mut self, key: PhotoKey, photo: Option<Photo>) {
+        self.tick += 1;
+        self.entries.insert(key, (self.tick, photo));
+        if self.entries.len() > Self::LIMIT {
+            // Scan only on a new size or product once the cache is full.
+            if let Some(oldest) = self.entries.iter().min_by_key(|(_, entry)| entry.0).map(|(k, _)| k.clone()) {
+                self.entries.remove(&oldest);
+            }
+        }
+    }
+}
+
+fn scaled_photo(source: Source, w: u32, h: u32) -> Option<Photo> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<PhotoCache>> = std::sync::LazyLock::new(Default::default);
+    let key = (source, w, h);
+    if let Some(hit) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return hit;
+    }
+    let image = match &key.0 {
+        Source::File(path) => std::fs::read(path).ok().and_then(|bytes| super::png::decode(&bytes).ok()),
+        Source::Furniture(id) => super::FURNITURE_PHOTOS.get(*id as usize).and_then(|png| super::png::decode(png).ok()),
+    };
+    let made = image.map(|img| {
+        // Cover: the larger scale, centred; each target pixel the average
+        // of the source pixels it covers (area), so thumbnails stay sharp
+        // without shimmer.
+        let s = (w as f32 / img.width as f32).max(h as f32 / img.height as f32);
+        let (ox, oy) = ((img.width as f32 * s - w as f32) / 2.0, (img.height as f32 * s - h as f32) / 2.0);
+        let mut pixels = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let sx0 = ((x as f32 + ox) / s).floor().max(0.0) as u32;
+                let sy0 = ((y as f32 + oy) / s).floor().max(0.0) as u32;
+                let sx1 = (((x + 1) as f32 + ox) / s).ceil().min(img.width as f32) as u32;
+                let sy1 = (((y + 1) as f32 + oy) / s).ceil().min(img.height as f32) as u32;
+                let (mut acc, mut n) = ([0u32; 3], 0u32);
+                for sy in sy0.min(img.height - 1)..sy1.max(sy0 + 1).min(img.height) {
+                    for sx in sx0.min(img.width - 1)..sx1.max(sx0 + 1).min(img.width) {
+                        let p = img.pixels[(sy * img.width + sx) as usize];
+                        for k in 0..3 {
+                            acc[k] += u32::from(p[k]);
+                        }
+                        n += 1;
+                    }
+                }
+                let n = n.max(1);
+                pixels.push([(acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8]);
+            }
+        }
+        std::sync::Arc::new(super::png::Image { width: w, height: h, pixels })
+    });
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).put(key, made.clone());
+    made
+}

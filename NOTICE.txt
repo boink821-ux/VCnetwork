@@ -1,0 +1,146 @@
+VC Network: The Vice City Phone Overhaul (modified version of PandaMart v7)
+==========================================================================
+
+This is NOT the original PandaMart. It is a modified version, changed in
+December 2026. Do not report its problems to the original authors.
+
+Original mod: PandaMart v7 by Leering, https://github.com/Leering/PandaMart
+Changed: the phone apps (VC Network, Shillow, Dock Tease, Crew, Weather, Bank,
+Radio, Wait, Casino), homes, boats, weather, Pete's runs, prices and pictures.
+Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs, shoplucia.rs,
+shoptrooper.rs, shopweather.rs
+and the phone pages that go with them.
+The furniture photos of the original are not included.
+
+The coast places for Dock Tease come from "Open GTA 6 Map" by fbritoferreira
+(CC BY 4.0), changed into a list of points.
+
+The part list of the state trooper car comes from Save Garage (GPL-3.0 with
+additional terms, licenses/SAVE-GARAGE-NOTICE.txt).
+Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)
+This mod is not Save Garage and is not made, checked or supported by NotHGM.
+
+The whole work is under the GPL-3.0-or-later (LICENSE-GPL-3.0.txt). Its
+complete source is this repository. The original notices follow.
+They describe the original package.
+
+--------------------------------------------
+
+PandaMart: licences and credits
+
+PandaMart's own files
+
+The files below were added by PandaMart. They are Copyright (c) 2026 Leering and
+licensed under the MIT licence (LICENSE-PandaMart-MIT.txt).
+
+  apps/larp/src/shop*.rs (shopvoice.rs among them: the app's sales lines),
+      shophome_beds.txt, shoprooms.txt
+  apps/larp/src/business.rs, garages.rs, memscan.rs, modaddr.rs,
+      modsave.rs, nativeargs.rs, nativetrace.rs, phonegrid.rs
+  apps/larp/src/ship*.rs
+  apps/larp/src/visephone.rs
+  apps/larp/src/vehicles.tsv
+  apps/larp/pandamart.ini
+  apps/phonemod/, apps/phonemod-setup/
+  crates/modsig/
+  crates/phonemod-gpu/, crates/phonemod-hle/, crates/phonemod-loader/
+  crates/larp-gpu/src/phonescreen/
+  crates/larp-hle/src/settings/phoneapp.rs, crates/larp-hle/src/settings/shop.rs
+  crates/larp-hle/src/settings/lotlist.rs, lotpage.rs and valet.rs
+
+Files of VODKA that PandaMart changed
+
+PandaMart also changes these files of VODKA. They stay under VODKA's licence
+(GPL-3.0-or-later). Only the PandaMart changes in them are Copyright (c) 2026
+Leering.
+
+  .gitignore, Cargo.lock
+  apps/larp/Cargo.toml, apps/larp/src/heap_events.rs, apps/larp/src/main.rs
+  crates/larp-core/src/policy.rs
+  crates/larp-gpu/src/: barriers.rs, capture.rs, draw.rs, frametimes.rs (new),
+      host.rs, lib.rs
+  shaders/replace/d3c330847c597f3c.compute.hlsl, ecbdc68c0c21db6f.compute.hlsl
+      (a variable renamed so that older dxc compilers accept them)
+  crates/larp-hle/src/modules/: gameinput.rs, gameinput/script.rs, xgamesave.rs
+  crates/larp-hle/src/settings.rs, crates/larp-hle/src/settings/menu.rs
+
+VODKA
+
+PandaMart uses code from VODKA v0.7.0 (commit ad61e45) by skuza.
+https://github.com/skuza-oss/vodka
+
+VODKA is a fork of larp, which is a modified version of VIctory by Marvisak and
+its contributors. VODKA's README states: "VODKA is licensed under
+GPL-3.0-or-later. Third-party source retains its upstream notices." Its licence
+is in LICENSE-VODKA.txt. Every file of the source not listed above belongs to
+VODKA and keeps that licence. The licence texts of the third-party code compiled
+into VODKA are in licenses\ (D3D12 Memory Allocator, libdeflate, opus,
+VI-Ultrawide).
+
+This package supplies mods/phonemod-v7.dll for stock VODKA.
+The combined work is covered by the GPL-3.0-or-later.
+The complete source, build scripts and shaders are in source.zip.
+Source commit e1732d800af3121e5af4ab465db593e51a57f15c.
+
+Rebuilding the Windows DLL with photos
+
+Extract PandaMart-v7-build-assets.zip separately. Set PANDAKEA_PHOTOS
+to the absolute path of its build-assets/pandakea directory before
+building. It supplies all 662 photos, 00.png through 661.png, and a
+manifest.csv with id,key,model,sha256. The app icon is included in
+source.zip at apps/larp/src/pandakea-icon.png. See README.txt for
+the Windows build instructions.
+
+Community contributions adapted for this version
+
+  Language catalogs and interface    https://github.com/Leering/PandaMart/pull/1
+  ViceHook startup handling          https://github.com/Leering/PandaMart/pull/2
+  PengVIn source support             https://github.com/Leering/PandaMart/pull/11
+  BuckMe business payments           https://github.com/Leering/PandaMart/pull/14
+
+Credits
+
+  VODKA, by skuza (GPL-3.0-or-later): https://github.com/skuza-oss/vodka
+      VODKA itself credits VIctory, XCL, Darner, larp (CNF build), Community
+      Enhanced larp, VI-Ultrawide, Universal MFG-Unlocker, OceanDrive, upstream
+      larpcity/larp, GIMZZY, DropItLikeItsHot, MiniXS and Boxon (its README).
+  VIctory, by Marvisak and contributors (GPL-3.0-or-later):
+      https://github.com/Marvisak/VIctory
+  XCL, by ivall and contributors (GPL-2.0-only): used as a reference only.
+      Fixes inspired by it were written anew.
+  CptnTrainer: parts of PandaMart are adapted from his work, with his permission.
+  VISE, by letilav0 (MIT licence, Copyright (c) 2026 letilav0):
+      https://github.com/letilav0/VISE
+      apps/larp/src/phonegrid.rs is re-derived from it.
+
+PandaMart does not contain or distribute any game files. You need your own
+copy of the game.
+
+Wardrobe compatibility
+
+The live clothing interface and numeric garment classifications draw on
+VISE (https://github.com/letilav0/VISE). Its wardrobe catalog derives from
+ACDevkit/Kerosene (https://github.com/ACDevkit/Kerosene).
+
+MIT License
+
+Copyright (c) 2026 letilav0
+Copyright (c) 2026 ACDevkit and the Kerosene contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
