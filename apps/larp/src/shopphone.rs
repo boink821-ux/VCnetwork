@@ -337,9 +337,6 @@ pub(crate) fn install() {
             // or one of its upgrades (on the Upgrades page).
             parent = Some(page);
             (if empire { 9 } else { 8 }, about, "buildings")
-        } else if let Some((_, about)) = crate::shoprooms::trooper::detail(e.key) {
-            // The state troopers' Buffalo (shoptrooper.rs), among the cars.
-            (0, about, "vehicles")
         } else if let Some((_, about)) = crate::shoprooms::bribes::detail(e.key) {
             // Bribes: clear the wanted level, the police look away (shopbribes.rs).
             (12, about, "bribes")
@@ -434,7 +431,7 @@ pub(crate) fn install() {
         } else if let Some((_, name, _)) = crate::shoppacks::detail(e.key).or_else(|| crate::shopstash::detail(e.key)).or_else(|| crate::shoplease::detail(e.key)).or_else(|| crate::business::privacy_detail(e.key)).or_else(|| crate::shoprooms::yacht::detail(e.key)).or_else(|| crate::shoprooms::cruise::pack_detail(e.key)).or_else(|| crate::shoprooms::cruise::dest_detail(e.key)) {
             Some(name)
         } else {
-            crate::business::BUSINESSES.iter().find(|b| b.key == e.key).map(|b| b.name.to_owned()).or_else(|| crate::shoprooms::guards::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::lot::detail(e.key).map(|d| d.1)).or_else(|| crate::business::upgrades::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::bribes::detail(e.key).map(|d| d.0)).or_else(|| crate::shoprooms::trooper::detail(e.key).map(|d| d.0))
+            crate::business::BUSINESSES.iter().find(|b| b.key == e.key).map(|b| b.name.to_owned()).or_else(|| crate::shoprooms::guards::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::lot::detail(e.key).map(|d| d.1)).or_else(|| crate::business::upgrades::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::bribes::detail(e.key).map(|d| d.0))
         };
         // The broker's line first (shopvoice.rs), the item's own text after it.
         let about = match crate::shopvoice::pitch(e.key, group, name.as_deref().unwrap_or(&e.name)) {
@@ -619,10 +616,6 @@ pub(crate) fn tick(image: usize, handler: usize) {
             if let Some(fee) = crate::shoprooms::guards::fee_of(e.key) {
                 prices.push((e.key, u64::from(fee)));
             }
-            continue;
-        }
-        if crate::shoprooms::trooper::is_ours(e.key) {
-            prices.push((e.key, u64::from(crate::shoprooms::trooper::price())));
             continue;
         }
         // The parking lot and its 50 more bays: their own prices.
@@ -1046,8 +1039,10 @@ fn live_tick(image: usize, handler: usize, now: u64) {
         }
     }
     if let Some(v) = view {
+        menu::empire::publish(crate::shopempire::page_view(&v));
+        let sold = (0..v.ops.len()).filter(|&i| crate::shopempire::listed(i)).count();
         let mut lines = vec![
-            format!("Operations owned: {} of {}.", v.owned, v.ops.len()),
+            format!("Operations owned: {} of {}.", v.owned, sold),
             format!("Stock value: {}.", money(v.value)),
             match &v.load {
                 Some(what) => format!("Your load: {what}."),
@@ -1067,7 +1062,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                 // line above says it).
                 button: (v.owed > 0).then(|| format!("Collect {}", money(v.owed))),
                 disabled: v.owed <= 0,
-                price: Some(format!("{} of {}", v.owned, v.ops.len())),
+                price: Some(format!("{} of {}", v.owned, sold)),
                 ..Default::default()
             },
         ));
@@ -1165,7 +1160,6 @@ fn live_tick(image: usize, handler: usize, now: u64) {
     menu::set_hidden_part("lot", hidden);
     // The bribes' price for the stars now and the look-away's time left.
     live.extend(crate::shoprooms::bribes::live());
-    live.extend(crate::shoprooms::trooper::live());
     crate::shop::waypoint::live(&mut live);
     let payable = MONEY.load(Ordering::Relaxed);
     menu::set_live(live, (payable != u64::MAX).then_some(payable as i64));

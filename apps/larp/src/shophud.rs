@@ -350,6 +350,10 @@ pub(crate) fn object(image: usize, id: u32) -> Option<usize> {
 
 /// Height of a place prompt over the place's ground point (chest height).
 const PLACE_UP: f32 = 1.1;
+/// The same at a business, an operation or a buyer: low, by the goods (their
+/// spots' heights are a person's middle or more: "TAKE BAG" hung over the
+/// owner's head, 2026-12-23), so counted from the ground he stands on.
+const PLACE_LOW: f32 = 0.55;
 /// A table's spot farther than this from the player is not his place.
 const PLACE_NEAR: f32 = 5.0;
 
@@ -372,11 +376,14 @@ fn place(src: Source, pos: [f32; 3]) -> Option<[f32; 3]> {
         Source::Home => return crate::shophome::sign(),
         Source::IslandSafe => Some(crate::shoprooms::islandcouriers::SAFE),
         Source::Business => near(&mut crate::business::BUSINESSES.iter().map(|b| [b.spot[0], b.spot[1], b.spot[2]])),
-        Source::Empire => near(&mut crate::shopempire::OPS.iter().map(|o| [o.spot[0], o.spot[1], o.spot[2]]).chain(crate::shopempire::SELL_POINTS.iter().map(|p| p.spot))),
+        Source::Empire => near(&mut crate::shopempire::line_at().into_iter()),
         // A source added in another branch (a room's furniture): on the player.
         #[allow(unreachable_patterns)]
         _ => None,
     }?;
+    if matches!(src, Source::Business | Source::Empire) {
+        return Some([ground[0], ground[1], pos[2] - 1.0 + PLACE_LOW]);
+    }
     Some([ground[0], ground[1], ground[2].max(pos[2] - 1.0) + PLACE_UP])
 }
 

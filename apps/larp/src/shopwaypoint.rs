@@ -32,8 +32,10 @@ fn destination(key: u32) -> Option<[f32; 3]> {
         if key & 0xf != 0 {
             return None;
         }
-        let [x, y, z, _] = shopempire::OPS.get(((key >> 4) & 0xfff) as usize)?.spot;
-        [x, y, z]
+        // (Its icon's place: where the goods lie.)
+        let i = ((key >> 4) & 0xfff) as usize;
+        shopempire::OPS.get(i)?;
+        shopempire::pile_at(i)
     } else if let Some(b) = business::BUSINESSES.iter().find(|b| b.key == key) {
         // Delights collects indoors but has a separate street entrance.
         let [x, y, z, _] = b.spot;
@@ -153,10 +155,9 @@ mod tests {
             let [x, y, z, _] = b.spot;
             assert_eq!(destination(b.key), Some(b.blip.unwrap_or([x, y, z])));
         }
-        for (i, op) in shopempire::OPS.iter().enumerate() {
+        for i in 0..shopempire::OPS.len() {
             let key = 0xe3e0_0000 | (i as u32) << 4;
-            let [x, y, z, _] = op.spot;
-            assert_eq!(destination(key), Some([x, y, z]));
+            assert_eq!(destination(key), Some(shopempire::pile_at(i)));
             assert_eq!(destination(key | 1), None);
         }
         for key in [0, 0xe3e0_fff0, menu::PANDAMART, crate::shopisland::MARK] {

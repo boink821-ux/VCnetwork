@@ -187,6 +187,7 @@ fn run(dir: &Path) {
     // The input counts now and then, for the log.
     loop {
         std::thread::sleep(Duration::from_secs(60));
+        crate::shopcost::report();
         let (reads, changed) = larp_hle::input::counts();
         tracing::info!("phonemod: {reads} pad reads seen, {changed} changed for the shop; {} pages copied to the phone; {}", larp_hle::phonescreen::copies(), crate::modaddr::summary());
         if std::env::var("PHONEMOD_PHONE_SCREEN").as_deref() == Ok("1") {

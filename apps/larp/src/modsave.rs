@@ -155,7 +155,6 @@ fn owners_lines() -> Vec<String> {
     lines.extend(crate::shoprooms::lot::save_lines());
     lines.extend(crate::shoprooms::hangar::save_lines());
     lines.extend(crate::shoprooms::dock::save_lines());
-    lines.extend(crate::shoprooms::trooper::save_lines());
     lines.extend(crate::shoprooms::grouper::save_lines());
     lines.extend(crate::shopchips::save_lines());
     lines.extend(crate::shopsale::save_lines());
@@ -529,12 +528,21 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     crate::shoprooms::lot::restore(&lines, destination, lot.as_deref());
     crate::shoprooms::hangar::restore(hangar);
     crate::shoprooms::dock::restore(if valid { &lines } else { &[] });
-    crate::shoprooms::trooper::restore(if valid { &lines } else { &[] });
     crate::shoprooms::grouper::restore(if valid { &lines } else { &[] });
     crate::shopchips::restore(if valid { &lines } else { &[] });
     crate::shopsale::restore(if valid { &lines } else { &[] });
     crate::shopshillow::restore(if valid { &lines } else { &[] });
     crate::shopbank::restore(if valid { &lines } else { &[] });
+    // The trooper car of 1.1 beta is gone: its price back, once (the line is
+    // not written again).
+    if valid && had_trooper(&lines) {
+        crate::shopbank::put(32_000, "LHP Buffalo refund");
+        tracing::info!("mod state: the trooper car is no longer sold: $32,000 to the bank");
+    }
+    if valid {
+        crate::shopempire::retest();
+        crate::shopempire::refund_removed();
+    }
     // (A load ends the police's look-away: it is not saved.)
     crate::shoprooms::bribes::reset();
     crate::shophome::reset_lie();
@@ -760,6 +768,17 @@ unsafe fn sample(image: usize, inventory: u32, all: &[crate::shop::Item]) {
     if n > KEEP * 2 {
         points.drain(..n - KEEP * 2);
     }
+}
+
+/// Whether the save has the car that 1.1 beta sold.
+fn had_trooper(lines: &[String]) -> bool {
+    tagged(lines, "trooper").any(|w| w.first() == Some(&"owned"))
+}
+
+#[test]
+fn only_a_bought_trooper_car_is_paid_back() {
+    assert!(had_trooper(&["trooper owned".to_owned()]));
+    assert!(!had_trooper(&["trooper parts 99b774ca".to_owned()]) && !had_trooper(&[]));
 }
 
 /// The words after `tag` of each line of `lines` that starts with it.

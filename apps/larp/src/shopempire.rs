@@ -87,6 +87,8 @@ const GET_WANTED: Addr = Addr(0x3e8_85a0);
 /// pool dump): operations and buyers look like the game's own (run 184).
 pub(crate) const OP_SPRITE: u32 = 0x944e_8c34;
 const SELL_SPRITE: u32 = 0x2e52_cd0f;
+/// The operations' own icon (the owner's choice of 2026-12-23).
+const DRUGS_SPRITE: u32 = crate::shop::joaat(b"blip_tips_drugs");
 const FRONT_LABEL: u32 = 0x42cc_fd62;
 
 // ---------------------------------------------------------------------------
@@ -144,8 +146,9 @@ impl Op {
 /// title runs 5,000 ms per game minute (run 180), so a game hour is 5 real
 /// minutes and a full stock takes 5 to 8 game hours (25 to 40 minutes).
 pub(crate) const OPS: [Op; 7] = [
-    // A trailer: Kingfishers' Sunrise RV Park, the far south-west.
-    Op { name: "Sunrise RV Park Trailer", product: "pills", one: "pill", spot: [-3478.90, -4494.40, 3.0, 0.0], price: K::OP_TRAILER_PRICE, rate: K::OP_TRAILER_RATE, cap: K::OP_TRAILER_CAP, supply_cap: K::OP_TRAILER_SUPPLY_CAP, supply_cost: K::OP_TRAILER_SUPPLY_COST, unit: K::OP_TRAILER_UNIT },
+    // A trailer: Kingfishers' Sunrise RV Park, the far south-west. The spot and the pile are in the open shed, where the
+    // owner stood to show them (2026-12-23; they were in the road before).
+    Op { name: "Sunrise RV Park Trailer", product: "pills", one: "pill", spot: [-3490.90, -4483.05, 3.0, 0.0], price: K::OP_TRAILER_PRICE, rate: K::OP_TRAILER_RATE, cap: K::OP_TRAILER_CAP, supply_cap: K::OP_TRAILER_SUPPLY_CAP, supply_cost: K::OP_TRAILER_SUPPLY_COST, unit: K::OP_TRAILER_UNIT },
     // A grow house: M7's weed grow, the far north. The map point (-1383.70, 7131.30) is on a greenhouse roof (run
     // 527's frames: the pile lay on its tarp); the spot is the open yard south of the greenhouses (run 531: ground
     // z 31.17 at -1383.70 7122.95, free floor round it).
@@ -161,6 +164,14 @@ pub(crate) const OPS: [Op; 7] = [
     Op { name: "Westline Warehouse", product: "bottles of cannabis vape oil", one: "bottle of cannabis vape oil", spot: [-4381.25, -250.50, 13.12, 0.90], price: K::OP_WESTLINE_PRICE, rate: K::OP_WESTLINE_RATE, cap: K::OP_WESTLINE_CAP, supply_cap: K::OP_WESTLINE_SUPPLY_CAP, supply_cost: K::OP_WESTLINE_SUPPLY_COST, unit: K::OP_WESTLINE_UNIT },
     Op { name: "Northwood Sawmill", product: "skimmed bricks of cocaine", one: "skimmed brick of cocaine", spot: [-4019.90, 6880.00, 100.40, std::f32::consts::PI], price: K::OP_NORTHWOOD_PRICE, rate: K::OP_NORTHWOOD_RATE, cap: K::OP_NORTHWOOD_CAP, supply_cap: K::OP_NORTHWOOD_SUPPLY_CAP, supply_cost: K::OP_NORTHWOOD_SUPPLY_COST, unit: K::OP_NORTHWOOD_UNIT },
 ];
+
+/// Whether operation `i` is still sold. The weed grow, the June Warehouse, the
+/// lab and the dock were taken off (the owner's word, 2026-12-23): each has a
+/// gang of the title's about it, and only the RV park's was ever tried. They
+/// keep their places in `OPS` for the saves and for goods still carried.
+pub(crate) const fn listed(i: usize) -> bool {
+    !matches!(i, 1..=4)
+}
 
 /// A buyer: where the player sells what he carries.
 pub(crate) struct SellPoint {
@@ -290,7 +301,7 @@ pub(crate) fn rows() -> Vec<menu::Entry> {
         return Vec::new();
     }
     let mut v = vec![menu::Entry { key: SUMMARY, name: "Empire: summary".to_owned() }];
-    for (i, op) in OPS.iter().enumerate() {
+    for (i, op) in OPS.iter().enumerate().filter(|(i, _)| listed(*i)) {
         v.push(menu::Entry { key: key(i, 0), name: format!("Empire: {} ({}) {}", op.name, op.product, money(op.price())) });
         for (a, what) in ACTIONS.iter().enumerate().skip(1) {
             v.push(menu::Entry { key: key(i, a), name: format!("  {} {what}", op.name) });
@@ -319,6 +330,50 @@ struct OpState {
     security: bool,
     /// In-game minute since which stock has been full (0 not full).
     full_since: i64,
+    /// The gang there has been cleared out (only the first `GANGS`).
+    cleared: bool,
+}
+
+/// The first operations are a gang's when bought: they are the player's to use
+/// once he has cleared them out (shoppalmer.rs counts).
+pub(crate) const GANGS: usize = 5;
+/// Whether a gang must be taught a lesson before its place is his. Taken out
+/// at the owner's word (2026-12-23): the gang works for him once he has paid.
+pub(crate) const LESSONS: bool = false;
+
+/// Whose an operation is, as the maker thread may read it at any time: the
+/// state is often busy, and for that moment the gang must not be told that he
+/// is a stranger again.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Whose {
+    /// Not bought (or no save yet).
+    Theirs,
+    /// Bought, its gang still to be taught a lesson.
+    Held,
+    His,
+}
+
+static WHOSE: [std::sync::atomic::AtomicU8; OPS.len()] = [const { std::sync::atomic::AtomicU8::new(0) }; OPS.len()];
+
+pub(crate) fn whose(i: usize) -> Whose {
+    if !crate::modsave::ready() {
+        return Whose::Theirs;
+    }
+    let Some(kept) = WHOSE.get(i) else { return Whose::Theirs };
+    if let Ok(guard) = STATE.try_lock() {
+        kept.store(guard.as_ref().and_then(|e| e.ops.get(i)).map_or(0, |s| if !s.owned { 0 } else if s.held(i) { 1 } else { 2 }), Ordering::Relaxed);
+    }
+    match kept.load(Ordering::Relaxed) {
+        0 => Whose::Theirs,
+        1 => Whose::Held,
+        _ => Whose::His,
+    }
+}
+
+impl OpState {
+    fn held(&self, i: usize) -> bool {
+        LESSONS && self.owned && i < GANGS && !self.cleared
+    }
 }
 
 impl OpState {
@@ -421,6 +476,10 @@ struct Empire {
     /// Whether he had a Stash Bag at the last look (the piles' pickups need
     /// it).
     pile_bag: bool,
+    heaps: [Heap; OPS.len()],
+    /// Goods he had on him and put away without a sale (in his car, for the
+    /// drive to a buyer), until when, and the next look at them.
+    stowed: Option<(Goods, u64, u64)>,
 }
 
 /// What a bag job is for.
@@ -494,6 +553,8 @@ impl Empire {
             restored: None,
             pile_seen: [None; OPS.len()],
             pile_bag: false,
+            heaps: Default::default(),
+            stowed: None,
         }
     }
 
@@ -516,6 +577,8 @@ impl Empire {
         self.job = None;
         self.bag = None;
         self.pile_seen = [None; OPS.len()];
+        self.heaps = Default::default();
+        self.stowed = None;
         self.at = None;
         self.said = None;
         self.next_rows_ms = 0;
@@ -726,7 +789,7 @@ pub(crate) fn save_lines() -> Vec<String> {
     let mut v = Vec::new();
     for (i, s) in e.ops.iter().enumerate().filter(|(_, s)| **s != OpState::default()) {
         v.push(format!(
-            "e op {} owned {} supplies {} stock {} progress {} equipment {} staff {} security {} full_since {} # {}",
+            "e op {} owned {} supplies {} stock {} progress {} equipment {} staff {} security {} full_since {} cleared {} # {}",
             i + 1,
             u8::from(s.owned),
             s.supplies,
@@ -736,6 +799,7 @@ pub(crate) fn save_lines() -> Vec<String> {
             u8::from(s.staff),
             u8::from(s.security),
             s.full_since,
+            u8::from(s.cleared),
             OPS[i].name
         ));
     }
@@ -746,6 +810,10 @@ pub(crate) fn save_lines() -> Vec<String> {
     v.push(format!("e stats earned {} spent {} sales {} owed {}", e.earned, e.spent, e.sales, e.owed));
     if e.island_safe > 0 {
         v.push(format!("e island safe {}", e.island_safe));
+    }
+    let again = RETEST.load(Ordering::Relaxed);
+    if again > 0 {
+        v.push(format!("e retest {again}"));
     }
     match &e.transfer {
         Transfer::Pending(r) => v.push(format!("e transfer {}", r.record())),
@@ -760,12 +828,96 @@ pub(crate) fn save_lines() -> Vec<String> {
     v
 }
 
+/// The number of the last test request this save has had.
+static RETEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What a test request (`retest.txt` beside the settings: "<number> <operation>")
+/// asks, if it is a newer one than the save has had.
+fn request(text: &str, had: u32) -> Option<(u32, usize)> {
+    let mut w = text.split_whitespace();
+    let n: u32 = w.next()?.parse().ok()?;
+    let i = w.next()?.parse::<usize>().ok()?.checked_sub(1).filter(|&i| i < OPS.len())?;
+    (n > had).then_some((n, i))
+}
+
+/// The operation a test request names is unbought and its price given back,
+/// once in each save, so that buying it can be tried again. Nobody has the
+/// file unless he puts it there.
+pub(crate) fn retest() {
+    let Some(text) = cfg::path().and_then(|p| std::fs::read_to_string(p.with_file_name("retest.txt")).ok()) else { return };
+    let Some((n, i)) = request(&text, RETEST.load(Ordering::Relaxed)) else { return };
+    {
+        let mut guard = STATE.lock().unwrap_or_else(|x| x.into_inner());
+        let Some(e) = guard.as_mut() else { return };
+        if !e.ops[i].owned {
+            return;
+        }
+        e.ops[i] = OpState::default();
+    }
+    RETEST.store(n, Ordering::Relaxed);
+    let price = cfg::int(OPS[i].price);
+    crate::shopbank::put(price, &format!("{} refund", OPS[i].name));
+    tracing::info!("empire: test request {n}: {} is for sale again, {} to the bank", OPS[i].name, money(price));
+}
+
+/// An operation no longer sold that this save still owns: gone, and its price,
+/// its upgrades and its stock paid to the bank. Once: the save keeps nothing.
+pub(crate) fn refund_removed() {
+    let mut back = Vec::new();
+    {
+        let mut guard = STATE.lock().unwrap_or_else(|x| x.into_inner());
+        let Some(e) = guard.as_mut() else { return };
+        for i in (0..OPS.len()).filter(|&i| !listed(i)) {
+            let s = e.ops[i];
+            if !s.owned {
+                continue;
+            }
+            let own: i64 = [(2, s.equipment), (3, s.staff), (4, s.security)].iter().filter(|u| u.1).map(|u| upgrade_price(i, u.0)).sum();
+            back.push((i, OPS[i].price() + own + e.stock_value(i)));
+            e.ops[i] = OpState::default();
+        }
+    }
+    let mut total = 0;
+    for &(i, paid) in &back {
+        let paid = paid + crate::business::upgrades::give_up_op(i);
+        crate::shopbank::put(paid, &format!("{} refund", OPS[i].name));
+        tracing::info!("empire: {} is no longer sold: {} to the bank", OPS[i].name, money(paid));
+        total += paid;
+    }
+    if total > 0 {
+        let names: Vec<&str> = back.iter().map(|b| OPS[b.0].name).collect();
+        menu::status(format!("No longer part of VC Network: {}. {} is in your bank for it.", names.join(", "), money(total)));
+    }
+}
+
+#[test]
+fn only_operations_that_work_are_sold() {
+    let on: Vec<&str> = (0..OPS.len()).filter(|&i| listed(i)).map(|i| OPS[i].name).collect();
+    assert_eq!(on, ["Sunrise RV Park Trailer", "Westline Warehouse", "Northwood Sawmill"]);
+    // Nothing on the phone or the map for the others.
+    assert!(rows().iter().all(|r| r.key == SUMMARY || listed((r.key >> 4 & 0xfff) as usize)));
+    assert_eq!(rows().len(), 1 + 3 * ACTIONS.len());
+    assert_eq!(empire_markers(true, false, |_| false).len(), 3);
+    assert!(empire_markers(true, false, |_| true).iter().all(|m| m.pin.sprite == crate::shop::joaat(b"blip_tips_drugs")));
+    assert_eq!(empire_markers(true, false, |_| true)[0].pin.at, pile_at(0));
+    // One with a gang only where it was seen to work.
+    assert!((0..GANGS).filter(|&i| listed(i)).eq([0]));
+}
+
+#[test]
+fn a_test_request_counts_once() {
+    assert_eq!(request("1 1\r\n", 0), Some((1, 0)));
+    assert_eq!(request("1 1", 1), None);
+    assert!(request("", 0).is_none() && request("2 0", 0).is_none() && request("2 99", 0).is_none());
+}
+
 /// The state of the save loaded (modsave): only what its lines say.
 pub(crate) fn restore(lines: &[String]) {
     let mut guard = STATE.lock().unwrap_or_else(|x| x.into_inner());
     vault::set_busy(false);
     let Some(e) = guard.as_mut() else { return };
     e.clear();
+    RETEST.store(0, Ordering::Relaxed);
     use crate::modsave::field;
     for w in crate::modsave::tagged(lines, "e") {
         match w.first().copied() {
@@ -781,6 +933,7 @@ pub(crate) fn restore(lines: &[String]) {
                     staff: n("staff") != 0,
                     security: n("security") != 0,
                     full_since: n("full_since"),
+                    cleared: n("cleared") != 0,
                 };
             }
             Some("load") => {
@@ -791,6 +944,7 @@ pub(crate) fn restore(lines: &[String]) {
                 // saved before the bag (a number only) is put in the bag then.
                 e.restored = e.load.map(|l| (l, 0));
             }
+            Some("retest") => RETEST.store(w.get(1).and_then(|n| n.parse().ok()).unwrap_or(0), Ordering::Relaxed),
             Some("clock") => e.last_minute = field(&w, "last_minute").unwrap_or(-1),
             Some("stats") => {
                 e.earned = field(&w, "earned").unwrap_or(0);
@@ -930,14 +1084,15 @@ pub(crate) fn wanted_blips() -> Vec<crate::shopmap::Marker> {
     }
     let guard = STATE.lock().unwrap_or_else(|x| x.into_inner());
     let Some(e) = guard.as_ref() else { return Vec::new() };
-    empire_markers(e.gate_open(), e.load.is_some(), |i| e.ops[i].owned)
+    // (Put away in his car for the drive: the buyers stay on the map.)
+    empire_markers(e.gate_open(), e.load.is_some() || e.stowed.is_some(), |i| e.ops[i].owned)
 }
 
 pub(crate) fn empire_markers(open: bool, carrying: bool, owned: impl Fn(usize) -> bool) -> Vec<crate::shopmap::Marker> {
     use crate::shopmap::{Marker, Status, Want};
-    let mut v: Vec<_> = OPS.iter().enumerate().map(|(i, op)| {
-        let [x, y, z, _] = op.spot;
-        let pin = Want { key: key(i, 0), at: [x, y, z], sprite: OP_SPRITE, label: FRONT_LABEL };
+    let mut v: Vec<_> = OPS.iter().enumerate().filter(|(i, _)| listed(*i)).map(|(i, op)| {
+        // (Where the goods lie, not the spot beside them.)
+        let pin = Want { key: key(i, 0), at: pile_at(i), sprite: DRUGS_SPRITE, label: FRONT_LABEL };
         let status = if owned(i) { Status::Owned } else if open { Status::ForSale } else { Status::Locked };
         Marker::new(pin, op.name, status)
     }).collect();
@@ -1058,12 +1213,12 @@ struct Pile {
 /// took nothing in run 522); _coke_bagged_07a and _01a "(Y) COCAINE" Cocaine
 /// e60d02f5. Not used: _meth_bagged_01a "(Y) CRYSTAL" gives 446b2ffd, an item
 /// no operation makes.
-/// Places from the floor maps of runs 524, 526 and 531: the trailer, the
+/// Places from the floor maps of runs 524, 526 and 531: the
 /// warehouse and the lab have free ground 3.5 m east; the dock has bins there
 /// (free floor 3 m north); the weed grow's yard is free 3.5 m west (IBC tanks
 /// stand north-east of its spot).
 const PILES: [Pile; OPS.len()] = [
-    Pile { pickup: Some("prop_am_com_drugs_pharma_bagged_01a"), show: "prop_am_pill_bag_01a", offset: [3.5, 0.0] },
+    Pile { pickup: Some("prop_am_com_drugs_pharma_bagged_01a"), show: "prop_am_pill_bag_01a", offset: [-4.5, -1.85] },
     Pile { pickup: Some("prop_am_com_drugs_weed_bagged_01a"), show: "prop_am_weed_bag_01a", offset: [-3.5, 0.0] },
     Pile { pickup: Some("prop_am_com_drugs_coke_bagged_01b"), show: "prop_am_brick_01a", offset: [3.5, 0.0] },
     Pile { pickup: Some("prop_am_com_drugs_ecstacy_bagged_01a"), show: "prop_am_drugs_bag_crystals_01a", offset: [3.5, 0.0] },
@@ -1084,30 +1239,120 @@ const PILE_SHOWN_M: f32 = 80.0;
 const PILE_PICK_M: f32 = 6.0;
 
 /// The middle of operation `i`'s pile.
-fn pile_at(i: usize) -> [f32; 3] {
+pub(crate) fn pile_at(i: usize) -> [f32; 3] {
     let o = &OPS[i];
     [o.spot[0] + PILES[i].offset[0], o.spot[1] + PILES[i].offset[1], o.spot[2]]
 }
 
-/// The objects of a pile of `n` units: rows of six across, 0.24 m apart, each
-/// dropped to the ground, turned a little each (the first units nearest the
-/// load spot, so the pile grows away from it).
-fn pile_layout(i: usize, n: u32, model: u64) -> Vec<crate::shoprooms::Extra> {
+/// Place `k` of a pile: rows of six across, 0.24 m apart, the first ones
+/// nearest the load spot.
+fn slot_at(i: usize, k: u8) -> [f32; 3] {
     let c = pile_at(i);
-    (0..n)
-        .map(|k| {
-            let (row, col) = ((k / 6) as f32, (k % 6) as f32);
-            let at = [c[0] - 0.6 + row * 0.24, c[1] - 0.6 + col * 0.24, c[2]];
-            crate::shoprooms::Extra { model, at, heading: [0.0, 85.0, 12.0, 95.0, 170.0, 80.0, 5.0][(k % 7) as usize], nosnap: false, tilt: 0.0 }
+    let (row, col) = (f32::from(k / 6), f32::from(k % 6));
+    [c[0] - 0.6 + row * 0.24, c[1] - 0.6 + col * 0.24, c[2]]
+}
+
+/// The objects of a pile, each dropped to the ground and turned a little.
+fn pile_layout(i: usize, slots: &[(u8, bool)]) -> Vec<crate::shoprooms::Extra> {
+    let model = |pickup: bool| crate::shoprooms::mm3(PILES[i].pickup.filter(|_| pickup).unwrap_or(PILES[i].show));
+    slots
+        .iter()
+        .map(|&(k, pickup)| crate::shoprooms::Extra {
+            model: model(pickup),
+            at: slot_at(i, k),
+            heading: [0.0, 85.0, 12.0, 95.0, 170.0, 80.0, 5.0][usize::from(k % 7)],
+            nosnap: false,
+            tilt: 0.0,
         })
         .collect()
+}
+
+/// Whether a site's key is one of the piles'.
+pub(crate) fn is_pile(key: u32) -> bool {
+    key & 0xffff_ff00 == PILE_KEY
+}
+
+/// Which places of a pile hold an object, and whether that is the game's
+/// pickup or the one for show. It was laid out anew from the stock at every
+/// look: what he picked up came back at its place and another one vanished,
+/// and the whole pile blinked when his bag came or went ("a little jank",
+/// 2026-12-23).
+#[derive(Clone, Default, Debug, PartialEq)]
+struct Heap {
+    slots: Vec<(u8, bool)>,
+    /// Laid out since he came (else it may change unseen).
+    laid: bool,
+    /// Since when it does not agree with the stock, and how then.
+    off: Option<(u64, usize, usize)>,
+    next_swap: u64,
+}
+
+/// The game takes the object and gives the item up to 2.5 s apart, in either
+/// order: so long nothing is evened out.
+const PILE_WAIT_MS: u64 = 3_500;
+/// How many change between pickup and show at a time.
+const PILE_SWAP: usize = 3;
+const PILE_SWAP_MS: u64 = 120;
+
+impl Heap {
+    /// The pile for `n` units, as pickups or for show; `taken` are the places
+    /// the game took an object from; `near`: he can see it.
+    fn settle(&mut self, n: usize, pickup: bool, taken: &[u8], near: bool, now: u64) {
+        self.slots.retain(|s| !taken.contains(&s.0));
+        if !near || !self.laid || n == 0 {
+            // (Unseen, or nothing left: as it should be, at once.)
+            self.slots.truncate(n);
+            self.fill(n, pickup);
+            self.slots.iter_mut().for_each(|s| s.1 = pickup);
+            self.laid = near && n > 0;
+            self.off = None;
+            return;
+        }
+        let have = self.slots.len();
+        if have == n {
+            self.off = None;
+        } else {
+            let since = match self.off {
+                Some((t, h, m)) if (h, m) == (have, n) => t,
+                _ => now,
+            };
+            self.off = Some((since, have, n));
+            if now.saturating_sub(since) >= PILE_WAIT_MS {
+                self.slots.truncate(n);
+                self.fill(n, pickup);
+                self.off = None;
+            }
+        }
+        if now >= self.next_swap {
+            let mut left = PILE_SWAP;
+            for s in self.slots.iter_mut().filter(|s| s.1 != pickup) {
+                if left == 0 { break; }
+                s.1 = pickup;
+                left -= 1;
+            }
+            if left < PILE_SWAP {
+                self.next_swap = now + PILE_SWAP_MS;
+            }
+        }
+    }
+
+    /// The first free places, up to `n` in all.
+    fn fill(&mut self, n: usize, pickup: bool) {
+        for k in 0..PILE_MOST as u8 {
+            if self.slots.len() >= n { break; }
+            if !self.slots.iter().any(|s| s.0 == k) {
+                self.slots.push((k, pickup));
+            }
+        }
+        self.slots.sort_by_key(|s| s.0);
+    }
 }
 
 /// The piles kept to the stock, and the pickups from them counted.
 ///
 /// # Safety
 /// As `step`.
-unsafe fn piles(image: usize, inventory: u32, pos: [f32; 3], e: &mut Empire) {
+unsafe fn piles(image: usize, inventory: u32, pos: [f32; 3], e: &mut Empire, now: u64) {
     if std::env::var("LARP_EMPIRE_PILES").as_deref() == Ok("0") {
         return;
     }
@@ -1121,10 +1366,13 @@ unsafe fn piles(image: usize, inventory: u32, pos: [f32; 3], e: &mut Empire) {
         let d = ((pos[0] - c[0]).powi(2) + (pos[1] - c[1]).powi(2)).sqrt();
         // A pickup pile only for a player with a Stash Bag; one for show else.
         let pickup = PILES[i].pickup.filter(|_| bag);
-        let model = crate::shoprooms::mm3(pickup.unwrap_or(PILES[i].show));
         let n = if s.owned { s.stock.min(PILE_MOST) } else { 0 };
         crate::shoprooms::set_site(key, c, if n > 0 { PILE_SHOWN_M } else { 0.0 });
-        crate::shoprooms::set_site_extras(key, pile_layout(i, n, model));
+        let taken: Vec<u8> = crate::shoprooms::taken(key).iter().filter_map(|at| (0..PILE_MOST as u8).find(|&k| slot_at(i, k) == *at)).collect();
+        // (Without pickups nothing is taken from it: no waiting there.)
+        let near = d < PILE_SHOWN_M && PILES[i].pickup.is_some();
+        e.heaps[i].settle(n as usize, pickup.is_some(), &taken, near, now);
+        crate::shoprooms::set_site_extras(key, pile_layout(i, &e.heaps[i].slots));
         // The pickups: the product's count while he is at a pickup pile and no
         // load or sale of the mod's is out.
         let item = crate::shopbag::PRODUCT_ITEMS[i];
@@ -1235,7 +1483,7 @@ unsafe fn step(image: usize, handler: usize, e: &mut Empire, now: u64) {
         }
 
         // The drug piles at the operations (job 5).
-        piles(image, inventory, pos, e);
+        piles(image, inventory, pos, e, now);
 
         // Production, once a second; a carried load is lost when the player
         // dies or is arrested.
@@ -1268,7 +1516,9 @@ unsafe fn step(image: usize, handler: usize, e: &mut Empire, now: u64) {
                 }
             }
             if e.bag.is_none() && e.lost.is_none() && !dead {
+                let had = e.goods;
                 carried_check(image, inventory, e);
+                stowed_check(image, inventory, e, had, now);
             }
             if let Some(l) = e.load {
                 let selling = matches!(e.job, Some(Job { what: Pending::Sell { .. }, .. })) || matches!(e.bag, Some((_, BagJob::Sell { .. })));
@@ -1346,7 +1596,7 @@ fn ask_key(what: &str) -> Option<u32> {
     let (action, n) = what.split_once(':')?;
     let a = ACTIONS.iter().position(|x| *x == action)?;
     let i = n.parse::<usize>().ok()?.checked_sub(1)?;
-    (i < OPS.len()).then(|| key(i, a))
+    (i < OPS.len() && listed(i)).then(|| key(i, a))
 }
 
 /// Production since the last count, in in-game minutes (times the test's
@@ -1376,7 +1626,7 @@ unsafe fn produce(image: usize, e: &mut Empire) {
     e.scaled_carry = scaled - minutes;
     let mut changed = Vec::new();
     for (i, s) in e.ops.iter_mut().enumerate() {
-        if !s.owned {
+        if !s.owned || s.held(i) {
             continue;
         }
         let op = &OPS[i];
@@ -1422,6 +1672,12 @@ fn apply(e: &mut Empire, i: usize, action: usize, units: u32, paid: &str) -> Str
         0 => {
             e.ops[i] = OpState { owned: true, ..OpState::default() };
             crate::shopmap::refresh();
+            if i < GANGS && !LESSONS {
+                return format!("{} is now yours, for {paid}, and its gang works for you. Buy supplies next: it makes {} while supplies last.", op.name, op.product);
+            }
+            if i < GANGS {
+                return format!("You bought {} for {paid}. The gang there does not know it yet. Go and teach them a lesson, and they work for you.", op.name);
+            }
             format!("{} is now yours, for {paid}. Buy supplies next: it makes {} while supplies last.", op.name, op.product)
         }
         1 => {
@@ -1613,7 +1869,7 @@ unsafe fn bag_done(image: usize, inventory: u32, e: &mut Empire, what: BagJob, d
                 0 => format!("Your bag is full. Nothing was loaded. Sell what you carry first.{bag}"),
                 n if n < asked => format!("Your bag is full. Loaded {n} of {}.{bag}", units(op, asked)),
                 n if e.ops[op].stock > 0 => format!("Loaded {} at {}. {} stay: you carry {} at most.{bag}", units(op, n), OPS[op].name, e.ops[op].stock, crate::shopbag::CARRY_MOST),
-                n => format!("Loaded {} at {}. Take them to a buyer on the map, or sell them here for less.{bag}", units(op, n), OPS[op].name),
+                n => format!("Loaded {} at {}. Take them to a buyer on the map.{bag}", units(op, n), OPS[op].name),
             }
         }
         BagJob::Sell { asked, mut sold, values, km, buyer, site, now: k } => {
@@ -1719,7 +1975,72 @@ fn summary(e: &Empire) -> String {
         (Some(_), _) => format!("carrying {} (up to {} at a buyer)", goods_text(&e.goods), money(goods_best(&e.goods))),
     };
     let owed = if e.owed > 0 { format!(" {} owed: select this again to pay it in.", money(e.owed)) } else { String::new() };
-    format!("Empire: {} of {} operations. Stock worth {} at a buyer. {}. Earned {}, spent {}, {} sales.{owed}", owned.len(), OPS.len(), money(value), first_up(&load), money(e.earned), money(e.spent), e.sales)
+    format!("Empire: {} of {} operations. Stock worth {} at a buyer. {}. Earned {}, spent {}, {} sales.{owed}", owned.len(), (0..OPS.len()).filter(|&i| listed(i)).count(), money(value), first_up(&load), money(e.earned), money(e.spent), e.sales)
+}
+
+/// Where the line he sees belongs (for the title's floating prompt).
+static LINE_AT: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+
+pub(crate) fn line_at() -> Option<[f32; 3]> {
+    *LINE_AT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where he does business at operation `i`: its spot, but the Stash Bag is
+/// taken at the pile itself (the owner's request of 2026-12-23).
+fn stand(e: &Empire, i: usize) -> [f32; 3] {
+    let s = &e.ops[i];
+    let getting = matches!(e.bag, Some((_, BagJob::Load { asked: 0, .. })))
+        || e.said.as_ref().is_some_and(|(text, until)| text.contains("Stash Bag") && Instant::now() < *until);
+    if s.owned && s.stock > 0 && PILES[i].pickup.is_some() && ((!e.pile_bag && e.load.is_none()) || getting) {
+        // (The first units lie at this side of it.)
+        let c = pile_at(i);
+        [c[0] - 0.5, c[1], c[2]]
+    } else if s.owned && s.stock > 0 && PILES[i].pickup.is_none() {
+        // (Loaded by the line alone: at the goods too, on the open side.)
+        let (c, o) = (pile_at(i), OPS[i].spot);
+        [c[0] + (o[0] - c[0]).clamp(-0.9, 0.9), c[1] + (o[1] - c[1]).clamp(-0.9, 0.9), c[2]]
+    } else {
+        [OPS[i].spot[0], OPS[i].spot[1], OPS[i].spot[2]]
+    }
+}
+
+/// Goods that left him without a sale: put away in his car, most likely, for
+/// the drive. The buyers stay on the map while they are there (they went from
+/// it the moment he put his bag in the trunk: 2026-12-23).
+///
+/// # Safety
+/// As `call`.
+unsafe fn stowed_check(image: usize, inventory: u32, e: &mut Empire, had: Goods, now: u64) {
+    let look = match e.stowed {
+        _ if kinds(&e.goods) > 0 => None,
+        None if kinds(&had) > 0 && e.job.is_none() => Some((had, now + STOWED_MS)),
+        Some((g, until, next)) if now >= next => Some((g, until)).filter(|_| now < until),
+        kept => {
+            e.stowed = kept;
+            return;
+        }
+    };
+    let was = e.stowed;
+    e.stowed = look.and_then(|(g, until)| {
+        let mut away: Goods = [0; OPS.len()];
+        for k in (0..OPS.len()).filter(|&k| g[k] > 0) {
+            // SAFETY: by contract.
+            away[k] = unsafe { crate::shopbag::put_away(image, inventory, crate::shopbag::PRODUCT_ITEMS[k]) };
+        }
+        (kinds(&away) > 0).then_some((away, until, now + 10_000))
+    });
+    if was.is_some() != e.stowed.is_some() {
+        tracing::info!("empire: put away: {}", e.stowed.map_or_else(|| "nothing any more".to_owned(), |s| goods_text(&s.0)));
+        crate::shopmap::refresh();
+    }
+}
+/// So long the buyers stay for goods put away.
+const STOWED_MS: u64 = 30 * 60_000;
+
+/// How many more units of operation `i`'s goods he can load by its line while
+/// he carries some already (none at a pile of pickups).
+fn more(e: &Empire, i: usize) -> u32 {
+    if PILES[i].pickup.is_some() { 0 } else { e.ops[i].stock.min(crate::shopbag::CARRY_MOST.saturating_sub(e.goods[i])) }
 }
 
 /// The best a load fetches at any buyer.
@@ -1739,10 +2060,21 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
         let flat = |p: [f32; 3]| ((pos[0] - p[0]).powi(2) + (pos[1] - p[1]).powi(2)).sqrt();
         let near = |p: [f32; 3]| flat(p) < NEAR && (pos[2] - p[2]).abs() < NEAR_Z;
         let in_vehicle = call(image + IN_ANY_VEHICLE, &[me[0], me[1], 0, 0, 0])[0] & 0xff != 0;
+        // Bought, and the gang still there: nothing else is done at it.
+        if let Some(i) = (0..GANGS).find(|&i| e.ops[i].held(i) && flat([OPS[i].spot[0], OPS[i].spot[1], OPS[i].spot[2]]) < 130.0) {
+            let line = match crate::shoprooms::gang_left(i) {
+                1.. => format!("Teach the gang at {} a lesson: {} to go.", OPS[i].name, crate::shoprooms::gang_left(i)),
+                0 => format!("The gang at {}: nobody in sight. Stay close.", OPS[i].name),
+                _ => format!("Teach the gang at {} a lesson.", OPS[i].name),
+            };
+            crate::shopprompt::offer(Source::Empire, Some((0.0, line)));
+            e.at = None;
+            return;
+        }
         let spot = if in_vehicle || larp_hle::settings::shop::world_ms().is_none() {
             None
         } else {
-            (0..OPS.len()).find(|&i| near([OPS[i].spot[0], OPS[i].spot[1], OPS[i].spot[2]])).map(|i| (0u8, i)).or_else(|| (0..SELL_POINTS.len()).find(|&j| near(SELL_POINTS[j].spot)).map(|j| (1u8, j)))
+            (0..OPS.len()).filter(|&i| listed(i)).find(|&i| near(stand(e, i))).map(|i| (0u8, i)).or_else(|| (0..SELL_POINTS.len()).find(|&j| near(SELL_POINTS[j].spot)).map(|j| (1u8, j)))
         };
         if spot != e.at {
             if let Some((kind, i)) = spot {
@@ -1752,11 +2084,12 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
             // A held Y from before this spot does not count here.
             pressed = false;
         }
+        *LINE_AT.lock().unwrap_or_else(|e| e.into_inner()) = spot.map(|(kind, i)| if kind == 0 { stand(e, i) } else { SELL_POINTS[i].spot });
         let Some((kind, i)) = spot else {
             crate::shopprompt::offer(Source::Empire, None);
             return;
         };
-        let dist = if kind == 0 { flat([OPS[i].spot[0], OPS[i].spot[1], OPS[i].spot[2]]) } else { flat(SELL_POINTS[i].spot) };
+        let dist = if kind == 0 { flat(stand(e, i)) } else { flat(SELL_POINTS[i].spot) };
         if let Some((line, until)) = &e.said {
             if Instant::now() < *until {
                 crate::shopprompt::offer(Source::Empire, Some((dist, line.clone())));
@@ -1781,22 +2114,29 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
             Some(match (s.owned, e.load) {
                 (false, _) if e.gate_open() => format!("{} is for sale for {}. Buy it in VC Network on your phone.", op.name, money(op.price())),
                 (false, _) => format!("{} is for sale once you own a business.", op.name),
-                (true, Some(_)) if kinds(&g) > 1 => format!("Hold Y   Sell your load here for {} ({}; a buyer pays up to {})", money(goods_value(&g, None)), goods_text(&g), money(goods_best(&g))),
-                (true, Some(l)) => format!("Hold Y   Sell the {} here for {} (a buyer pays up to {})", units(l.op, l.units), money(site_value(l)), money(best_sale(l))),
+                // (What he carries leaves room: more of it, as a pile allows.)
+                (true, Some(_)) if more(e, i) > 0 => format!("Hold Y   Load {} (you carry {})", units(i, more(e, i)), goods_text(&g)),
+                // (No sale at the operation itself: taken out at the owner's
+                // word, 2026-12-23. Y there sold his load for little while he
+                // meant to get in his car.)
+                (true, Some(_)) if kinds(&g) > 1 => format!("Take your load to a buyer on the map (up to {}).", money(goods_best(&g))),
+                (true, Some(l)) => format!("Take the {} to a buyer on the map (up to {}).", units(l.op, l.units), money(best_sale(l))),
                 (true, None) if s.stock > 0 => format!("Hold Y   Load {} {} (up to {} at a buyer)", s.stock, op.product, money(best_sale(Load { op: i, units: s.stock }))),
                 (true, None) if s.supplies == 0 => format!("{} has no supplies. Buy supplies on your phone.", op.name),
                 (true, None) => format!("{} is making {}. Supplies {}/{}, stock 0/{}.", op.name, op.product, s.supplies, s.supply_cap(op), s.cap(op)),
             })
         } else {
             let g = e.goods;
-            e.load.map(|l| {
+            if let (None, Some((away, ..))) = (e.load, e.stowed) {
+                Some(format!("Carry your Stash Bag here to sell the {}.", goods_text(&away)))
+            } else { e.load.map(|l| {
                 if kinds(&g) > 1 {
                     format!("Hold Y   Sell your load for {} ({})", money(goods_value(&g, Some(i))), goods_text(&g))
                 } else {
                     let (v, d) = sale_value(l, i);
                     format!("Hold Y   Sell {} for {} ({:.1} km from {})", units(l.op, l.units), money(v), d, OPS[l.op].name)
                 }
-            })
+            }) }
         };
         // At an operation with a pickup pile its stock is loaded by picking the
         // objects up: no Load line (a Sell line stays); and none at all near
@@ -1823,10 +2163,9 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
             return;
         }
         let text = match (kind, e.load) {
-            (0, Some(_)) if e.ops[i].owned => start_sale(image, inventory, e, None, i),
-            (0, None) if e.ops[i].owned && e.ops[i].stock > 0 => {
+            (0, load) if e.ops[i].owned && e.ops[i].stock > 0 && (load.is_none() || more(e, i) > 0) => {
                 // (At a pickup pile: the Stash Bag alone, 0 units.)
-                let asked = if PILES[i].pickup.is_some() { 0 } else { e.ops[i].stock.min(crate::shopbag::CARRY_MOST) };
+                let asked = if PILES[i].pickup.is_some() { 0 } else { e.ops[i].stock.min(crate::shopbag::CARRY_MOST.saturating_sub(e.goods[i])) };
                 match crate::shopbag::load(image, inventory, crate::shopbag::PRODUCT_ITEMS[i], asked) {
                     Ok(ticket) => {
                         e.bag = Some((ticket, BagJob::Load { op: i, asked }));
@@ -1915,7 +2254,7 @@ fn rename_rows(e: &mut Empire) {
         menu::set_hidden(if hide { all_keys() } else { Vec::new() });
     }
     let mut names = vec![(SUMMARY, format!("Empire: {}", summary_short(e)))];
-    for (i, op) in OPS.iter().enumerate() {
+    for (i, op) in OPS.iter().enumerate().filter(|(i, _)| listed(*i)) {
         let s = e.ops[i];
         let row = if s.owned {
             format!("Empire: {}  supplies {}/{}  stock {}/{} ({})", op.name, s.supplies, s.supply_cap(op), s.stock, s.cap(op), money(e.stock_value(i)))
@@ -1969,7 +2308,7 @@ mod tests {
     #[test]
     fn state_lines_round_trip() {
         let mut e = Empire::new();
-        e.ops[0] = OpState { owned: true, supplies: 12, stock: 28, progress: 345, equipment: true, staff: false, security: true, full_since: 26_118_000 };
+        e.ops[0] = OpState { owned: true, supplies: 12, stock: 28, progress: 345, equipment: true, staff: false, security: true, full_since: 26_118_000, cleared: true };
         e.ops[3] = OpState { owned: true, ..OpState::default() };
         e.ops[5] = OpState { owned: true, stock: 27, progress: 425, equipment: true, ..OpState::default() };
         e.ops[6] = OpState { owned: true, supplies: 41, staff: true, security: true, ..OpState::default() };
@@ -2022,6 +2361,11 @@ mod tests {
         restore(&["e op 5 owned 1 stock 17 # Palmer Fishing Dock".into()]);
         let g = STATE.lock().unwrap();
         let r = g.as_ref().unwrap();
+        // One bought before there was a gang to clear out: that comes first.
+        // His once bought, a gang about it or not; and a save from when it had
+        // to be taught first (no "cleared 1") is let in as well.
+        assert_eq!((r.ops[4].cleared, r.ops[4].held(4)), (false, LESSONS));
+        assert!(!OpState { cleared: true, ..r.ops[4] }.held(4) && !r.ops[4].held(GANGS));
         assert_eq!(r.ops[4].stock, 17);
         assert!(r.ops[4].owned);
         assert!(r.ops[5..].iter().all(|s| *s == OpState::default()));
@@ -2232,6 +2576,53 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_picked_up_stays_gone_and_the_rest_stay_put() {
+        let places = |h: &Heap| h.slots.iter().map(|s| s.0).collect::<Vec<_>>();
+        let mut h = Heap::default();
+        h.settle(5, true, &[], true, 0);
+        assert_eq!(places(&h), [0, 1, 2, 3, 4]);
+        // The object first, the item 2 s later: nothing comes back.
+        h.settle(5, true, &[1], true, 100);
+        h.settle(5, true, &[], true, 2_000);
+        assert_eq!(places(&h), [0, 2, 3, 4]);
+        h.settle(4, true, &[], true, 2_100);
+        assert_eq!(places(&h), [0, 2, 3, 4]);
+        // The item first.
+        h.settle(3, true, &[], true, 2_200);
+        assert_eq!(places(&h), [0, 2, 3, 4]);
+        h.settle(3, true, &[3], true, 2_600);
+        assert_eq!(places(&h), [0, 2, 4]);
+        // Taken, but never his: it is there again after a while.
+        h.settle(3, true, &[0], true, 3_000);
+        h.settle(3, true, &[], true, 3_000 + PILE_WAIT_MS);
+        assert_eq!(places(&h), [0, 2, 4]);
+        // The last ones, and a new one made.
+        h.settle(3, true, &[0, 2, 4], true, 9_000);
+        h.settle(0, true, &[], true, 9_100);
+        assert!(h.slots.is_empty());
+        h.settle(1, true, &[], true, 9_200);
+        assert_eq!(places(&h), [0]);
+    }
+
+    #[test]
+    fn a_pile_changes_a_few_at_a_time_when_the_bag_goes() {
+        let mut h = Heap::default();
+        h.settle(8, true, &[], true, 0);
+        let show = |h: &Heap| h.slots.iter().filter(|s| !s.1).count();
+        for (t, n) in [(10, 3), (50, 3), (130, 6), (250, 8)] {
+            h.settle(8, false, &[], true, t);
+            assert_eq!((show(&h), h.slots.len()), (n, 8), "{t}");
+        }
+        // Out of sight: all at once.
+        h.settle(4, true, &[], false, 400);
+        assert_eq!((show(&h), h.slots.len()), (0, 4));
+        // No more than fit.
+        h.settle(PILE_MOST as usize + 9, true, &[], false, 500);
+        assert_eq!(h.slots.len(), PILE_MOST as usize);
+        assert!(is_pile(PILE_KEY | 6) && !is_pile(0xe3e0_0000));
+    }
+
+    #[test]
     fn sale_values_match_the_measured_runs() {
         // Run 181: 100 kilos from the dock at the Pawn Stash, 6.7 km: $177,796.
         assert_eq!(sale_value(Load { op: 4, units: 100 }, 5).0, 177_796);
@@ -2269,11 +2660,58 @@ pub(crate) struct View {
     pub(crate) ops: Vec<OpView>,
 }
 
+/// The same, for the Empire's own page: the operations sold, how each stands.
+pub(crate) fn page_view(v: &View) -> menu::empire::View {
+    use menu::empire::{LESSON, Op as Shown, Stand};
+    menu::empire::View {
+        ops: v.ops.iter().enumerate().filter(|(i, _)| listed(*i)).map(|(i, o)| Shown {
+            key: o.key,
+            name: OPS[i].name,
+            product: OPS[i].product,
+            gang: if i == 0 { "The Kingfishers" } else { "The old owners" },
+            stand: match whose(i) {
+                _ if !o.owned => Stand::Theirs(v.gate_open),
+                // (Not counted yet: he has not been there.)
+                Whose::Held => Stand::Lesson(u32::try_from(crate::shoprooms::gang_left(i)).unwrap_or(LESSON)),
+                _ => Stand::Runs,
+            },
+            price: OPS[i].price(),
+            stock: o.stock,
+            cap: o.cap,
+            supplies: o.supplies,
+            supply_cap: o.supply_cap,
+            worth: o.value,
+            most: i64::from(o.cap) * crate::business::upgrades::unit(&OPS[i]),
+            rate: o.rate,
+        }).collect(),
+        // (Without "from <place>": it stands on that place's page.)
+        load: v.load.as_ref().map(|l| l.split(" from ").next().unwrap_or(l).to_owned()),
+        owed: (v.owed > 0).then_some((v.summary, v.owed)),
+    }
+}
+
 /// Whether operation `i` is owned (None while the state is busy), for the
 /// upgrades' rows (business::upgrades).
 pub(crate) fn owns_op(i: usize) -> Option<bool> {
     let guard = STATE.try_lock().ok()?;
     Some(crate::modsave::ready() && guard.as_ref().is_some_and(|e| e.ops.get(i).is_some_and(|s| s.owned)))
+}
+
+/// The gang at operation `i` is gone. False while the state is busy.
+pub(crate) fn cleared(i: usize) -> bool {
+    let Ok(mut guard) = STATE.try_lock() else { return false };
+    let Some(s) = guard.as_mut().and_then(|e| e.ops.get_mut(i)) else { return false };
+    s.cleared = true;
+    let empty = s.supplies == 0;
+    drop(guard);
+    let op = &OPS[i];
+    tracing::info!("empire: the gang at {} is his", op.name);
+    menu::status(if empty {
+        format!("They got the message. The gang at {} works for you now. Buy supplies next: it makes {} while supplies last.", op.name, op.product)
+    } else {
+        format!("They got the message. The gang at {} works for you now, making {}.", op.name, op.product)
+    });
+    true
 }
 
 /// The empire's numbers for the phone app; None while the state is busy.

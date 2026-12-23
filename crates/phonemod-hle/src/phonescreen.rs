@@ -53,10 +53,9 @@ static ALL_CALLS: AtomicU64 = AtomicU64::new(0);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU64 = AtomicU64::new(0);
 /// While the page is wanted: Barrier calls seen, texture barriers leaving the
-/// target layout, and 512-wide ones among them (run 403 copied nothing).
+/// target layout (run 403 copied nothing).
 static CALLS: AtomicU64 = AtomicU64::new(0);
 static LEAVING: AtomicU64 = AtomicU64::new(0);
-static WIDE: Mutex<Vec<(u64, u32, i32)>> = Mutex::new(Vec::new());
 /// While the page is wanted, each 512 x 1024 texture's layout changes:
 /// (texture, before, after, list type, count), and the copies made into each
 /// (run 508: 143 copies, none on the phone in the frames).
@@ -65,18 +64,19 @@ static COPIED: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
 
 /// One line for the log: what the wrap saw while the page was wanted.
 pub fn seen() -> String {
-    let wide = WIDE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let moves: Vec<String> = MOVES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(t, b, a, k, n)| format!("{t:#x} {b}->{a} list type {k}: {n}")).collect();
     let copied: Vec<String> = COPIED.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(t, n)| format!("{t:#x}: {n}")).collect();
     tracing::info!("phone screen: the 512 x 1024 textures' layout changes while the page was wanted: {moves:?}; copies made into: {copied:?}");
     let tables: Vec<String> = TABLES.iter().map(|t| t.load(Ordering::Relaxed)).filter(|&t| t != 0).map(|t| format!("{t:#x}")).collect();
     format!(
-        "{} barrier calls and {} texture barriers out of the target layout while the page was wanted; 512-wide among them (width, height, format): {wide:?}; {} barrier calls in all; {} ExecuteCommandLists calls; {} lists reopened on a different table; tables wrapped {tables:?}",
+        "{} barrier calls and {} texture barriers out of the target layout while the page was wanted; {} barrier calls in all; {} ExecuteCommandLists calls; {} lists reopened on a different table ({} slots written as they were, {} by changing the page); tables wrapped {tables:?}",
         CALLS.load(Ordering::Relaxed),
         LEAVING.load(Ordering::Relaxed),
         ALL_CALLS.load(Ordering::Relaxed),
         ECL_CALLS.load(Ordering::Relaxed),
-        REOPENED.load(Ordering::Relaxed)
+        REOPENED.load(Ordering::Relaxed),
+        crate::title::PLAIN.load(Ordering::Relaxed),
+        crate::title::CHANGED.load(Ordering::Relaxed)
     )
 }
 
@@ -146,7 +146,7 @@ unsafe extern "system" fn reset<const I: usize>(this: *mut core::ffi::c_void, al
     // SAFETY: Reset's saved method, with its original arguments and result.
     let original: Reset = unsafe { std::mem::transmute(RESETS[I].load(Ordering::Acquire)) };
     let result = unsafe { original(this, allocator, state) };
-    if result.is_ok() && app::found() {
+    if result.is_ok() && app::found() && app::has_frame() {
         // SAFETY: the caller retains this list across Reset.
         let open = unsafe { *(this as *const usize) };
         if open != table {
@@ -161,7 +161,7 @@ unsafe extern "system" fn reset<const I: usize>(this: *mut core::ffi::c_void, al
             let was = unsafe { (at as *const usize).read() };
             if was != 0 && !BARRIERS.iter().any(|&f| f as usize == was) {
                 if let Some(i) = ORIGINALS.iter().position(|f| f.load(Ordering::Acquire) == was) {
-                    let _ = unsafe { crate::title::swap_slot(at, BARRIERS[i] as usize) };
+                    let _ = unsafe { crate::title::store_slot(at, BARRIERS[i] as usize) };
                 } else {
                     let _ = unsafe { wrap_table(open, slot) };
                 }
@@ -272,7 +272,7 @@ unsafe extern "system" fn barrier<const I: usize>(this: *mut core::ffi::c_void, 
     ALL_CALLS.fetch_add(1, Ordering::Relaxed);
     // SAFETY: the method we replaced in this list's table.
     let original: Barrier = unsafe { std::mem::transmute(ORIGINALS[I].load(Ordering::Acquire)) };
-    if app::found() && !groups.is_null() && app::current().is_some() {
+    if !groups.is_null() && app::found() && app::has_frame() {
         CALLS.fetch_add(1, Ordering::Relaxed);
         // SAFETY: the caller's groups, as the runtime reads them.
         let groups = unsafe { std::slice::from_raw_parts(groups, count as usize) };
@@ -303,9 +303,6 @@ unsafe extern "system" fn barrier<const I: usize>(this: *mut core::ffi::c_void, 
                 let from = b.LayoutBefore;
                 if (from == D3D12_BARRIER_LAYOUT_RENDER_TARGET || from == D3D12_BARRIER_LAYOUT_COPY_DEST) && b.LayoutAfter != from {
                     LEAVING.fetch_add(1, Ordering::Relaxed);
-                    if let Some(texture) = b.pResource.as_ref() {
-                        note_wide(texture);
-                    }
                     // (Only on a direct list: the render-target layout and
                     // the copy's barriers are not valid on others.)
                     let direct = unsafe { ID3D12CommandList::from_raw_borrowed(&this) }.is_some_and(|l| unsafe { l.GetType() } == D3D12_COMMAND_LIST_TYPE_DIRECT);
@@ -322,18 +319,6 @@ unsafe extern "system" fn barrier<const I: usize>(this: *mut core::ffi::c_void, 
     }
     // SAFETY: as above.
     unsafe { original(this, count, groups) }
-}
-
-fn note_wide(texture: &ID3D12Resource) {
-    // SAFETY: a live resource the title's barrier names.
-    let d = unsafe { texture.GetDesc() };
-    if d.Width == u64::from(WIDTH) {
-        let mut wide = WIDE.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (d.Width, d.Height, d.Format.0);
-        if wide.len() < 16 && !wide.contains(&key) {
-            wide.push(key);
-        }
-    }
 }
 
 fn is_screen(texture: &ID3D12Resource) -> bool {

@@ -137,7 +137,7 @@ pub(crate) enum Status {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Marker {
-    pin: Want,
+    pub(crate) pin: Want,
     name: String,
     status: Status,
 }
@@ -571,7 +571,7 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
         }
         if now >= s.pickup_at && crate::modsave::ready() {
             s.pickup_at = now + 300;
-            let mut pins = pickup_markers(crate::shoprooms::dock::marker().or_else(crate::shoprooms::trooper::marker).or_else(crate::shopvalet::pickup_marker));
+            let mut pins = pickup_markers(crate::shoprooms::dock::marker().or_else(crate::shopvalet::pickup_marker));
             pins.extend(friend_markers());
             update_pickups(s, pins);
         }
@@ -826,14 +826,14 @@ mod tests {
         assert_eq!(empire[0].status, Status::Owned);
         assert_eq!(empire[1].status, Status::ForSale);
         let locked = crate::shopempire::empire_markers(false, false, |_| false);
-        assert_eq!(locked.len(), crate::shopempire::OPS.len());
+        assert_eq!(locked.len(), (0..crate::shopempire::OPS.len()).filter(|&i| crate::shopempire::listed(i)).count());
         assert!(locked.iter().all(|m| m.status == Status::Locked));
         assert!(locked[0].same_pin(&empire[0]));
         markers.extend(empire);
         markers.push(airfield_marker(false));
         let bay = Want { key: crate::shoprooms::lot::LOT, at: [1., 2., 3.], sprite: 0x79b2_3f08, label: 0 };
         markers.push(Marker::new(bay, "Bay 4", Status::Destination));
-        let total = home_count + crate::business::BUSINESSES.len() + crate::shopempire::OPS.len() + buyers + 2;
+        let total = home_count + crate::business::BUSINESSES.len() + (0..crate::shopempire::OPS.len()).filter(|&i| crate::shopempire::listed(i)).count() + buyers + 2;
         assert_eq!(catalog(markers).len(), total);
         assert!(total <= limit());
     }
@@ -849,7 +849,7 @@ mod tests {
         sites.extend(crate::business::business_markers(&vec![false; businesses]));
         sites.extend(crate::shopempire::empire_markers(false, false, |_| false));
         let sites = catalog(sites);
-        assert_eq!(sites.len(), home_count + businesses + crate::shopempire::OPS.len() + 1);
+        assert_eq!(sites.len(), home_count + businesses + (0..crate::shopempire::OPS.len()).filter(|&i| crate::shopempire::listed(i)).count() + 1);
         for m in sites {
             assert!(!m.name.is_empty());
             let [xy, z] = place(m.pin.at);

@@ -297,7 +297,7 @@ pub(crate) fn rows() -> Vec<menu::Entry> {
     for i in (0..super::BUSINESSES.len()).filter(|&i| biz_ups(i).is_some()) {
         add(Row::Biz(i, None));
     }
-    for i in (0..OPS.len()).filter(|&i| op_prices(i).is_some()) {
+    for i in (0..OPS.len()).filter(|&i| crate::shopempire::listed(i) && op_prices(i).is_some()) {
         add(Row::Op(i, None));
     }
     v
@@ -601,6 +601,13 @@ pub(crate) fn save_lines() -> Vec<String> {
     v
 }
 
+/// The upgrades of an operation that is taken back: forgotten, and what they
+/// cost.
+pub(crate) fn give_up_op(i: usize) -> i64 {
+    let bits = OPF.get(i).map_or(0, |a| a.swap(0, Ordering::Relaxed));
+    op_prices(i).map_or(0, |p| p.iter().enumerate().filter(|(k, _)| bits >> k & 1 != 0).map(|(_, v)| i64::from(*v)).sum())
+}
+
 /// The state of the save loaded.
 pub(crate) fn restore(lines: &[String]) {
     // Purchase tickets and cached ownership belong to the previous save.
@@ -734,11 +741,12 @@ mod tests {
         assert_eq!(row_of(KEY_BASE | 3), None);
         assert!(!is_ours(KEY_BASE | 0x7f00 | 1) && !is_ours(0x5041_0001) && !is_ours(0xe3e0_0010));
         // Each business and operation has a page row and three upgrades.
-        assert_eq!(rows().len(), (crate::business::BUSINESSES.len() + OPS.len()) * 4);
+        let sold = (0..OPS.len()).filter(|&i| crate::shopempire::listed(i)).count();
+        assert_eq!((sold, rows().len()), (3, (crate::business::BUSINESSES.len() + sold) * 4));
         // The operation pages are the empire's own rows.
         let empire: Vec<u32> = crate::shopempire::rows().iter().map(|e| e.key).collect();
         for i in 0..OPS.len() {
-            assert!(empire.contains(&op_page(i)), "{i}");
+            assert_eq!(empire.contains(&op_page(i)), crate::shopempire::listed(i), "{i}");
         }
         // Tier 2 belongs to the Upgrades page, which belongs to the business.
         let k = key_of(Row::Biz(0, Some(1)));

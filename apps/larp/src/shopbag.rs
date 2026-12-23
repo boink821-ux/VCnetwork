@@ -76,7 +76,8 @@ enum Phase {
 
 enum Kind {
     Load { item: u32, units: u32, phase: Phase },
-    Sell { item: u32, units: u32 },
+    /// `had`: how many he carried when the last request went out.
+    Sell { item: u32, units: u32, had: Option<i64> },
     /// The player's Stash Bag found away from him after a load (run 133: the
     /// game moved it into item d9f82267, slot 334bdc73), moved back to his
     /// bag holder by the game's own move request.
@@ -115,7 +116,7 @@ pub(crate) unsafe fn load(image: usize, inventory: u32, item: u32, units: u32) -
 /// As `carried`.
 pub(crate) unsafe fn sell(image: usize, inventory: u32, item: u32, units: u32) -> Result<u64, String> {
     // SAFETY: by contract.
-    unsafe { begin(image, inventory, Kind::Sell { item, units }) }
+    unsafe { begin(image, inventory, Kind::Sell { item, units, had: None }) }
 }
 
 unsafe fn begin(image: usize, inventory: u32, kind: Kind) -> Result<u64, String> {
@@ -284,6 +285,57 @@ unsafe fn stacks_of(image: usize, inventory: u32, item: u32) -> Vec<Item> {
     found
 }
 
+/// The stack of `item` to sell from: one in the Stash Bag he has on him, never
+/// one he put away. The biggest of all was taken before: a sale of the 2 pills
+/// on him took the 12 he had put away as well, two at a time, for the price of
+/// 2 (2026-12-23).
+///
+/// # Safety
+/// As `carried`.
+unsafe fn on_him(image: usize, inventory: u32, item: u32, carries: i64) -> Option<Item> {
+    // SAFETY: by contract.
+    unsafe {
+        let get = |g| crate::shop::get_item(image, inventory, g);
+        let mut found: Vec<(Item, [u32; 4])> = Vec::new();
+        let mut away = 0;
+        for s in stacks_of(image, inventory, item) {
+            let holder = get(s.parent).filter(|b| b.id == crate::shopmoney::STASH_BAG).and_then(|b| get(b.parent)).filter(|h| h.id == crate::shopmoney::BAG_HOLDER);
+            match holder {
+                Some(h) => found.push((s, h.parent)),
+                None => away += s.count,
+            }
+        }
+        let me = current_character(image, inventory);
+        let pick = whose_stack(&found.iter().map(|(s, who)| (s.count, *who)).collect::<Vec<_>>(), me, carries);
+        tracing::info!("bag: {carries} of {item:08x} on him: {} stacks in bags worn, {away} put away and left alone; sold from {pick:?}", found.len());
+        pick.map(|i| found.swap_remove(i).0)
+    }
+}
+
+/// How many of `item` lie in no bag anybody wears (a car's trunk, a bag put
+/// in it), garages left out. A walk of the inventory: not for every tick.
+///
+/// # Safety
+/// As `carried`.
+pub(crate) unsafe fn put_away(image: usize, inventory: u32, item: u32) -> u32 {
+    // SAFETY: by contract.
+    unsafe {
+        let get = |g| crate::shop::get_item(image, inventory, g);
+        let worn = |s: &Item| get(s.parent).filter(|b| b.id == crate::shopmoney::STASH_BAG).and_then(|b| get(b.parent)).is_some_and(|h| h.id == crate::shopmoney::BAG_HOLDER);
+        stacks_of(image, inventory, item).iter().filter(|s| s.count > 0 && !worn(s)).map(|s| s.count).sum::<i64>().clamp(0, i64::from(u32::MAX)) as u32
+    }
+}
+
+/// Which of the stacks (count, the character wearing its bag) is his: the
+/// biggest of the current character's, else one that is all he carries (the
+/// character is told by the money on him, which two can have alike).
+fn whose_stack(stacks: &[(i64, [u32; 4])], me: Option<[u32; 4]>, carries: i64) -> Option<usize> {
+    (0..stacks.len())
+        .filter(|&i| stacks[i].0 > 0 && Some(stacks[i].1) == me)
+        .max_by_key(|&i| stacks[i].0)
+        .or_else(|| (0..stacks.len()).find(|&i| stacks[i].0 > 0 && stacks[i].0 == carries))
+}
+
 /// On every call of the shop's hook: the job's next request, or its end.
 ///
 /// # Safety
@@ -369,11 +421,18 @@ pub(crate) unsafe fn tick(image: usize) {
                     Some(call(image + crate::shop::MOVE_REQUEST_AT, &[u64::from(inv), crate::shop::move_struct_count(*bag, *to, 0x2a0d_e6f6, 1) as u64])[0] & 0xffff_ffff)
                 }
             }
-            Kind::Sell { item, units } => {
-                let gone = job.before - carried(image, inv, *item);
-                let left = i64::from(*units) - gone;
-                let stack = (left > 0 && last.0 != Some(6)).then(|| stacks_of(image, inv, *item).into_iter().max_by_key(|s| s.count)).flatten();
+            Kind::Sell { item, units, had } => {
+                let now = carried(image, inv, *item);
+                let left = i64::from(*units) - (job.before - now);
+                // (A request that took nothing off him took it elsewhere, or
+                // nowhere: no second one.)
+                let stuck = had.is_some_and(|h| now >= h);
+                if stuck && left > 0 {
+                    tracing::warn!("bag: #{}: a request took none of the {now} of {:08x} on him; the sale ends", job.id, *item);
+                }
+                let stack = (left > 0 && !stuck && last.0 != Some(6)).then(|| on_him(image, inv, *item, now)).flatten();
                 stack.map(|s| {
+                    *had = Some(now);
                     let n = left.min(s.count);
                     call(image + crate::shop::REMOVE_REQUEST, &[u64::from(inv), crate::shop::remove_struct(s.id, s.guid, n, SOLD) as u64])[0] & 0xffff_ffff
                 })
@@ -398,5 +457,22 @@ pub(crate) unsafe fn tick(image: usize) {
                 DONE.lock().unwrap_or_else(|e| e.into_inner()).push((id, done));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sale_takes_from_the_bag_he_wears() {
+        let (me, her) = ([1, 2, 3, 4], [5, 6, 7, 8]);
+        assert_eq!(whose_stack(&[(12, her), (2, me)], Some(me), 2), Some(1));
+        assert_eq!(whose_stack(&[(12, her)], Some(me), 2), None);
+        assert_eq!(whose_stack(&[(12, her), (2, me)], None, 2), Some(1));
+        assert_eq!(whose_stack(&[(12, her)], None, 2), None);
+        assert_eq!(whose_stack(&[], Some(me), 0), None);
+        // Taken for her, the money on both being the same.
+        assert_eq!(whose_stack(&[(2, me)], Some(her), 2), Some(0));
     }
 }

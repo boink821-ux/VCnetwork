@@ -38,6 +38,7 @@ mod shopmoney;
 mod shopnames;
 mod shophome;
 mod shopchips;
+mod shopcost;
 mod shopsale;
 mod shopshillow;
 mod shopradio;

@@ -66,6 +66,8 @@ mod shopspacing;
 mod shophome;
 #[path = "../../larp/src/shopchips.rs"]
 mod shopchips;
+#[path = "../../larp/src/shopcost.rs"]
+mod shopcost;
 #[path = "../../larp/src/shopsale.rs"]
 mod shopsale;
 #[path = "../../larp/src/shopshillow.rs"]

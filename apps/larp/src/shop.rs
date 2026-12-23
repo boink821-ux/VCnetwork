@@ -687,12 +687,16 @@ extern "win64" fn player_ped_id_from(context: *mut Context, caller: usize) {
 
 /// Names the part at work, for the log if it does not finish (Linux).
 fn step(_name: &'static &'static str) {
+    crate::shopcost::step(_name);
     #[cfg(target_os = "linux")]
     GATE.step(_name);
 }
 
 /// The shop's work on a script's call, at most as often as each part asks.
 fn work(original: usize) {
+    let _beat = crate::shopcost::beat();
+    let _all = crate::shopcost::span("ALL of the shop");
+    let _steps = crate::shopcost::steps();
     step(&"requests");
     crate::modaddr::tick(IMAGE.load(Ordering::Relaxed), original);
     buy_from_environment();
@@ -773,10 +777,6 @@ fn work(original: usize) {
         step(&"shopdock");
         // SAFETY: as above.
         unsafe { crate::shoprooms::dock::tick(image, original) };
-        // The troopers' Buffalo (shoptrooper.rs).
-        step(&"shoptrooper");
-        // SAFETY: as above.
-        unsafe { crate::shoprooms::trooper::tick(image, original) };
         // Pete's runs (shopgrouper.rs).
         step(&"shopgrouper");
         // SAFETY: as above.
@@ -1191,7 +1191,6 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
             list.extend(crate::shoprooms::guards::rows());
         }
         list.extend(crate::shoprooms::bribes::rows());
-        list.extend(crate::shoprooms::trooper::rows());
         // The parking lot (shoplot.rs).
         list.extend(crate::shoprooms::lot::rows());
         let valet: Vec<_> = list.iter().filter_map(|e| crate::shopvalet::action_key(e.key)
@@ -1841,10 +1840,6 @@ fn buy_tick() {
                 }
                 if crate::shoprooms::lot::is_ours(key) {
                     crate::shoprooms::lot::ask(key);
-                    return;
-                }
-                if crate::shoprooms::trooper::is_ours(key) {
-                    crate::shoprooms::trooper::ask(key);
                     return;
                 }
                 if crate::shoprooms::bribes::is_ours(key) {

@@ -22,6 +22,8 @@ mod sellpage;
 mod shillowpage;
 #[path = "bankpage.rs"]
 mod bankpage;
+#[path = "empirepage.rs"]
+mod empirepage;
 #[path = "weatherpage.rs"]
 mod weatherpage;
 #[path = "dockpage.rs"]
@@ -492,6 +494,9 @@ fn actions(item: u32) -> Vec<Action> {
         v.push(Action { key, label, value, enabled: true, target: Target::Item, detail: text(key) });
     }
     append_page_actions(&mut v, item, shop::live(item));
+    if empirepage::is_op(item) {
+        v.extend(empirepage::owed());
+    }
     v
 }
 
@@ -1351,6 +1356,14 @@ fn moved(at: usize, n: usize, act: u32) -> usize {
     }
 }
 
+/// The Empire has no list: straight to his first operation.
+fn open_empire(a: &mut App, group: usize) {
+    if let Some(key) = empirepage::first() {
+        (a.group, a.item, a.item_at, a.level) = (group, key, 0, Level::Item);
+        a.came_from.clear();
+    }
+}
+
 fn act_on(act: u32) {
     let action = with(|a| a.pandakea.as_mut().map(|browser| browser.act(act, &shop::furniture::store())));
     if let Some(action) = action {
@@ -1401,6 +1414,7 @@ fn act_on(act: u32) {
                                 a.notice = Some((tr("Nothing here yet."), Instant::now()));
                             }
                             // One kind of thing: its list at once.
+                            [g] if groups[g].name == empirepage::GROUP && empirepage::first().is_some() => open_empire(a, g),
                             [g] if net != MARKET => (a.group, a.list_at, a.level) = (g, 1, Level::List),
                             _ => a.level = Level::Home,
                         },
@@ -1425,6 +1439,8 @@ fn act_on(act: u32) {
                     let g = shown[a.home_at];
                     if only_sells(&groups[g]) {
                         sellpage::open(a);
+                    } else if groups[g].name == empirepage::GROUP && empirepage::first().is_some() {
+                        open_empire(a, g);
                     } else {
                         a.group = g;
                         a.list_at = 1;
@@ -1479,7 +1495,10 @@ fn act_on(act: u32) {
                 if !live.is_empty() {
                     a.item_at = a.item_at.min(live.len() - 1);
                 }
-                if act & (UP | DOWN) != 0 && !live.is_empty() {
+                if act & (LEFT | RIGHT | PREV_PAGE | NEXT_PAGE) != 0 && empirepage::is_op(a.item) {
+                    (a.item, a.item_at) = (empirepage::next(a.item, act & (LEFT | PREV_PAGE) != 0), 0);
+                    a.notice = None;
+                } else if act & (UP | DOWN) != 0 && !live.is_empty() {
                     a.item_at = moved(a.item_at, live.len(), act & (UP | DOWN));
                 } else if act & CONFIRM != 0 && live.get(a.item_at).is_some_and(|x| x.target == Target::Furniture) {
                     if act & BACK == 0 {
@@ -1514,6 +1533,8 @@ fn act_on(act: u32) {
                             a.item = item;
                             a.item_at = at;
                         }
+                        // (An operation has no list behind it.)
+                        None if empirepage::is_op(a.item) => a.level = if net_groups(&groups, a.net).len() < 2 { Level::Hub } else { Level::Home },
                         None => a.level = Level::List,
                     }
                 }
@@ -1723,6 +1744,7 @@ fn redraw() {
                 });
                 Page { title: group_word(&g.name), back: true, back_to: Some(if a.net != MARKET && a.net != CREW && net_groups(&groups, a.net).len() < 2 { "VC Network".into() } else { tr(NET[a.net].1) }), kicker, chosen: Some(a.list_at.min(rows.len() - 1)), rows, notice, notice_refused, footer, money: cash, ..Page::default() }
             }
+            Level::Item if empirepage::is_op(a.item) => return empirepage::page(a.item, &actions(a.item), a.item_at, notice),
             Level::Item => {
                 let name = groups.iter().flat_map(|g| &g.items).find(|i| i.0 == a.item).map_or_else(|| title_of(a.item), |i| i.1.clone());
                 let d = details.iter().find(|d| d.key == a.item);

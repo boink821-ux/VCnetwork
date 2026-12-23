@@ -97,7 +97,9 @@ use std::time::{Duration, Instant};
 const GET_COORDS: Addr = Addr(0x3c0_9d00);
 const GET_HEADING: Addr = Addr(0x3c0_9ed0);
 /// SET_ENTITY_COORDS (entity 2, place 2, five flags).
-const SET_COORDS: Addr = Addr(0x3c1_3760);
+/// SET_PED_MOVE_RATE_OVERRIDE (ped 2, f32) and its undo (ped 2).
+const MOVE_RATE: Addr = Addr(0x4bd_6370);
+const MOVE_RATE_CLEAR: Addr = Addr(0x4bc_8270);
 const DOES_EXIST: Addr = Addr(0x3c0_7510);
 /// VI_CREATE_PED_FROM_MODEL_ASYNC (13 cells: model, place 2, heading in
 /// radians [C: vise, the handler wraps it by 2 pi], flags, the Native
@@ -330,11 +332,11 @@ pub(crate) static TIERS: [Tier; 12] = [
     person("Cal", "Cal", &["cs_cal", "a_m_x_aa_scubaboat_mixed_mixed_mid_00"], &[PISTOL, SHOTGUN], 1.75, 40, true),
     person("Dunk", "Dunk", &["cs_dunk", "cs_dunk_porter"], &[REVOLVER, SHOTGUN], 1.25, 30, true),
     person("Vicki", "Vicki", &["cs_vicki", "cs_vicky"], &[PISTOL, SMG], 1.5, 45, true),
-    person("Patrolman", "patrolman", &["s_m_x_aa_navycombat_00", "s_m_x_aa_navycasual_00", "s_m_x_aa_securityguard_00"], &[PISTOL, REVOLVER], 1.25, 40, false),
-    person("Patrol officer", "patrol officer", &["s_m_x_aa_navycombat_00", "s_m_x_aa_navycasual_00", "s_m_x_aa_securityguard_00"], &[SHOTGUN, PISTOL], 1.25, 40, false),
-    person("Agent, second", "agent", &["s_m_x_aa_elitecoastguardlight_00", "s_m_x_aa_coastguardtacticallight_00", "s_m_x_aa_navycombat_00"], &[SMG, PISTOL], 2.0, 55, false),
-    person("Contractor", "contractor", &["s_m_x_aa_elitecoastguardheavy_00", "s_m_x_aa_coastguardtacticalheavy_00", "s_m_x_aa_navycombat_00"], &[CARBINE, ASSAULT], 2.5, 65, false),
-    person("Operator", "operator", &["s_m_x_aa_armoredswat_00", "s_m_x_aa_elitecoastguardheavy_00", "s_m_x_aa_lightarmoredswat_00"], &[ASSAULT, CARBINE], 4.0, 75, false),
+    person("Patrolman", "patrolman", &["s_m_x_aa_navycombat_00", "s_m_x_aa_securityguardwarehouse_00", "s_m_x_aa_securityguard_00"], &[PISTOL, REVOLVER], 1.25, 40, false),
+    person("Patrol officer", "patrol officer", &["s_m_x_aa_navycombat_00", "s_m_x_aa_securityguardwarehouse_00", "s_m_x_aa_securityguard_00"], &[SHOTGUN, PISTOL], 1.25, 40, false),
+    person("Agent, second", "agent", &["s_m_x_aa_navycombat_00", "s_m_x_privatesecuritybodyguard_00"], &[SMG, PISTOL], 2.0, 55, false),
+    person("Contractor", "contractor", &["s_m_x_aa_lightarmoredswat_00", "s_m_x_aa_navycombat_00", "s_m_x_di_privatesecurity_00"], &[CARBINE, ASSAULT], 2.5, 65, false),
+    person("Operator", "operator", &["s_m_x_aa_armoredswat_00", "s_m_x_aa_navycombat_00", "s_m_x_aa_privatesecurityhighend_00"], &[ASSAULT, CARBINE], 4.0, 75, false),
 ];
 
 /// A Merryweather contract: who comes, its deposit and what it costs a day
@@ -356,7 +358,7 @@ pub(crate) static UNITS: [Unit; 5] = [
     Unit { name: "Patrol unit", members: &[7, 8, 7], team: "3 soldiers", weapons: "Pistols, shotgun", fee: K::MW_PATROL_FEE, wage: K::MW_PATROL_WAGE,
         about: "Three soldiers in combat fatigues, one training video. They follow you, ride in your car and fight anyone who attacks you." },
     Unit { name: "Close protection", members: &[9, 9], team: "2 operators", weapons: "Submachine guns", fee: K::MW_CLOSE_FEE, wage: K::MW_CLOSE_WAGE,
-        about: "Two operators in light tactical gear, with twice a watchman's health. They clear every room, even the bathroom." },
+        about: "Two operators in combat uniform with submachine guns and twice a watchman's health. They clear every room, even the bathroom." },
     Unit { name: "Contractor team", members: &[10, 10, 10], team: "3 contractors", weapons: "Carbine rifles", fee: K::MW_CONTRACTOR_FEE, wage: K::MW_CONTRACTOR_WAGE,
         about: "Three contractors in heavy combat gear who are not allowed back in four countries. Good shots, with two and a half times a watchman's health." },
     Unit { name: "Black ops", members: &[11, 11, 11], team: "3 operators", weapons: "Assault rifles", fee: K::MW_BLACK_FEE, wage: K::MW_BLACK_WAGE,
@@ -539,7 +541,36 @@ enum Here {
     Yes,
 }
 
+/// Calls to come in a row from the same spot before he is taken for stuck
+/// (one every five seconds or so).
+const STUCK: u32 = 6;
+
+/// Where he stood when last called, at what time of the game's, and how many
+/// calls he has not moved for.
+#[derive(Clone, Copy, Default)]
+struct Still { at: [f32; 3], clock: i64, calls: u32 }
+
+impl Still {
+    fn after(&mut self, at: [f32; 3], clock: i64) -> u32 {
+        if dist(at, self.at) > 1.5 {
+            *self = Still { at, clock, calls: 0 };
+        } else if clock != self.clock {
+            (self.clock, self.calls) = (clock, self.calls + 1);
+        }
+        self.calls
+    }
+}
+
 const REGROUP_MS: u32 = 3_000;
+/// So far behind he drops whatever fight he is in and runs.
+const BREAK_OFF_M: f32 = 45.0;
+
+/// How fast a guard moves when he is `d` metres behind on foot (1 as people
+/// do). He is never moved to the player: the game takes the whole group along
+/// with a member that is put somewhere, the player too (2026-12-23).
+fn hurry(d: f32) -> f32 {
+    if d > 40.0 { 1.8 } else if d > 20.0 { 1.5 } else if d > 11.0 { 1.25 } else { 1.0 }
+}
 
 /// A group member can walk away in response to an ambient event without
 /// leaving the group. Give normal group pathfinding time to catch up first.
@@ -553,7 +584,7 @@ impl Regroup {
     const NEW: Self = Self { sample: None, retry_at: 0 };
 
     fn due(&mut self, now: u64, distance: f32, free_on_foot: impl FnOnce() -> bool) -> bool {
-        if now < self.retry_at || !(8.0..=60.0).contains(&distance) || !free_on_foot() {
+        if now < self.retry_at || !(8.0..=250.0).contains(&distance) || !free_on_foot() {
             self.sample = None;
             return false;
         }
@@ -648,14 +679,15 @@ struct Body {
     follow_task: bool,
     group_check_at: u64,
     regroup: Regroup,
+    stuck: Still,
+    /// Made to run faster than people do, to catch up.
+    hurries: bool,
     /// The player's car: since when he is in it without this guard; when the
     /// next enter task may be given; the seat asked for.
     car_since: Option<u64>,
     enter_at: u64,
     seat: Option<i32>,
     leave_at: u64,
-    /// Left behind on foot since.
-    far_since: Option<u64>,
     /// Wait mode: where he waits; whether he was told to.
     wait_at: Option<[f32; 3]>,
     told_wait: bool,
@@ -664,6 +696,11 @@ struct Body {
     /// Where he is, as last seen; made out of sight and on his way over.
     at: [f32; 3],
     arrives: bool,
+    /// Told to fight: when last, how often since he last did (while the
+    /// game's clock ran), and that clock then.
+    told_at: u64,
+    told: u32,
+    told_clock: i64,
     /// The gun last told in the log.
     fights_with: u32,
     called_at: u64,
@@ -693,16 +730,20 @@ impl Body {
             follow_task: false,
             group_check_at: 0,
             regroup: Regroup::NEW,
+            stuck: Still { at: [0.0; 3], clock: 0, calls: 0 },
+            hurries: false,
             car_since: None,
             enter_at: 0,
             seat: None,
             leave_at: 0,
-            far_since: None,
             wait_at: None,
             told_wait: false,
             shot_at: 0,
             at: [0.0; 3],
             arrives: false,
+            told_at: 0,
+            told: 0,
+            told_clock: 0,
             fights_with: 0,
             called_at: 0,
             floor: 0,
@@ -765,6 +806,8 @@ struct State {
     /// The player's group, as last read.
     group: [u64; 2],
     groups_ranged: Vec<[u64; 2]>,
+    /// When a group was last made for him.
+    group_made: Option<Instant>,
     /// Mission or cutscene: guards kept away until (rooms ms), and why.
     away_until: u64,
     away_why: &'static str,
@@ -887,6 +930,7 @@ impl State {
             reload: false,
             group: [0; 2],
             groups_ranged: Vec::new(),
+            group_made: None,
             away_until: 0,
             away_why: "",
             away: false,
@@ -1458,6 +1502,9 @@ unsafe fn model_of(image: usize, s: &mut State, t: usize) -> Option<u64> {
     }
     for name in TIERS[t].models {
         let key = mm3(name);
+        if DUDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&key) {
+            continue;
+        }
         // SAFETY: by contract.
         let (have, ped) = unsafe { (yes(call(image + IS_MODEL_IN_CDIMAGE, &[key])), yes(call(image + IS_MODEL_A_PED, &[key]))) };
         tracing::info!("guards: model {name} ({key:#018x}) for the {}: in the image {have}, a ped {ped}", TIERS[t].one);
@@ -1600,6 +1647,12 @@ unsafe fn player_group(image: usize, me: [u64; 2], s: &mut State) -> [u64; 2] {
         let r = call(image + GROUP_OF, &[me[0], me[1]]);
         let mut g = [r[0], r[1]];
         if g == [0; 2] || !yes(call(image + GROUP_EXISTS, &[g[0], g[1]])) {
+            // (After he died the game would not have him lead one: a new group
+            // was made three times a second, 2026-12-23. Not again so soon.)
+            if s.group_made.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
+                return s.group;
+            }
+            s.group_made = Some(Instant::now());
             let r = call(image + CREATE_GROUP, &[]);
             g = [r[0], r[1]];
             call(image + SET_LEADER, &[me[0], me[1], g[0], g[1], 1]);
@@ -1645,7 +1698,7 @@ unsafe fn join(image: usize, me: [u64; 2], ped: [u64; 2], s: &mut State) -> bool
 /// As `call`.
 unsafe fn follow_task(image: usize, me: [u64; 2], ped: [u64; 2], slot: usize, regroup: bool) {
     let off = place([slot as f32 - 1.0, -2.5, 0.0]);
-    let (speed, timeout, persist) = if regroup { (3.0, REGROUP_MS, 0) } else { (2.0, u32::MAX, 1) };
+    let (speed, timeout, persist) = if regroup { (3.0, 2 * REGROUP_MS, 0) } else { (2.0, u32::MAX, 1) };
     // SAFETY: by contract.
     unsafe { call(image + FOLLOW_OFFSET, &[ped[0], ped[1], me[0], me[1], off[0], off[1], f(speed), u64::from(timeout), f(1.5), 0, 0, persist, 0, 1]) };
 }
@@ -2295,7 +2348,7 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                 (bm.arrives, bm.group_check_at) = (false, 0);
                 call(image + CLEAR_TASKS, &[p[0], p[1], 0, 0]);
             } else {
-                if now >= b.called_at && !yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0])) && !yes(call(image + GETTING_IN, &[p[0], p[1]])) {
+                if now >= b.called_at && now >= b.told_at + 4_000 && !yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0])) && !yes(call(image + GETTING_IN, &[p[0], p[1]])) {
                     s.bodies[i].called_at = now + 5_000;
                     let seat = my_car.and_then(|v| {
                         let taken: Vec<i32> = (0..CAP).filter(|&j| j != i).filter_map(|j| s.bodies[j].seat).collect();
@@ -2319,6 +2372,7 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
         // Far behind (a teleport, a fast car he could not board): made again
         // near the player.
         if d > 250.0 {
+            call(image + REMOVE_FROM_GROUP, &p);
             delete(image, p);
             tracing::info!("guards: guard {} left {d:.0} m behind: made again near the player", i + 1);
             s.bodies[i] = Body { retry_at: now + 500, ..Body::none() };
@@ -2394,10 +2448,36 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                 && now >= b.enter_at && now >= b.leave_at
                 && !yes(call(image + GETTING_IN, &[me[0], me[1]]))
                 && !yes(call(image + GETTING_IN, &[p[0], p[1]]))
-                && !yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0]))
+                && (d > BREAK_OFF_M || !yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0])))
         }) {
+            if d > BREAK_OFF_M {
+                call(image + CLEAR_TASKS, &[p[0], p[1], 1, 0]);
+            }
+            // Called again and again and never a step: he cannot (seen 60 m
+            // off for a minute and more, 2026-12-23). Only while the game's
+            // clock runs; a paused game holds everybody.
+            let clock = EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+            let still = s.bodies[i].stuck.after(at, clock);
+            if still >= STUCK && d > 20.0 {
+                let link = s.has("link");
+                if retire(image, me, p, link) {
+                    tracing::info!("guards: guard {} has not moved for {still} calls, {d:.0} m off: another comes for him", i + 1);
+                    s.bodies[i] = Body { retry_at: now + 500, ..Body::none() };
+                    return;
+                }
+            }
             follow_task(image, me, p, i, true);
             tracing::info!("guards: guard {} regrouping on foot ({d:.1} m behind)", i + 1);
+        }
+        // The farther behind, the faster he runs.
+        if image + MOVE_RATE != 0 && image + MOVE_RATE_CLEAR != 0 {
+            let rate = if my_car.is_none() && his_car.is_none() { hurry(d) } else { 1.0 };
+            if rate > 1.0 {
+                call(image + MOVE_RATE, &[p[0], p[1], f(rate)]);
+            } else if s.bodies[i].hurries {
+                call(image + MOVE_RATE_CLEAR, &[p[0], p[1]]);
+            }
+            s.bodies[i].hurries = rate > 1.0;
         }
         match my_car {
             Some(v) => {
@@ -2408,7 +2488,6 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     }
                     bm.car_since = None;
                     bm.seat = None;
-                    bm.far_since = None;
                     return;
                 }
                 let since = *s.bodies[i].car_since.get_or_insert(now);
@@ -2446,22 +2525,47 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     }
                     return;
                 }
-                // Left behind on foot: moved behind the player.
-                if d > 60.0 {
-                    let since = *s.bodies[i].far_since.get_or_insert(now);
-                    if now >= since + 4000 {
-                        let spot = out_of_sight(image, pos, i).unwrap_or_else(|| spot_near(image, me, pos, i).0);
-                        let q = place(spot);
-                        call(image + SET_COORDS, &[p[0], p[1], q[0], q[1], 0, 0, 0, 0, 0]);
-                        tracing::info!("guards: guard {} {d:.0} m behind: moved behind the player", i + 1);
-                        s.bodies[i].far_since = None;
-                    }
-                } else {
-                    s.bodies[i].far_since = None;
-                }
             }
         }
     }
+}
+
+/// Told this often without once fighting: his model never will.
+const DUD: u32 = 4;
+/// The models found so, this session.
+static DUDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// Guard `i`'s model is given up and he is taken away, to be made again of
+/// the next; false if his tier has no other.
+///
+/// # Safety
+/// As `call`, on the maker thread.
+unsafe fn dud(image: usize, s: &mut State, i: usize) -> bool {
+    let b = s.bodies[i];
+    let list = TIERS[b.tier].models;
+    let Some((name, key)) = s.chosen[b.tier].clone() else { return false };
+    // SAFETY: by contract.
+    let other = list.iter().map(|m| mm3(m)).any(|m| m != key && !DUDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&m) && yes(unsafe { call(image + IS_MODEL_IN_CDIMAGE, &[m]) }));
+    if !other {
+        s.bodies[i].told = 0;
+        return false;
+    }
+    let mut duds = DUDS.lock().unwrap_or_else(|e| e.into_inner());
+    if !duds.contains(&key) {
+        duds.push(key);
+    }
+    drop(duds);
+    tracing::info!("guards: {name} does not fight for us: guard {} is sent anew as another", i + 1);
+    for m in s.chosen.iter_mut().filter(|m| m.as_ref().is_some_and(|m| m.1 == key)) {
+        *m = None;
+    }
+    // SAFETY: by contract; one of ours.
+    unsafe {
+        call(image + REMOVE_FROM_GROUP, &b.ped);
+        delete(image, b.ped);
+    }
+    s.bodies[i] = Body::none();
+    true
 }
 
 pub(super) const IS_PLAYER: Addr = Addr(0x4bc_fb50);
@@ -2477,16 +2581,48 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
         let ours: Vec<[u64; 2]> = s.bodies.iter().filter(|b| b.here == Here::Yes).map(|b| b.ped).collect();
         let attackers: Vec<([u64; 2], [f32; 3])> = people_within(image, pos, 50.0)
             .into_iter()
-            .filter(|(h, _, _)| !ours.contains(h))
+            .filter(|(h, _, _)| !ours.contains(h) && *h != me)
+            // (Himself, when he has just been put somewhere else.)
+            .filter(|(h, _, _)| !yes(call(image + IS_PLAYER, &[h[0], h[1]])))
+            // (One who has been made to know the owner of the place.)
+            .filter(|(h, _, _)| call(image + GET_REL, &[h[0], h[1]])[0] as u32 != REL_PLAYER_ALLY)
+            .filter(|(h, _, _)| !super::palmer::at_peace(call(image + GET_REL, &[h[0], h[1]])[0] as u32, now))
             .filter(|(h, _, _)| yes(call(image + IN_COMBAT, &[h[0], h[1], me[0], me[1]])) && !yes(call(image + DEAD_OR_DYING, &[h[0], h[1], 1])))
             .map(|(h, _, p)| (h, p))
             .collect();
+        // The gang of a place that is his now is let be (his guards' last fight
+        // with them went on by itself).
+        let made_up: Vec<[u64; 2]> = people_within(image, pos, 120.0)
+            .into_iter()
+            .map(|p| p.0)
+            .filter(|h| !ours.contains(h) && super::palmer::at_peace(call(image + GET_REL, &[h[0], h[1]])[0] as u32, now))
+            .collect();
+        for (i, p) in s.bodies.iter().enumerate().filter(|(_, b)| b.here == Here::Yes && b.down_until == 0).map(|(i, b)| (i, b.ped)) {
+            if made_up.iter().any(|h| yes(call(image + IN_COMBAT, &[p[0], p[1], h[0], h[1]]))) {
+                call(image + CLEAR_TASKS, &[p[0], p[1], 1, 0]);
+                tracing::info!("guards: guard {} lets the gang be: they work for him now", i + 1);
+            }
+        }
         if attackers.is_empty() {
             return;
         }
         for i in 0..CAP {
             let b = s.bodies[i];
-            if b.here != Here::Yes || b.down_until != 0 || yes(call(image + IN_COMBAT, &[b.ped[0], b.ped[1], 0, 0])) {
+            if b.here != Here::Yes || b.down_until != 0 {
+                continue;
+            }
+            if yes(call(image + IN_COMBAT, &[b.ped[0], b.ped[1], 0, 0])) {
+                s.bodies[i].told = 0;
+                continue;
+            }
+            // (Time for the last word to take.)
+            if now < b.told_at + 2_500 {
+                continue;
+            }
+            // Some models never fight for us (the coast guard's did not once
+            // in 972 times: 2026-12-23): the next of his tier in their place.
+            if b.told >= DUD && i < HIRED && dud(image, s, i) {
+                s.bodies[i].retry_at = now + 300;
                 continue;
             }
             let at = coords(image, b.ped);
@@ -2496,6 +2632,12 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
             }
             let Some((target, tp)) = attackers.iter().min_by(|a, c| dist(a.1, at).total_cmp(&dist(c.1, at))).copied() else { continue };
             call(image + COMBAT_PED, &[b.ped[0], b.ped[1], target[0], target[1], 0, 0, u64::from(u32::MAX), 0]);
+            let clock = EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+            let bm = &mut s.bodies[i];
+            bm.told_at = now;
+            // (Nobody can while the game is paused.)
+            bm.told += u32::from(clock != b.told_clock);
+            bm.told_clock = clock;
             tracing::info!("guards: guard {} told to fight {target:x?} at ({:.1} {:.1} {:.1}), {:.0} m from him; {} in combat with the player", i + 1, tp[0], tp[1], tp[2], dist(tp, at), attackers.len());
         }
     }
@@ -2705,6 +2847,26 @@ mod tests {
     }
 
     #[test]
+    fn only_who_never_moves_is_stuck() {
+        let mut s = Still::default();
+        let here = [9.0, 9.0, 2.0];
+        assert_eq!(s.after(here, 100), 0);
+        // Paused: the clock stands, nothing counts.
+        assert_eq!((s.after(here, 100), s.after(here, 100)), (0, 0));
+        assert_eq!((s.after(here, 160), s.after(here, 220)), (1, 2));
+        assert_eq!(s.after([12.0, 9.0, 2.0], 280), 0);
+    }
+
+    #[test]
+    fn the_farther_behind_the_faster_he_runs() {
+        assert_eq!(hurry(8.0), 1.0);
+        assert!(hurry(15.0) > 1.0 && hurry(30.0) > hurry(15.0) && hurry(100.0) > hurry(30.0));
+        // From far behind he is still called (250 m: left there).
+        let mut r = Regroup::NEW;
+        assert!(!r.due(0, 100.0, || true) && r.due(1_500, 100.0, || true));
+    }
+
+    #[test]
     fn regroup_requires_sustained_drift_and_leaves_a_gap_between_tasks() {
         let mut r = Regroup::NEW;
         assert!(!r.due(0, 7.9, || panic!("nearby guard")));
@@ -2725,7 +2887,7 @@ mod tests {
         assert!(!r.due(2_000, 13.0, || true));
         assert!(!r.due(3_000, 15.0, || false)); // Combat or vehicle transition.
         assert!(!r.due(3_250, 16.0, || true));
-        assert!(!r.due(4_250, 61.0, || panic!("long-distance recovery")));
+        assert!(!r.due(4_250, 251.0, || panic!("long-distance recovery")));
         assert!(!r.due(4_500, 12.0, || true));
         assert!(!r.due(5_500, 5.0, || true));
         assert!(!r.due(5_750, 12.0, || true));
@@ -2889,6 +3051,15 @@ mod tests {
             assert!(t.loadouts.len() == 2 && t.loadouts[0] != t.loadouts[1], "{}", t.name);
         }
         assert_eq!(TIERS.iter().filter(|t| t.friend).count(), 4);
+    }
+
+    #[test]
+    fn every_hired_tier_has_somebody_who_is_known_to_fight() {
+        // (Seen in fights: the private security and the security guards.)
+        for t in UNITS.iter().flat_map(|u| u.members).map(|&t| &TIERS[t]) {
+            let last = t.models.last().unwrap();
+            assert!(t.models.len() > 1 && last.contains("security"), "{}: {last}", t.name);
+        }
     }
 
     #[test]

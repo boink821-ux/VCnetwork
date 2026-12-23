@@ -717,34 +717,6 @@ pub(in crate::shoprooms) unsafe fn boat_round(image: usize, v: [u64; 2], f: &mut
     }
 }
 
-/// One round of a list of parts on a vehicle of ours; true when done.
-///
-/// # Safety
-/// As `boat_setup`.
-pub(in crate::shoprooms) unsafe fn list_round(image: usize, v: [u64; 2], want: &[u32], f: &mut Fitting, who: &str) -> bool {
-    let rec = Record { items: want.to_vec(), ..Default::default() };
-    // SAFETY: by contract.
-    match unsafe { restore_round(image, v, &rec, &mut f.0, &mut f.1, &mut f.2) } {
-        Round::Again => false,
-        Round::Done(missing) => {
-            let on = unsafe { items_on(image, v) };
-            let lacks: Vec<u32> = want.iter().copied().filter(|x| !on.contains(x)).collect();
-            let extra: Vec<u32> = on.iter().copied().filter(|x| !want.contains(x)).collect();
-            tracing::info!("{who}: parts on after {} rounds, {missing} missing {lacks:08x?}, extra {extra:08x?}", f.0);
-            true
-        }
-    }
-}
-
-/// The parts on a live vehicle.
-///
-/// # Safety
-/// As `items_on`.
-pub(in crate::shoprooms) unsafe fn parts_of(image: usize, v: [u64; 2]) -> Vec<u32> {
-    // SAFETY: by contract.
-    unsafe { items_on(image, v) }
-}
-
 /// The slots a shop changes in the test (`LARP_LOT_RT_SLOTS=<hex>,...`, `all`):
 /// by default the four paint slots, LIVERY 0x805d8f10 and seven other slots
 /// with a list (run 907's slot lists).

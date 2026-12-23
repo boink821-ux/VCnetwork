@@ -6,12 +6,15 @@ A phone network for GTA VI story mode on PC, for the unofficial [VODKA](https://
 
 > **This is a modified version of [PandaMart v7](https://github.com/Leering/PandaMart) by Leering.** It is not the original. Please don't report its problems to the original authors.
 
-**Status:** in development. The code here is newer than release 1.0, and some of it hasn't been fully tested in the game yet. Back up your saves.
+**Status:** in development. The code here is version 1.2 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+
+**Made for VODKA only.** It hasn't been tested on LARP or other builds, where the phone pages may look different or not show up.
 
 ## What you can do
 
 - **Text people.** Mandy, Cal, Dunk and Vicki talk back, come hang out and fight beside you. Insult Lucia and she comes looking for you.
 - **Run drugs** for Pete through the swamp at night, with cops and airboats after you.
+- **Own drug businesses:** buy the place, keep it supplied and take the goods to buyers across the map.
 - **Hire Merryweather**, from one watchman to a black ops team.
 - **Control the weather**, including hurricanes that flood the streets.
 - **Buy, rent out and sell property** on Shillow.
@@ -87,10 +90,6 @@ I spent hours building and debugging this with vibe coding.
 - [VODKA](https://github.com/skuza-oss/vodka) by skuza
 - [VISE](https://github.com/letilav0/VISE) by letilav0 and [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit
 - "Open GTA 6 Map" by fbritoferreira (CC BY 4.0), for the coast places
-
-Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)
-
-This mod is not Save Garage and is not made, checked or supported by NotHGM. Only the state trooper car's part list comes from it.
 
 Licensed under [GPL-3.0-or-later](LICENSE). PandaMart's own files are MIT ([LICENSE-PandaMart-MIT.txt](LICENSE-PandaMart-MIT.txt)). Full credits are in [NOTICE.txt](NOTICE.txt).
 

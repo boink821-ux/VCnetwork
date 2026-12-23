@@ -152,9 +152,6 @@ pub(crate) mod hangar;
 /// Dock Tease: his boats, put in the nearest water (shopdock.rs).
 #[path = "shopdock.rs"]
 pub(crate) mod dock;
-/// The state troopers' Buffalo (shoptrooper.rs).
-#[path = "shoptrooper.rs"]
-pub(crate) mod trooper;
 /// Pete's runs: bales off the coast, sold to Skeeter (shopgrouper.rs).
 #[path = "shopgrouper.rs"]
 pub(crate) mod grouper;
@@ -2306,6 +2303,16 @@ pub(crate) fn site_made(key: u32) -> usize {
 }
 static SITE_MADE: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
+/// The places of the props of site `key` the game took since the last look
+/// (the empire's piles: what he picked up stays gone, see shopempire::Heap).
+pub(crate) fn taken(key: u32) -> Vec<[f32; 3]> {
+    let mut v = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    let out = v.iter().filter(|x| x.0 == key).map(|x| x.1).collect();
+    v.retain(|x| x.0 != key);
+    out
+}
+static TAKEN: Mutex<Vec<(u32, [f32; 3])>> = Mutex::new(Vec::new());
+
 fn set_extras_on(home: u32, channel: u8, list: Vec<Extra>) {
     let mut e = EXTRAS.lock().unwrap_or_else(|e| e.into_inner());
     e.retain(|x| !(x.0 == home && x.1 == channel));
@@ -2598,6 +2605,13 @@ fn sync_extras(image: usize, s: &mut Rooms, me: [u64; 2], pos: [f32; 3], now: u6
                     tracing::info!("rooms extras: site {:x?} prop {:#x} at ({:.2} {:.2} {:.2}) is gone (taken)", p.extra, p.model, p.at[0], p.at[1], p.at[2]);
                     p.state = PropState::Deleted;
                     p.until = now;
+                    // (One he picked up is not wanted again at its place.)
+                    if let Some(k) = p.extra.filter(|k| crate::shopempire::is_pile(*k)) {
+                        TAKEN.lock().unwrap_or_else(|e| e.into_inner()).push((k, p.at));
+                        for x in EXTRAS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|x| x.0 == k) {
+                            x.2.retain(|w| w.at != p.at);
+                        }
+                    }
                 }
             }
         }
@@ -4741,6 +4755,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
         // Tests on the maker thread (the script camera must be its own).
         if s.maker.is_some_and(|m| m.thread == thread) {
             if let Some(world) = larp_hle::settings::shop::world_ms() {
+                let _maker = crate::shopcost::span("maker: ALL");
                 alone(image, me, s, now, world);
                 shots(image, me, s, world);
                 stretch::tick(image, me, s, now, world);
@@ -4751,7 +4766,10 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                     islandgym::tick(image, pos, s, now);
                     islandpiles::tick(image, pos, s, now);
                 }
-                s.palmer.tick(image, me, pos, now);
+                {
+                    let _t = crate::shopcost::span("maker: gangs");
+                    s.palmer.tick(image, me, pos, now);
+                }
                 lottest::tick(image, me, s, now, world);
                 lottest::delivery::tick(image, me, now);
                 yacht::tick(image, me, s, now);
@@ -4764,6 +4782,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                 bed_camera(image, s);
                 cruise::tests(world);
                 if guards::enabled() {
+                    let _t = crate::shopcost::span("maker: guards");
                     guards::maker_tick(image, me, s, now, world);
                 }
                 if let Some(native) = s.maker.as_ref().map(|m| m.native) {
@@ -4771,7 +4790,6 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                     lottest::yardboat::tick(image, native, me, now);
                     hangar::tick(image, native, me, now);
                     dock::maker_tick(image, native, me, now);
-                    trooper::maker_tick(image, native, me, now);
                 }
                 if let Some(maker) = s.maker {
                     grouper::maker_tick(image, maker, me, now);
@@ -5427,6 +5445,11 @@ unsafe fn unaccompanied_guest(image: usize, me: [u64; 2], ped: [u64; 2], model: 
         [g[0], g[1]] == [0; 2] || call(image + GROUP_EXISTS, &[g[0], g[1]])[0] & 255 == 0
             || call(image + IS_MEMBER, &[ped[0], ped[1], g[0], g[1], 0])[0] & 255 == 0
     }
+}
+
+/// How many of the gang are left at operation `i` (shopempire.rs; -1 not known).
+pub(crate) fn gang_left(i: usize) -> i32 {
+    palmer::left(i)
 }
 
 /// The people of the ped pool within `r` m of `at` (the player, standing

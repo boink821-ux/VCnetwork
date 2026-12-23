@@ -493,14 +493,14 @@ fn clear_of(boat: Pos, him: Pos, size: Hull) -> bool {
 
 /// # Safety
 /// As `call`.
-pub(super) unsafe fn exists(image: usize, e: Entity) -> bool {
+unsafe fn exists(image: usize, e: Entity) -> bool {
     // SAFETY: by contract.
     e != [0; 2] && unsafe { call(image + DOES_EXIST, &e)[0] } & 0xff != 0
 }
 
 /// # Safety
 /// As `call`.
-pub(super) unsafe fn driver(image: usize, e: Entity) -> Entity {
+unsafe fn driver(image: usize, e: Entity) -> Entity {
     // SAFETY: by contract.
     unsafe {
         if !exists(image, e) {
@@ -563,7 +563,7 @@ unsafe fn look(image: usize, s: Shore, size: Hull) -> Look {
 
 /// # Safety
 /// As `call`; each native takes the vehicle and one value.
-pub(super) unsafe fn his(image: usize, e: Entity) {
+unsafe fn his(image: usize, e: Entity) {
     // (As the yard boat's: unlocked, and no theft to take.)
     for (native, on) in [(DOORS_LOCKED, 1), (NEEDS_KEYS, 0), (SET_ALARM, 0), (OWNED_BY_PLAYER, 1), (SET_STOLEN, 0)] {
         if image + native != 0 {
@@ -575,7 +575,7 @@ pub(super) unsafe fn his(image: usize, e: Entity) {
 
 /// # Safety
 /// As `call`, on the maker thread; only what was made here.
-pub(super) unsafe fn remove(image: usize, e: Entity) {
+unsafe fn remove(image: usize, e: Entity) {
     // SAFETY: by contract.
     unsafe {
         if exists(image, e) {

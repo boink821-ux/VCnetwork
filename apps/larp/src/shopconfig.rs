@@ -165,7 +165,6 @@ tunables! {
     PETE_BIG_PAY: "yachts" "pete_cocaine_run_pays" 150_000 [0, 10_000_000] 0 "dollars" "About what a cocaine run for Pete pays, from a quarter less to a third more each time: 6 bales. He offers it after 5 runs.";
     PETE_BIG_HEAT: "yachts" "pete_cocaine_trouble_percent" 60 [0, 100] 0 "percent" "On a cocaine run for Pete: how often somebody talks (4 stars), and how often the Kingfishers come (two airboats). Both may happen. 0 is never.";
     FLOOD: "yachts" "hurricane_flood_feet" 8 [0, 40] 0 "feet" "How high the sea rises in a hurricane. The game has water only where it was drawn, so a high flood ends in a straight edge on some shores: lower it if you see that.";
-    TROOPER: "yachts" "lhp_trooper_car" 32_000 [0, MONEY] 0 "dollars" "The Leonida Highway Patrol state trooper car, sold under Cars.";
     DOCK_FEE: "yachts" "dock_tease_fee" 150 [0, MONEY] 0 "dollars" "Dock Tease's handling fee each time it puts a boat of yours in the water.";
     YACHT_DECKHAND: "yachts" "yacht_deckhand" 40_000 [0, MONEY] 0 "dollars" "A deckhand for a yacht.";
     YACHT_BARTENDER: "yachts" "yacht_bartender" 60_000 [0, MONEY] 0 "dollars" "A bartender for a yacht.";

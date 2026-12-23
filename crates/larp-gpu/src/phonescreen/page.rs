@@ -21,6 +21,8 @@ mod network;
 pub use network::{ACROSS, AppIcon, Network};
 #[path = "bank.rs"]
 mod bank;
+#[path = "empire.rs"]
+pub mod empire;
 #[path = "radio.rs"]
 mod radio;
 pub use radio::{Radio, Tile};
@@ -127,6 +129,7 @@ pub struct Page {
     pub network: Option<Network>,
     pub shillow: Option<Shillow>,
     pub bank: Option<Bank>,
+    pub empire: Option<empire::Empire>,
     /// The Radio app (radio.rs).
     pub radio: Option<Radio>,
     /// The Crew app's texts (chat.rs).
@@ -743,6 +746,9 @@ impl Canvas {
         }
         if let Some(view) = &page.radio {
             return radio::paint(self, view);
+        }
+        if let Some(view) = &page.empire {
+            return empire::paint(self, view);
         }
         if let Some(view) = &page.bank {
             return bank::paint(self, view);
@@ -1375,10 +1381,6 @@ mod tests {
         let base = Page { back: true, back_to: Some(s("Crew")), money: Some(s("$1,109,598")), footer: Some(s("A  Look     B  Back")), ..Page::default() };
         let list = Page { title: s("Merryweather"), kicker: Some(s("4 of 6")), chosen: Some(3), rows: vec![unit(1, "Watchman", "$1,000"), unit(2, "Patrol unit", "$5,000"), unit(3, "Close protection", "$10,000"), unit(4, "Contractor team", "$25,000"), unit(5, "Black ops", "$75,000")], ..base.clone() };
         let state = |l: &'static str, v: &'static str| Row { value: Some(s(v)), ..Row::of(RowKind::State, None, l) };
-        let trooper = Page { title: s("LHP Buffalo"), back_to: Some(s("Cars")), kicker: Some(s("Listing 40 of 85 \u{b7} Cars")), chosen: Some(5), picture: Some(pic.join("guards/lhp.png")), rows: vec![Row { detail: Some(s("Leonida Highway Patrol state trooper car. '19 Buffalo, push bar, hidden lights. Sold at auction. The troopers would like it back.")), ..Row::of(RowKind::Note, None, "") }, state("Livery", "State Trooper"), state("Lights", "All blue"), state("Delivery", "To the road near you"), state("Cash after", "$1,077,598"), Row { value: Some(s("$32,000")), ..Row::of(RowKind::Button, None, "Buy") }], footer: Some(s("A  Choose     B  Back")), ..base.clone() };
-        if let Some(dir) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) {
-            write_png(&dir.join("vc-lhp.png"), 512, 1024, &draw(&trooper, 512, 1024));
-        }
         let mut offers = Vec::new();
         for (n, name, team, weapons, rate, price, about) in [
             (2u32, "Patrol unit", "3 soldiers", "Pistols, shotgun", "$2,000 a day, at midnight", "$5,000", "Three soldiers in combat fatigues, one training video. They follow you, ride in your car and fight anyone who attacks you."),
@@ -1420,6 +1422,28 @@ mod tests {
             if let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT") {
                 write_png(&std::path::PathBuf::from(out).join(format!("{name}.png")), 512, 1024, &px);
             }
+        }
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the Empire's pages.
+    #[test]
+    fn empire_pages() {
+        use super::empire::*;
+        let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) else { return };
+        let pic = std::env::var_os("LARP_SHOP_PICTURES").map(std::path::PathBuf::from).unwrap_or_default();
+        let s = |t: &str| t.to_owned();
+        let act = |n: &str, p: &str, off| Act { name: s(n), price: s(p), off };
+        let page = |at: usize, name: &str, line: &str, stand, words: [&str; 3], acts: Vec<Act>, notice: Option<&str>| Page { empire: Some(Empire {
+            name: s(name), line: s(line), photo: Some(pic.join(format!("buildings/e3e000{}0.png", [0, 5, 6][at]))), stand, words: words.map(s), at: (at, 3), acts, chosen: 0, hints: [s("LB RB  Next place"), s("B  Back")], notice: notice.map(s) }), ..Page::default() };
+        let map = || act("Set waypoint", "", false);
+        let all = || vec![act("Fill supplies", "$960", false), act("Equipment", "$45,000", false), act("Staff", "$30,000", false), act("Upgrades", "0 of 3", false), map(), act("Security", "Bought", true)];
+        for (n, p) in [
+            ("runs", page(0, "Sunrise RV Park Trailer", "Carrying 5 pills", Stand::Runs { stock: 11, cap: 40, supplies: 24, supply_cap: 40, worth: s("$2,750") }, ["of 40 pills", "24 of 40 supplies", "Makes 8 an hour"], all(), None)),
+            ("empty", page(0, "Sunrise RV Park Trailer", "", Stand::Runs { stock: 0, cap: 40, supplies: 0, supply_cap: 40, worth: s("$0") }, ["of 40 pills", "Out of supplies", "Makes 8 an hour"], all(), Some("Not enough money. You are $960 short."))),
+            ("lesson", page(0, "Sunrise RV Park Trailer", "The Kingfishers still run it", Stand::Lesson { left: 3, of: 8 }, ["more to go", "Teach them a lesson and they work for you.", ""], vec![act("Fill supplies", "$960", false), map()], None)),
+            ("sale", page(1, "Westline Warehouse", "For sale", Stand::ForSale(s("$2,400,000")), ["Makes bottles of cannabis vape oil", "Up to 80, worth $160,000 at a buyer", ""], vec![act("Buy", "$2,400,000", false), map()], None)),
+        ] {
+            write_png(&out.join(format!("empire-{n}.png")), 512, 1024, &draw(&p, 512, 1024));
         }
     }
 

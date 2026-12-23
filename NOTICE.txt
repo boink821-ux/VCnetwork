@@ -8,17 +8,12 @@ Original mod: PandaMart v7 by Leering, https://github.com/Leering/PandaMart
 Changed: the phone apps (VC Network, Shillow, Dock Tease, Crew, Weather, Bank,
 Radio, Wait, Casino), homes, boats, weather, Pete's runs, prices and pictures.
 Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs, shoplucia.rs,
-shoptrooper.rs, shopweather.rs
+shopweather.rs, shopcost.rs
 and the phone pages that go with them.
 The furniture photos of the original are not included.
 
 The coast places for Dock Tease come from "Open GTA 6 Map" by fbritoferreira
 (CC BY 4.0), changed into a list of points.
-
-The part list of the state trooper car comes from Save Garage (GPL-3.0 with
-additional terms, licenses/SAVE-GARAGE-NOTICE.txt).
-Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)
-This mod is not Save Garage and is not made, checked or supported by NotHGM.
 
 The whole work is under the GPL-3.0-or-later (LICENSE-GPL-3.0.txt). Its
 complete source is this repository. The original notices follow.

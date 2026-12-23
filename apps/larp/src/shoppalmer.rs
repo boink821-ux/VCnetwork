@@ -4,9 +4,9 @@
 
 use super::{DOES_ENTITY_EXIST, GET_ENTITY_MODEL, IS_MISSION_ENTITY, call, dist, people_within};
 use crate::{business, modaddr::Addr, shop::{INVENTORY_ID_FROM_PED, joaat}, shopempire, shopentry, shopisland};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 const PALMER: usize = 4;
 const WATSON: u32 = 0x398a_64a7;
@@ -15,6 +15,19 @@ const WATSON: u32 = 0x398a_64a7;
 // Use the same Watson deed at both ends of the property.
 const WATSON_DRIVE: [f32; 3] = [-4565., -2956., 3.2];
 const ALLY: u32 = joaat(b"rel_player_ally");
+/// REL_NO_RELATIONSHIP, the game's own: with nobody's side and nobody's enemy.
+/// (An ally cannot be hurt by him: the gang made allies went on shooting and
+/// he could not shoot back, 2026-12-23.)
+const NOBODY: u32 = 0x252f_f97d;
+/// How far each operation's gang is spread from its spot, and how much sooner
+/// he is known (metres), in the order of shopempire::OPS. By what stands
+/// there (map points, 2026-12-23): the RV park, the weed grow and the lab lie
+/// by themselves (the title's own map colours the RV park up to some 175 m
+/// from the spot); the June Warehouse is in town, a club 104 m off; Palmer's
+/// buildings are 30-50 m from its spot. The last two have no gang.
+const REACH: [(f32, f32); shopempire::OPS.len()] = [(220., 80.), (220., 80.), (95., 30.), (220., 80.), (120., 50.), (30., 10.), (30., 10.)];
+/// Somebody of no gang who attacks him is calmed this near the spot only.
+const OTHERS_M: f32 = 45.;
 const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
 const ENTITY_SCRIPT: Addr = Addr(0x3c0_a820);
 
@@ -64,6 +77,34 @@ const DEAD_OR_DYING: Addr = Addr(0x4bd_0030);
 const EVENTS_BLOCKED: Addr = Addr(0x4bc_a690);
 const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
 const CUTSCENE: Addr = Addr(0x4bf_56c0);
+/// SET_RELATIONSHIP_BETWEEN_GROUPS (kind, hash, hash): 0 none, 1 respect,
+/// 2 like, 3 ignore, 4 dislike, 5 hate; GET_RELATIONSHIP_BETWEEN_PEDS (ped 2,
+/// ped 2) answers the same numbers.
+const REL_BETWEEN: Addr = Addr(0x4bd_b410);
+const REL_OF: Addr = Addr(0x4bc_e450);
+const IGNORE: u64 = 3;
+/// SET_PED_TO_PLAYER_WEAPON_DAMAGE_MODIFIER (ped 2, f32).
+const HURTS_HIM: Addr = Addr(0x4bd_d460);
+
+/// The whole gang of an operation of his looks past him and his guards while
+/// he is there. The title sends new ones all the time, in their own group,
+/// and gives those he had back theirs: each shot at him for the third of a
+/// second until he was found (2026-12-23).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Truce {
+    gang: u32,
+    mine: u32,
+    /// How they felt about him and he about them, to be put back.
+    was: [u64; 2],
+    next: u64,
+}
+
+/// What is put back for a feeling as it was read: as it was, and hate if that
+/// was no feeling at all.
+fn felt(read: u64) -> u64 {
+    let v = read & 0xffff_ffff;
+    if v <= 5 { v } else { 5 }
+}
 
 type Ped = [u64; 2];
 
@@ -83,6 +124,11 @@ impl Site {
     /// bar, shop or club was empty from the moment it was bought (issue 21).
     pub(super) fn public(self) -> bool {
         matches!(self, Self::Business(_))
+    }
+
+    /// The group its people are put in when they are to leave him alone.
+    fn peace(self) -> u32 {
+        if matches!(self, Self::Operation(_)) { NOBODY } else { ALLY }
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -117,7 +163,7 @@ impl Site {
             Self::Way(key) if shopentry::is_deed(key) => shopentry::owned(key),
             Self::Way(key) => count(key),
             Self::Business(key) => business::owns(key),
-            Self::Operation(i) => shopempire::owns_op(i) == Some(true),
+            Self::Operation(i) => shopempire::whose(i) != shopempire::Whose::Theirs,
             // See shopphotos::LOOSE_GARAGES. The two unnamed keys have no
             // confirmed order, and the Bayside key may refer to Diablo in
             // game data. Require every candidate deed at these two markers.
@@ -129,10 +175,13 @@ impl Site {
     }
 
     fn candidate(self, model: u64) -> bool {
-        guard_model(model) || (self == Self::Way(WATSON) && POLILLA_MEMBERS.contains(&model))
+        matches!(self, Self::Operation(_)) || guard_model(model) || (self == Self::Way(WATSON) && POLILLA_MEMBERS.contains(&model))
     }
 
     fn accepts(self, model: u64, group: u32, attacking: bool) -> bool {
+        if let Self::Operation(i) = self && model != 0 && group != ALLY && group != NOBODY && (attacking || gang(i, model, group)) {
+            return true;
+        }
         if self == Self::Way(WATSON) && group == POLILLA && POLILLA_MEMBERS.contains(&model) {
             return attacking;
         }
@@ -176,8 +225,9 @@ impl Area {
             Site::Way(_) if self.radius > 9. => (20., 12.),
             Site::Way(_) | Site::UnmappedPair => (14., 10.),
             Site::Business(_) => (24., 12.),
-            Site::Operation(PALMER) => (65., 6.), // away check is at 72 m
-            Site::Operation(_) => (30., 12.),
+            // (Sunrise RV Park's gang is spread over 90 m and more, and those
+            // beyond went on shooting: 2026-12-23.)
+            Site::Operation(i) => REACH[i],
             Site::Airfield => (38., 8.),
             Site::Parking | Site::Island => return None, // exact footprints checked in locate
         })
@@ -188,7 +238,7 @@ impl Area {
     // location separately, including the vertical separation.
     fn search(self) -> f32 {
         match self.site {
-            Site::Operation(PALMER) => 140.,
+            Site::Operation(i) => 2. * REACH[i].0 + REACH[i].1 + 10.,
             Site::Parking => 96.,
             Site::Island => (2. * self.radius).hypot(8.),
             Site::Airfield => 86.,
@@ -302,7 +352,8 @@ fn perimeter(pos: [f32; 3], approach: bool) -> Option<Area> {
     let mut result = None;
     for &a in areas() {
         let Some((gate, margin)) = a.perimeter() else { continue };
-        if (pos[2] - a.at[2]).abs() > 7. { continue; }
+        // (The weed grow and the sawmill lie on slopes.)
+        if (pos[2] - a.at[2]).abs() > if matches!(a.site, Site::Operation(_)) { 20. } else { 7. } { continue; }
         let limit = if approach { gate + margin } else { gate };
         let d = (pos[0] - a.at[0]).hypot(pos[1] - a.at[1]);
         if d <= limit && d < best {
@@ -322,7 +373,7 @@ fn approach_area(pos: [f32; 3]) -> Option<Area> {
 }
 
 fn local(area: Area, player: [f32; 3], guard: [f32; 3]) -> bool {
-    (player[2] - guard[2]).abs() <= 12. && dist(player, guard) <= area.search()
+    (player[2] - guard[2]).abs() <= if matches!(area.site, Site::Operation(_)) { 30. } else { 12. } && dist(player, guard) <= area.search()
         && guard_area(guard).is_some_and(|a| a.site == area.site)
 }
 
@@ -453,6 +504,11 @@ pub(super) struct Dock {
     next_watson_sample: u64,
     // Full handle and model. Never restore a group on a reused handle.
     changed: HashMap<(Ped, u64), Change>,
+    sweep: Option<Sweep>,
+    truce: Option<Truce>,
+    next_stand: u64,
+    last: Option<([f32; 3], u64)>,
+    stood: [f32; 3],
 }
 
 struct Change {
@@ -472,7 +528,7 @@ impl Change {
         // Retry only if the Watson guard still targets this owner. Do
         // not interrupt ordinary tasks on each room tick.
         if let Some(last) = self.last_cancel {
-            if self.site != Site::Way(WATSON) || now.saturating_sub(last) < 1_500 {
+            if !matches!(self.site, Site::Way(WATSON) | Site::Operation(_)) || now.saturating_sub(last) < if matches!(self.site, Site::Operation(_)) { 800 } else { 1_500 } {
                 return false;
             }
         }
@@ -481,7 +537,7 @@ impl Change {
     }
 
     fn applies(&self, site: Site, current: u32) -> bool {
-        self.site == site && current == ALLY
+        self.site == site && current == site.peace()
     }
 
     // Ambient AI can return to its original faction while the owner
@@ -508,11 +564,125 @@ pub(super) unsafe fn ambient(image: usize, ped: Ped, model: u64) -> bool {
     }
 }
 
+/// Whether somebody belongs to the gang that operation `i` was bought from.
+fn gang(i: usize, model: u64, group: u32) -> bool {
+    group != ALLY && group != NOBODY && GUARDS.get(i).is_some_and(|g| g.0 == model || g.1 == group)
+}
+
+/// A living member of operation `i`'s gang, whoever made him.
+///
+/// # Safety
+/// As `ambient`.
+unsafe fn member(image: usize, ped: Ped, model: u64, i: usize) -> bool {
+    unsafe {
+        call(image + DOES_ENTITY_EXIST, &ped)[0] & 255 != 0
+            && call(image + GET_ENTITY_MODEL, &ped)[0] == model
+            && gang(i, model, call(image + GET_REL, &ped)[0] as u32)
+            && call(image + IS_A_PLAYER, &ped)[0] & 255 == 0
+            && call(image + IS_PED_A_COP, &ped)[0] & 255 == 0
+            && call(image + DEAD_OR_DYING, &[ped[0], ped[1], 1])[0] & 255 == 0
+            && !super::staff::is_mod_actor(ped)
+    }
+}
+
+/// The clearing out of one operation.
+struct Sweep {
+    op: usize,
+    seen: HashSet<(Ped, u64)>,
+    killed: u32,
+    empty_since: Option<u64>,
+    left: i32,
+}
+
+/// So many of them killed and the rest have had enough.
+const ENOUGH: u32 = 8;
+
+impl Sweep {
+    fn over(&mut self, left: i32, near: bool, now: u64) -> bool {
+        self.left = left;
+        if left > 0 || !near {
+            self.empty_since = None;
+        }
+        let empty = near && left == 0 && {
+            // (Nobody seen at all: time for them to stream in.)
+            now >= *self.empty_since.get_or_insert(now) + if self.killed > 0 { 6_000 } else { 15_000 }
+        };
+        empty || self.killed >= ENOUGH
+    }
+}
+
+/// Till when (the maker's clock) he is at an operation whose gang is his.
+static PEACE_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a person in this group is of the gang that works for him, here.
+pub(super) fn at_peace(group: u32, now: u64) -> bool {
+    group == NOBODY && now < PEACE_UNTIL.load(Ordering::Relaxed)
+}
+
+/// How many are still to go at each operation (-1 not known), for the line on
+/// the screen.
+static LEFT: [AtomicI32; shopempire::GANGS] = [const { AtomicI32::new(-1) }; shopempire::GANGS];
+
+pub(super) fn left(i: usize) -> i32 {
+    LEFT.get(i).map_or(-1, |l| l.load(Ordering::Relaxed))
+}
+
+/// Farther than any car goes in that time.
+fn jumped(was: [f32; 3], is: [f32; 3], ms: u64) -> bool {
+    ms <= 1_000 && dist(was, is) > 15. + 0.12 * ms as f32
+}
+
 impl Dock {
+    /// Counts the gang at operation `i`, and gives it to him once it is gone.
+    ///
+    /// # Safety
+    /// As `tick`.
+    unsafe fn sweep(&mut self, image: usize, me: Ped, pos: [f32; 3], i: usize, now: u64) {
+        if self.sweep.as_ref().is_none_or(|s| s.op != i) {
+            self.sweep = Some(Sweep { op: i, seen: HashSet::new(), killed: 0, empty_since: None, left: -1 });
+            tracing::info!("property: {} is to be cleared out", shopempire::OPS[i].name);
+        }
+        let Some(s) = self.sweep.as_mut() else { return };
+        let spot = point(shopempire::OPS[i].spot);
+        let mut left = 0;
+        // SAFETY: by contract; nobody is changed here.
+        unsafe {
+            for (ped, model, at) in people_within(image, spot, REACH[i].0) {
+                if ped == me || model == 0 || (at[2] - spot[2]).abs() > 20. || call(image + DOES_ENTITY_EXIST, &ped)[0] & 255 == 0 {
+                    continue;
+                }
+                if call(image + DEAD_OR_DYING, &[ped[0], ped[1], 1])[0] & 255 != 0 {
+                    s.killed += u32::from(s.seen.remove(&(ped, model)));
+                    continue;
+                }
+                let theirs = gang(i, model, call(image + GET_REL, &ped)[0] as u32)
+                    || dist(at, spot) < OTHERS_M && call(image + IN_COMBAT, &[ped[0], ped[1], me[0], me[1]])[0] & 255 != 0;
+                if theirs && call(image + IS_A_PLAYER, &ped)[0] & 255 == 0 && call(image + IS_PED_A_COP, &ped)[0] & 255 == 0
+                    && !super::staff::is_mod_actor(ped)
+                {
+                    s.seen.insert((ped, model));
+                    left += 1;
+                }
+            }
+        }
+        let was = s.left;
+        let over = s.over(left, dist(pos, spot) < 60., now);
+        // (What the line says: those still to go, not all there are.)
+        LEFT[i].store(left.min(ENOUGH.saturating_sub(s.killed) as i32), Ordering::Relaxed);
+        if was != left {
+            tracing::info!("property: {}: {left} of the gang left, {} killed", shopempire::OPS[i].name, s.killed);
+        }
+        if over && shopempire::cleared(i) {
+            LEFT[i].store(-1, Ordering::Relaxed);
+            self.sweep = None;
+        }
+    }
+
     fn current(&mut self, generation: u64, ready: bool) -> bool {
         // World handles cannot be used after a load, even on a same-save reload.
         if self.generation != generation || !ready {
             self.changed.clear();
+            self.sweep = None;
             self.next_scan = 0;
             self.next_watson_sample = 0;
             CHECK_COMPOUND_UNTIL.store(0, Ordering::Relaxed);
@@ -526,6 +696,11 @@ impl Dock {
     pub(super) unsafe fn tick(&mut self, image: usize, me: Ped, pos: [f32; 3], now: u64) {
         if !self.current(crate::modsave::generation(), crate::modsave::ready()) || now < self.next_scan {
             return;
+        }
+        // (What threw him somewhere, should it happen again: the lines round
+        // this one tell.)
+        if let Some((was, t)) = self.last.replace((pos, now)) && jumped(was, pos, now.saturating_sub(t)) {
+            tracing::warn!("player: jumped from {was:.1?} to {pos:.1?} in {} ms", now.saturating_sub(t));
         }
         // The room maker normally ticks every 100 ms. Rescan on each
         // such tick near an owned site, including while standing still.
@@ -547,7 +722,49 @@ impl Dock {
                 && !crate::shophud::title_objective_shows(image)
                 && call(image + DEAD_OR_DYING, &[me[0], me[1], 1])[0] & 255 == 0;
             let active = owned.filter(|_| free);
+            // Bought, and the gang still there: they are left as they are, and
+            // counted until they have had enough. After that they work for
+            // him: they stay, and so do those the game sends later.
+            if let Some(Area { site: Site::Operation(i), .. }) = active {
+                if shopempire::whose(i) == shopempire::Whose::Held {
+                    self.sweep(image, me, pos, i, now);
+                }
+            }
+            // The story's own fights stay the story's: none of this in a mission,
+            // nor while its objective is only hidden for a moment.
+            let story = active.is_some_and(|a| matches!(a.site, Site::Operation(_))) && crate::shopweather::mission();
+            let active = active.filter(|a| !matches!(a.site, Site::Operation(i) if story || shopempire::whose(i) != shopempire::Whose::His));
             let watch = active.is_some_and(|a| a.site == Site::Way(WATSON));
+            // (Where he stands at his operation, for placing things there.)
+            if let Some(Area { site: Site::Operation(i), .. }) = active && now >= self.next_stand {
+                self.next_stand = now + 5_000;
+                if dist(self.stood, pos) > 0.3 {
+                    self.stood = pos;
+                    let h = super::guards::heading_rad(image, me).to_degrees();
+                    tracing::info!("property: {}: he stands at {pos:.2?}, heading {h:.0}", shopempire::OPS[i].name);
+                }
+            }
+            let peace = active.is_some_and(|a| matches!(a.site, Site::Operation(_)));
+            match self.truce {
+                Some(t) if !peace => {
+                    call(image + REL_BETWEEN, &[t.was[0], u64::from(t.gang), u64::from(t.mine)]);
+                    call(image + REL_BETWEEN, &[t.was[1], u64::from(t.mine), u64::from(t.gang)]);
+                    for (a, b) in [(t.gang, ALLY), (ALLY, t.gang)] {
+                        call(image + REL_BETWEEN, &[t.was[0], u64::from(a), u64::from(b)]);
+                    }
+                    self.truce = None;
+                    tracing::info!("property: he left, or a mission is on (story {story}): the gang {:08x} feels as before ({:?})", t.gang, t.was);
+                }
+                // (Said again now and then: the title may set it too.)
+                Some(t) if now >= t.next => {
+                    for (a, b) in [(t.gang, t.mine), (t.mine, t.gang), (t.gang, ALLY), (ALLY, t.gang)] {
+                        call(image + REL_BETWEEN, &[IGNORE, u64::from(a), u64::from(b)]);
+                    }
+                    self.truce = Some(Truce { next: now + 1_000, ..t });
+                }
+                _ => {}
+            }
+            PEACE_UNTIL.store(if peace { now + 1_000 } else { 0 }, Ordering::Relaxed);
             CHECK_COMPOUND_UNTIL.store(if watch { now + 400 } else { 0 }, Ordering::Relaxed);
             let inside = if free { super::owned_interior(image, me, pos, now) } else { None };
             let mut previous = std::mem::take(&mut self.changed);
@@ -566,10 +783,14 @@ impl Dock {
                         && call(image + DOES_ENTITY_EXIST, &ped)[0] & 255 != 0
                     {
                         let shell = call(image + super::GET_INTERIOR_FROM_ENTITY, &ped)[0] as u32;
-                        let mut label = on_property(active, inside, at, shell);
+                        // Nobody is taken away from an operation, its gang least
+                        // of all (the game sent new ones at once, still hostile:
+                        // 2026-12-23).
+                        let op = active.is_some_and(|a| matches!(a.site, Site::Operation(_)));
+                        let mut label = on_property(active.filter(|_| !op), inside, at, shell);
                         // Only site guards or an NPC actively attacking the owner
                         // qualify on the outer grounds, never a passing civilian.
-                        if label.is_none() && shell == 0 && let Some(a) = guard.filter(|a| !a.site.public()) {
+                        if label.is_none() && shell == 0 && let Some(a) = guard.filter(|a| !op && !a.site.public()) {
                             let fighting = call(image + IN_COMBAT, &[ped[0], ped[1], me[0], me[1]])[0] & 255 != 0;
                             let group = call(image + GET_REL, &ped)[0] as u32;
                             if (fighting && locate(at).is_some_and(|parcel| parcel.site == a.site))
@@ -592,7 +813,9 @@ impl Dock {
                     let label = site.label();
                     let candidate = site.candidate(model);
                     if !candidate && !sample { continue; }
-                    let eligible = candidate && ambient(image, ped, model);
+                    // (Whoever made him: a script of the game's holds some.)
+                    let eligible = candidate && (ambient(image, ped, model)
+                        || matches!(site, Site::Operation(i) if member(image, ped, model, i)));
                     // Sample exclusions on the owned grounds so an actual
                     // story encounter can be distinguished from a missed
                     // ambient role. Never change a scripted character.
@@ -602,8 +825,25 @@ impl Dock {
                     }
                     let key = (ped, model);
                     let fighting = call(image + IN_COMBAT, &[ped[0], ped[1], me[0], me[1]])[0] & 255 != 0;
+                    // (At an operation, whoever he is fighting: those after his
+                    // guards went on, and hit him too.)
+                    let busy = fighting || (matches!(site, Site::Operation(_)) && call(image + IN_COMBAT, &[ped[0], ped[1], 0, 0])[0] & 255 != 0);
+                    let peace = site.peace();
                     let group = call(image + GET_REL, &ped)[0] as u32;
-                    if !eligible || (!previous.contains_key(&key) && !site.accepts(model, group, fighting)) {
+                    if let Site::Operation(i) = site && self.truce.is_none()
+                        && image + REL_BETWEEN != 0 && image + REL_OF != 0
+                        && GUARDS.get(i).is_some_and(|g| g.1 == group)
+                    {
+                        let mine = call(image + GET_REL, &me)[0] as u32;
+                        let was = [call(image + REL_OF, &[ped[0], ped[1], me[0], me[1]])[0], call(image + REL_OF, &[me[0], me[1], ped[0], ped[1]])[0]];
+                        if mine != 0 && mine != group {
+                            self.truce = Some(Truce { gang: group, mine, was: was.map(felt), next: 0 });
+                            tracing::info!("{label}: the gang {group:08x} looks past him ({mine:08x}) while he is here; it read {was:x?}");
+                        }
+                    }
+                    // (At an operation those of no gang only close by it.)
+                    let attacks = fighting && (!matches!(site, Site::Operation(_)) || dist(at, area.at) < OTHERS_M);
+                    if !eligible || (!previous.contains_key(&key) && !site.accepts(model, group, attacks)) {
                         if sample && fighting {
                             let mission = call(image + IS_MISSION_ENTITY, &ped)[0] & 255;
                             let script = call(image + ENTITY_SCRIPT, &ped)[0] as u32;
@@ -612,16 +852,21 @@ impl Dock {
                         }
                         continue;
                     }
+                    // (Whoever still shoots does him no harm.)
+                    let harmless = |on: bool| if matches!(site, Site::Operation(_)) && image + HURTS_HIM != 0 {
+                        call(image + HURTS_HIM, &[ped[0], ped[1], u64::from(if on { 0f32 } else { 1. }.to_bits())]);
+                    };
                     let mut change = if let Some(mut old) = previous.remove(&key) {
                         if old.reset(site, group) {
-                            call(image + SET_REL, &[ped[0], ped[1], u64::from(ALLY)]);
-                            if call(image + GET_REL, &ped)[0] as u32 != ALLY {
+                            call(image + SET_REL, &[ped[0], ped[1], u64::from(peace)]);
+                            if call(image + GET_REL, &ped)[0] as u32 != peace {
                                 previous.insert(key, old);
                                 continue;
                             }
                             if site != Site::Way(WATSON) {
                                 old.last_cancel = None;
                             }
+                            harmless(true);
                             tracing::info!("{label}: local {model:#018x} restored owner recognition");
                         } else if !old.applies(site, group) {
                             previous.insert(key, old);
@@ -637,20 +882,23 @@ impl Dock {
                         old
                     } else {
                         let blocked = call(image + EVENTS_BLOCKED, &ped)[0] & 255 != 0;
-                        call(image + SET_REL, &[ped[0], ped[1], u64::from(ALLY)]);
-                        if call(image + GET_REL, &ped)[0] as u32 != ALLY {
+                        call(image + SET_REL, &[ped[0], ped[1], u64::from(peace)]);
+                        if call(image + GET_REL, &ped)[0] as u32 != peace {
+                            static TOLD: std::sync::Once = std::sync::Once::new();
+                            TOLD.call_once(|| tracing::warn!("{label}: local {model:#018x} group {group:08x} did not take group {peace:08x}"));
                             continue;
                         }
                         if !blocked {
                             call(image + BLOCK_EVENTS, &[ped[0], ped[1], 1]);
                         }
+                        harmless(true);
                         let after = call(image + EVENTS_BLOCKED, &ped)[0] & 255 != 0;
                         tracing::info!("{label}: local {model:#018x} group {group:08x} now friendly to owner, events blocked {blocked} -> {after}, owner {pos:.2?} guard {at:.2?}");
                         Change { site, group, blocked_by_us: !blocked && after, last_cancel: None }
                     };
-                    if change.cancel_attack(fighting, now) {
+                    if change.cancel_attack(busy, now) {
                         call(image + super::CLEAR_PED_TASKS_NOW, &[ped[0], ped[1], 0, 0]);
-                        tracing::info!("{label}: local {model:#018x} stopped fighting owner");
+                        tracing::info!("{label}: local {model:#018x} stopped fighting (the owner: {fighting})");
                     }
                     self.changed.insert(key, change);
                 }
@@ -663,11 +911,14 @@ impl Dock {
                 }
                 let label = change.site.label();
                 let original = change.group;
-                if call(image + GET_REL, &ped)[0] as u32 == ALLY {
+                if call(image + GET_REL, &ped)[0] as u32 == change.site.peace() {
                     call(image + SET_REL, &[ped[0], ped[1], u64::from(original)]);
                 }
                 if change.blocked_by_us {
                     call(image + BLOCK_EVENTS, &[ped[0], ped[1], 0]);
+                }
+                if matches!(change.site, Site::Operation(_)) && image + HURTS_HIM != 0 {
+                    call(image + HURTS_HIM, &[ped[0], ped[1], u64::from(1f32.to_bits())]);
                 }
                 let group = call(image + GET_REL, &ped)[0] as u32;
                 let blocked = call(image + EVENTS_BLOCKED, &ped)[0] & 255 != 0;
@@ -833,7 +1084,7 @@ mod tests {
         assert!(!local(at_gate, approach, [-4624., -2926.61, 2.5]));
         assert!(!local(at_gate, approach, [-4610.25, -2926.61, 22.]));
         assert!(approach_area([-4638., -2926.61, 2.6]).is_none());
-        assert!(approach_area([-5428., -3132., 4.53]).is_none());
+        assert!(approach_area([-5540., -3132., 4.53]).is_none());
         assert!(approach_area([f32::NAN; 3]).is_none());
     }
 
@@ -900,7 +1151,7 @@ mod tests {
         for (model, name) in SECURITY.into_iter().zip(roles) {
             assert_eq!(model, crate::shoprooms::mm3(name));
             assert!(guard_model(model));
-            for area in areas() {
+            for area in areas().iter().filter(|a| !matches!(a.site, Site::Operation(_))) {
                 assert!(area.site.accepts(model, GUARD_GROUP, false));
                 assert!(!area.site.accepts(model, ALLY, true));
                 assert!(!area.site.accepts(model, 0, true));
@@ -913,17 +1164,34 @@ mod tests {
     }
 
     #[test]
+    fn a_gang_gets_its_own_feelings_back() {
+        assert_eq!([felt(5), felt(3), felt(0), felt(0x3da3_ef61), felt(7 << 32 | 4)], [5, 3, 0, 5, 4]);
+    }
+
+    #[test]
+    fn a_jump_is_told_from_a_drive() {
+        // 43 m at once; 70 m/s in a car for 0.2 s; a long pause.
+        assert!(jumped([0.; 3], [30., 30., 1.], 100));
+        assert!(!jumped([0.; 3], [14., 0., 0.], 200) && !jumped([0.; 3], [90., 0., 0.], 5_000));
+    }
+
+    #[test]
     fn model_and_group_both_required() {
         assert_eq!(ALLY, 0xa448_ef1c);
+        assert_eq!(NOBODY, joaat(b"rel_no_relationship"));
+        // The gang of a place he bought can always be hurt.
+        assert!(Site::Operation(0).peace() == NOBODY && Site::Way(WATSON).peace() == ALLY);
         assert_eq!(BOUNCER, (crate::shoprooms::mm3("s_m_m_aa_bouncerhigh_00"), 0x94a3_15b3));
         let names = ["kingfishers", "m7mara", "koltandassoc", "finalchapter", "polillanegra"];
         for (i, (model, group)) in GUARDS.into_iter().enumerate() {
             assert_eq!(model, crate::shoprooms::mm3(&format!("g_m_m_{}_grd_00", names[i])));
             let local = Site::Operation(i);
             assert!(local.accepts(model, group, false));
-            assert!(!local.accepts(1, group, true));
-            assert!(!local.accepts(model, 1, true));
-            assert!(!local.accepts(model, ALLY, true));
+            // The whole gang there, and whoever attacks him; nobody else.
+            assert!(local.accepts(1, group, false) && local.accepts(1, 1, true));
+            assert!(!local.accepts(1, 1, false) && !local.accepts(0, 1, true));
+            assert!(gang(i, 1, group) && gang(i, model, 1) && !gang(i, 1, 1) && !gang(i, model, ALLY) && !gang(i, model, NOBODY));
+            assert!(!local.accepts(model, ALLY, true) && !local.accepts(model, NOBODY, true));
             assert!(!Site::Parking.accepts(model, group, false));
             assert!(Site::Parking.accepts(model, group, true));
             assert_eq!(Site::Way(WATSON).accepts(model, group, false), i == PALMER);
@@ -932,6 +1200,43 @@ mod tests {
         assert!(!club.accepts(BOUNCER.0, BOUNCER.1, false));
         assert!(club.accepts(BOUNCER.0, BOUNCER.1, true));
         assert!(!Site::Way(WATSON).accepts(BOUNCER.0, BOUNCER.1, true));
+    }
+
+    #[test]
+    fn a_gang_is_found_all_over_its_place_and_up_the_slope() {
+        for (i, op) in shopempire::OPS.iter().enumerate() {
+            let (gate, sooner) = REACH[i];
+            let at = point(op.spot);
+            let whose = |x: f32, y: f32, z: f32| guard_area([at[0] + x, at[1] + y, at[2] + z]).map(|a| a.site);
+            for a in (0..24).map(|k| (k as f32 * 15.).to_radians()) {
+                let r = gate - 1.;
+                assert_eq!(whose(r * a.cos(), r * a.sin(), 15.), Some(Site::Operation(i)), "{} to {:.0}", op.name, a.to_degrees());
+                assert_ne!(whose((gate + 2.) * a.cos(), (gate + 2.) * a.sin(), 0.), Some(Site::Operation(i)), "{}", op.name);
+                // He is known before he is within their reach.
+                let r = gate + sooner - 1.;
+                let near = approach_area([at[0] + r * a.cos(), at[1] + r * a.sin(), at[2]]).map(|a| a.site);
+                assert!(near == Some(Site::Operation(i)) || i == 2, "{}: {near:?}", op.name);
+            }
+            assert_ne!(whose(0., gate - 1., 25.), Some(Site::Operation(i)));
+        }
+        // One who shot at Sunrise RV Park stood 76 m off, its dock is at 72 m;
+        // Palmer's far building at 47 m.
+        assert!(REACH[0].0 > 100. && REACH[PALMER].0 > 100.);
+    }
+
+    #[test]
+    fn a_place_is_his_once_nobody_is_left_or_enough_are_dead() {
+        let new = || Sweep { op: 0, seen: HashSet::new(), killed: 0, empty_since: None, left: -1 };
+        // Nobody in sight yet: a while for them to stream in, and only near.
+        let mut s = new();
+        assert!(!s.over(0, false, 0) && !s.over(0, false, 60_000));
+        assert!(!s.over(0, true, 60_000) && !s.over(0, true, 74_999) && s.over(0, true, 75_000));
+        // The last of them down: sooner, unless another turns up.
+        let mut s = Sweep { killed: 5, ..new() };
+        assert!(!s.over(1, true, 0) && !s.over(0, true, 100) && !s.over(2, true, 5_000));
+        assert!(!s.over(0, true, 6_200) && s.over(0, true, 12_200));
+        // However many the game sends.
+        assert!(!Sweep { killed: ENOUGH - 1, ..new() }.over(6, true, 0) && Sweep { killed: ENOUGH, ..new() }.over(6, true, 0));
     }
 
     #[test]
@@ -958,7 +1263,7 @@ mod tests {
             "g_m_m_polillanegra_02", "g_f_m_polillanegra_00"];
         for (model, name) in POLILLA_MEMBERS.into_iter().zip(names) {
             assert_eq!(model, crate::shoprooms::mm3(name));
-            for area in areas() {
+            for area in areas().iter().filter(|a| !matches!(a.site, Site::Operation(_))) {
                 let site = area.site;
                 assert_eq!(site.candidate(model), site == watson);
                 assert_eq!(site.accepts(model, POLILLA, true), site == watson);
@@ -976,7 +1281,7 @@ mod tests {
 
     #[test]
     fn retry_persistent_attacks_only_at_watson_and_forget_old_world_handles() {
-        let mut change = Change { site: Site::Operation(PALMER), group: POLILLA, blocked_by_us: true, last_cancel: None };
+        let mut change = Change { site: Site::Airfield, group: POLILLA, blocked_by_us: true, last_cancel: None };
         assert!(!change.cancel_attack(false, 0));
         assert!(change.cancel_attack(true, 100));
         assert!(!change.cancel_attack(true, 3_000));

@@ -14,6 +14,7 @@ mod page;
 mod png;
 mod text;
 
+pub use page::empire;
 pub use page::{Radio, Tile, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, Showroom, panda_icon_png};
 static FURNITURE_PHOTOS: &[&[u8]] = &[];
 

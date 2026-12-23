@@ -16,6 +16,7 @@ pub use png::icon_rgba;
 #[path = "phonescreen/pill.rs"]
 mod pill;
 pub use pill::{alert, pill};
+pub use page::empire;
 pub use page::{Radio, Tile, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, Showroom, panda_icon_png};
 
 static FURNITURE_PHOTOS: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/furniture_photos.rs"));
@@ -71,6 +72,9 @@ impl Display {
 static DISPLAY: Mutex<Display> = Mutex::new(Display { frame: None, last_texture: None });
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 static WATCH: AtomicBool = AtomicBool::new(false);
+/// Whether there is a picture to put on the phone: asked at each of the
+/// title's barriers, tens of thousands a second, so without the lock.
+static SHOWS: AtomicBool = AtomicBool::new(false);
 static PAINTER: OnceLock<std::thread::Thread> = OnceLock::new();
 
 pub fn watch(on: bool) { WATCH.store(on, Ordering::Release); }
@@ -89,11 +93,15 @@ pub fn current() -> Option<Arc<Frame>> {
     DISPLAY.lock().unwrap_or_else(|e| e.into_inner()).frame.clone()
 }
 
+pub fn has_frame() -> bool { SHOWS.load(Ordering::Acquire) }
+
 pub fn hide() {
     let mut slot = PAGE.lock().unwrap_or_else(|e| e.into_inner());
     if slot.take().is_some() {
         NUMBER.fetch_add(1, Ordering::Release);
-        *DISPLAY.lock().unwrap_or_else(|e| e.into_inner()) = Display::default();
+        let mut out = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        *out = Display::default();
+        SHOWS.store(false, Ordering::Release);
     }
 }
 
@@ -104,7 +112,9 @@ pub fn show(page: Page) {
     // checks this number under DISPLAY and reads the new page under PAGE.
     NUMBER.fetch_add(1, Ordering::Release);
     if slot.as_ref().is_some_and(|old| old.home_icon != page.home_icon) {
-        *DISPLAY.lock().unwrap_or_else(|e| e.into_inner()) = Display::default();
+        let mut out = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        *out = Display::default();
+        SHOWS.store(false, Ordering::Release);
     }
     *slot = Some(page);
     drop(slot);
@@ -126,7 +136,10 @@ fn paint() {
         }
         let frame = Frame { number: n, icon: page.home_icon, regions, rgba };
         let mut out = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-        if number() == n { out.publish(frame, Instant::now()); }
+        if number() == n {
+            out.publish(frame, Instant::now());
+            SHOWS.store(true, Ordering::Release);
+        }
     }
 }
 

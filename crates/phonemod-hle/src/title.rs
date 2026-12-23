@@ -195,6 +195,48 @@ pub unsafe fn swap_slot(slot: usize, to: usize) -> Option<usize> {
     }
 }
 
+/// Slots `store_slot` wrote as they were, and by changing the page.
+pub static PLAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CHANGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `swap_slot` for a slot written thousands of times a second: where the page
+/// can be written as it is (a table the runtime made for one list), its
+/// protection is left alone. Changing it twice each time stopped every
+/// processor of the game for a moment (10,000 times a second with the phone
+/// out: 2026-12-23).
+///
+/// # Safety
+/// As `swap_slot`.
+#[cfg(windows)]
+pub unsafe fn store_slot(slot: usize, to: usize) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if slot < 0x1_0000 || slot >> 47 != 0 || slot % 8 != 0 {
+        return false;
+    }
+    // SAFETY: a query of our own address space, then a store to a page that
+    // it says can be written.
+    unsafe {
+        let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+        let n = VirtualQuery(slot as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>());
+        // (PAGE_READWRITE or PAGE_EXECUTE_READWRITE, no guard.)
+        if n != 0 && info.State == MEM_COMMIT && info.Protect & 0x100 == 0 && info.Protect & 0x44 != 0 {
+            std::sync::atomic::AtomicUsize::from_ptr(slot as *mut usize).store(to, std::sync::atomic::Ordering::Release);
+            PLAIN.fetch_add(1, Relaxed);
+            return true;
+        }
+        CHANGED.fetch_add(1, Relaxed);
+        swap_slot(slot, to).is_some()
+    }
+}
+
+/// # Safety
+/// As `swap_slot`.
+#[cfg(target_os = "linux")]
+pub unsafe fn store_slot(slot: usize, to: usize) -> bool {
+    // SAFETY: by contract.
+    unsafe { swap_slot(slot, to).is_some() }
+}
+
 /// As on Windows; the host writes it, and it is put back when the mod stops.
 ///
 /// # Safety
