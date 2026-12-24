@@ -48,31 +48,20 @@ const RESETTERS: [Reset; 8] = [reset::<0>, reset::<1>, reset::<2>, reset::<3>, r
 static REOPENED: AtomicU64 = AtomicU64::new(0);
 static ECL_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static ECL_CALLS: AtomicU64 = AtomicU64::new(0);
-/// Barrier calls through any wrapped table, page wanted or not.
-static ALL_CALLS: AtomicU64 = AtomicU64::new(0);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU64 = AtomicU64::new(0);
 /// While the page is wanted: Barrier calls seen, texture barriers leaving the
 /// target layout (run 403 copied nothing).
 static CALLS: AtomicU64 = AtomicU64::new(0);
 static LEAVING: AtomicU64 = AtomicU64::new(0);
-/// While the page is wanted, each 512 x 1024 texture's layout changes:
-/// (texture, before, after, list type, count), and the copies made into each
-/// (run 508: 143 copies, none on the phone in the frames).
-static MOVES: Mutex<Vec<(usize, i32, i32, i32, u64)>> = Mutex::new(Vec::new());
-static COPIED: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
 
 /// One line for the log: what the wrap saw while the page was wanted.
 pub fn seen() -> String {
-    let moves: Vec<String> = MOVES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(t, b, a, k, n)| format!("{t:#x} {b}->{a} list type {k}: {n}")).collect();
-    let copied: Vec<String> = COPIED.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(t, n)| format!("{t:#x}: {n}")).collect();
-    tracing::info!("phone screen: the 512 x 1024 textures' layout changes while the page was wanted: {moves:?}; copies made into: {copied:?}");
     let tables: Vec<String> = TABLES.iter().map(|t| t.load(Ordering::Relaxed)).filter(|&t| t != 0).map(|t| format!("{t:#x}")).collect();
     format!(
-        "{} barrier calls and {} texture barriers out of the target layout while the page was wanted; {} barrier calls in all; {} ExecuteCommandLists calls; {} lists reopened on a different table ({} slots written as they were, {} by changing the page); tables wrapped {tables:?}",
+        "{} barrier calls and {} texture barriers out of the target layout while the page was wanted; {} ExecuteCommandLists calls; {} lists reopened on a different table ({} slots written as they were, {} by changing the page); tables wrapped {tables:?}",
         CALLS.load(Ordering::Relaxed),
         LEAVING.load(Ordering::Relaxed),
-        ALL_CALLS.load(Ordering::Relaxed),
         ECL_CALLS.load(Ordering::Relaxed),
         REOPENED.load(Ordering::Relaxed),
         crate::title::PLAIN.load(Ordering::Relaxed),
@@ -269,7 +258,8 @@ pub fn install() -> Result<(), String> {
 type Barrier = unsafe extern "system" fn(*mut core::ffi::c_void, u32, *const D3D12_BARRIER_GROUP);
 
 unsafe extern "system" fn barrier<const I: usize>(this: *mut core::ffi::c_void, count: u32, groups: *const D3D12_BARRIER_GROUP) {
-    ALL_CALLS.fetch_add(1, Ordering::Relaxed);
+    // (No count here: all the recording threads come through, tens of thousands
+    // of times a second, and a shared count makes them wait for each other.)
     // SAFETY: the method we replaced in this list's table.
     let original: Barrier = unsafe { std::mem::transmute(ORIGINALS[I].load(Ordering::Acquire)) };
     if !groups.is_null() && app::found() && app::has_frame() {
@@ -284,19 +274,6 @@ unsafe extern "system" fn barrier<const I: usize>(this: *mut core::ffi::c_void, 
             // SAFETY: as above.
             let barriers = unsafe { std::slice::from_raw_parts(g.Anonymous.pTextureBarriers, g.NumBarriers as usize) };
             for b in barriers {
-                if let Some(texture) = b.pResource.as_ref()
-                    && is_screen(texture)
-                {
-                    // SAFETY: `this` is a command list: its type.
-                    let kind = unsafe { ID3D12CommandList::from_raw_borrowed(&this) }.map_or(-1, |l| unsafe { l.GetType() }.0);
-                    let key = (texture.as_raw() as usize, b.LayoutBefore.0, b.LayoutAfter.0, kind);
-                    let mut moves = MOVES.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(m) = moves.iter_mut().find(|m| (m.0, m.1, m.2, m.3) == key) {
-                        m.4 += 1;
-                    } else if moves.len() < 48 {
-                        moves.push((key.0, key.1, key.2, key.3, 1));
-                    }
-                }
                 // Out of the target layout (drawn into), or out of the copy
                 // destination (the title's own copies of changed parts keep
                 // a home screen up to date: phone-mod-app run 228).
@@ -481,15 +458,6 @@ unsafe fn copy_page(list: *mut core::ffi::c_void, texture: &ID3D12Resource, layo
         let (mut to, mut from) = (to, from);
         std::mem::ManuallyDrop::drop(&mut to.pResource);
         std::mem::ManuallyDrop::drop(&mut from.pResource);
-    }
-    {
-        let raw = texture.as_raw() as usize;
-        let mut copied = COPIED.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(c) = copied.iter_mut().find(|c| c.0 == raw) {
-            c.1 += 1;
-        } else if copied.len() < 32 {
-            copied.push((raw, 1));
-        }
     }
     if COPIES.fetch_add(1, Ordering::Relaxed) == 0 {
         tracing::info!("phone screen: the first page copied onto the phone's screen ({:?})", format);

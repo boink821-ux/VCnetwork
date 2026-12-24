@@ -404,8 +404,8 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
             menu::status("Not bought. The price changed. Look at it again.");
             return;
         }
-        if menu::money_now().is_some_and(|m| m < price) {
-            menu::status(format!("Not bought. You need {} more.", money(price - menu::money_now().unwrap_or(0))));
+        if menu::bank::balance() < price {
+            menu::status(format!("Not bought. You need {} more in the bank.", money(price - menu::bank::balance())));
             return;
         }
         (Pay::Charge(price as u32), Job::Buy(id, price), "a property")

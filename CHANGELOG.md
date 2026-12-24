@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.3 beta
+
+### New
+- **The Market has a new look.** Dark purple with a pink and orange glow, big photos on each car's page, and smaller rows so about eight cars fit on screen. Homes, businesses and the Pandakea furniture shop match it.
+- **Everything you buy in VC Network is paid from the Bank of Hialeah:** vehicles, homes, businesses, upgrades, furniture, Merryweather and Dock Tease fees. The pages show your bank balance, and refunds go back to the bank. Put cash in with Deposit in the Bank app. The casino still uses your cash.
+- **One buyer for your loot.** The garage at Key Lento buys everything in the stash bag you're wearing, including the game's own loot like jewelry and marked bills, and takes the bag too. It's always on your map.
+- Businesses for sale have their own map icon.
+- Your lawyer has a name now: Grifter & Grifts.
+
+### Changed
+- Business takings go straight into your bank. You don't have to drive over and collect them any more.
+- Dynamic weather rains less. Wet spells are shorter and hurricanes are rare.
+
+### Fixed
+- **Selling to a buyer didn't work in 1.2 ("Not sold").**
+- Holding a weather could cost a lot of frame time. It checks far less often now.
+- Small stutters while the mod looked for beds and furniture.
+- Friends stop running away from trouble while they're with you.
+- The screen flash when using Wait.
+
+### Removed
+- Night safe. If you bought any, the money goes back to your bank when you load your save.
+- Pets, and "Clear the road".
+
+### Updating from 1.2
+- Deposit some cash in the Bank app before you go shopping, since purchases no longer use the cash on you.
+- You can delete the `mods/catalog/pets` folder. Nothing uses it any more.
+
 ## 1.2 beta
 
 ### New

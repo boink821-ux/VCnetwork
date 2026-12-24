@@ -235,8 +235,7 @@ fn upgrade_kind(model: u64) -> Option<u16> {
         .or_else(|| variant(model).map(|v| v.0))
 }
 
-// A side table registered by the pet pack is a macaw perch. Only take
-// room-table side tables, never loose copies from the upgrade channel.
+// Only take room-table side tables, never loose copies from the upgrade channel.
 fn base_root(model: u64) -> Option<u16> {
     portable(model)
         .or_else(|| plan::kind_of(model).filter(|&k| matches!(k, 6 | 13 | 15 | 20 | 100)))

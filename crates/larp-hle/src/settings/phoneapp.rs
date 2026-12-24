@@ -64,13 +64,13 @@ const NOTICE_FOR: Duration = Duration::from_secs(7);
 /// The businesses he owns, a list of their own (made in [`groups`]).
 const MINE: &str = "My Business";
 /// Who takes care of the bribes: the name the group "Bribes" shows.
-const LAWYER: &str = "Phil T. Lucre, Esq.";
+const LAWYER: &str = "Grifter & Grifts";
 
 const TABS: [(&str, &[&str]); 6] = [
     ("Vehicles", &["Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Other", "My Vehicles"]),
     ("Homes", &["Garages", "Homes"]),
     ("Businesses", &[MINE, "Businesses"]),
-    ("Drugs", &["Empire"]),
+    ("Drugs", &["Empire", "Buyers"]),
     ("Bribes", &["Bribes"]),
     ("Guards", &["Bodyguards"]),
 ];
@@ -95,7 +95,7 @@ const NET: [(AppIcon, &str, &str, &[&str]); 13] = [
     (AppIcon::Homes, "Homes", "Homes and garages you can use", &["Homes", "Garages"]),
     (AppIcon::Mine, "My Business", "The businesses you own and their takings", &[MINE]),
     (AppIcon::Business, "ZitBuySell", "Buy a business that pays you daily", &["Businesses"]),
-    (AppIcon::Underworld, "Underworld", "Drug operations and a crooked lawyer", &["Empire", "Bribes"]),
+    (AppIcon::Underworld, "Underworld", "Drug businesses, their buyer and a crooked law firm", &["Empire", "Buyers", "Bribes"]),
     (AppIcon::Crew, "Crew", "Text your friends, hire Merryweather", &["Bodyguards"]),
     (AppIcon::Weather, "Weather", "Pick the weather you want", &[]),
     (AppIcon::Bank, "Bank", "Bank of Hialeah: your earnings", &[]),
@@ -321,7 +321,7 @@ fn groups(sort: Sort) -> Vec<Group> {
             continue;
         }
         if sort == Sort::Afford && g.name != MINE {
-            let cash = shop::money_now().unwrap_or(0).max(0) as u64;
+            let cash = shop::bank::balance().max(0) as u64;
             g.items.retain(|i| shop::free() || shop::live(i.0).price.is_some() || shop::price(i.0).is_none_or(|p| p <= cash));
         }
         if sort != Sort::Name {
@@ -516,16 +516,16 @@ fn append_page_actions(v: &mut Vec<Action>, item: u32, page: shop::Live) {
 fn tab_line(tab: &str) -> Option<&'static str> {
     match tab {
         "Homes" => Some("Find the airfield under Garages. Hold Y at the door of a home you own to go in."),
-        "Businesses" => Some("Own a business to unlock drug operations. Takings go to your bank daily. Hold Y at a storefront to collect early, or buy VC Network itself."),
+        "Businesses" => Some("Own a business to unlock drug operations. Takings go straight into your bank every game day. You can also buy VC Network itself."),
         "Drugs" => Some("Operations make stock as game time passes. Load it at the door and sell it to a buyer."),
-        "Bribes" => Some("Attorney at law, mostly around it. Phil arranges things with the police, paid by the job. Some prices depend on your wanted level or the distance to your map marker."),
+        "Bribes" => Some("Grifter & Grifts Law Firm. They know the law, and which cops don't care for it. Paid by the job. The price goes up with every star."),
         "Guards" => Some("Merryweather Security Consulting. One contract at a time: a deposit, then a daily rate."),
         _ => None,
     }
 }
 
 /// The groups whose listings have photos (a page without one says so).
-const PHOTO_GROUPS: [&str; 10] = [MINE, "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Garages", "Homes", "Businesses"];
+const PHOTO_GROUPS: [&str; 11] = [MINE, "Buyers", "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Garages", "Homes", "Businesses"];
 
 /// The buttons, at the foot of each page.
 const FOOT_HOME: &str = "A  Open     LB RB  Skip     B  Back";
@@ -1608,7 +1608,7 @@ fn redraw() {
     }
     if with(|a| a.open && a.pandakea.is_some()) {
         let store = shop::furniture::store();
-        let cash = shop::money_now().map(|m| money(m.max(0) as u64));
+        let cash = Some(money(shop::bank::balance().max(0) as u64));
         let page = with(|a| a.pandakea.as_mut().map(|browser| browser.page(&store, cash)));
         if let Some(page) = page {
             if let Some(row) = page.chosen.and_then(|i| page.rows.get(i)) {
@@ -1620,7 +1620,7 @@ fn redraw() {
     }
     let groups = groups(with(|a| a.sort));
     let details = shop::details();
-    let cash = shop::money_now().map(|m| money(m.max(0) as u64));
+    let cash = Some(money(shop::bank::balance().max(0) as u64));
     let page = with(|a| {
         if a.notice.as_ref().is_some_and(|(_, at)| at.elapsed() > NOTICE_FOR) {
             a.notice = None;
@@ -1820,10 +1820,10 @@ fn redraw() {
                 }
                 // What a purchase leaves, or lacks.
                 if all.iter().any(|x| x.enabled && x.key == a.item && x.value.as_deref().is_some_and(|v| v.starts_with('$')))
-                    && let (Some(p), Some(m)) = (shop::price(a.item).filter(|p| *p > 0), shop::money_now())
+                    && let Some(p) = shop::price(a.item).filter(|p| *p > 0)
                 {
-                    let m = m.max(0) as u64;
-                    let (label, n) = if m >= p { ("Cash after", m - p) } else { ("You still need", p - m) };
+                    let m = shop::bank::balance().max(0) as u64;
+                    let (label, n) = if m >= p { ("Bank after", m - p) } else { ("You still need", p - m) };
                     rows.push(Row { value: Some(money(n)), ..Row::of(RowKind::State, None, tr(label)) });
                 }
                 for (label, value, most, text) in &live.bars {

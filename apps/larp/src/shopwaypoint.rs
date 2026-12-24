@@ -28,6 +28,8 @@ fn destination(key: u32) -> Option<[f32; 3]> {
         hangar::PICKUP
     } else if key == lot::LOT {
         lot::ORIGIN
+    } else if key == shopempire::BUYER_ROW {
+        shopempire::SELL_POINTS[0].spot
     } else if shopempire::is_ours(key) {
         if key & 0xf != 0 {
             return None;

@@ -26,6 +26,7 @@ mod modaddr;
 mod mods;
 mod shop;
 mod shopbag;
+mod shopfence;
 mod shopclock;
 mod shopconfig;
 mod shopempire;

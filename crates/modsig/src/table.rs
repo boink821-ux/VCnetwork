@@ -199,6 +199,7 @@ pub static ENTRIES: &[Entry] = &[
     native("GET_CONTROL_NORMAL", 0x4bca980, "cruise_reads", 0xacd84a9c13c36472),
     native("IS_CONTROL_PRESSED", 0x4bcf600, "cruise_reads", 0x6a8da5b50c5de432),
     native("IS_PED_A_PLAYER", 0x4bcfb50, "cruise", 0x73934974edacb3cb),
+    native("IS_PED_FLEEING", 0x4bd05e0, "guards", 0xc7e07b7d44331ff4),
     native("_REMOVE_KNOCKED_OUT_STATE", 0x4bd3f60, "guards", 0x604d19a4cff22b27),
     native("GET_CHAR_STAT", 0x4bf3c60, "fitness", 0x5bea2e0b99571f5a),
     native("IS_PED_IN_VEHICLE", 0x4bf5fa0, "lot", 0xd86446245c11b5f8),
@@ -207,6 +208,8 @@ pub static ENTRIES: &[Entry] = &[
     native("CREATE_TEXT", 0x37589b0, "phone", 0x2383ce86e9d52467), // _0x2383CE86E9D52467
     native("ATTACH_ENTITY_TO_ENTITY", 0x3c05b90, "yacht", 0x54f86920946442c7),
     native("CREATE_MODEL_HIDE", 0x3c06bc0, "rooms", 0x04c3bbd9f967b74c),
+    native("_DELETE_CARRIABLE", 0x3c06f40, "shop", 0x50e65678f2f24d49),
+    native("_GET_CARRIABLE_ENTITY_LIST_FROM_PED", 0x3c08e50, "shop", 0x69bbc28afcc0ad86),
     native("DOES_ENTITY_EXIST", 0x3c07510, "rooms", 0xd1f0e9882bd42914),
     native("FREEZE_ENTITY_POSITION", 0x3c08a00, "rooms", 0x294e68ab82610485),
     native("GET_CARRIABLE_ENTITY_STATE", 0x3c08ec0, "rooms", 0x3c9102249e6ebdf6),

@@ -3,7 +3,8 @@
 //! changes a number the mod already has; this file holds the tables, the
 //! flags and the arithmetic, so every effective figure comes from here:
 //! - a business: tier 1 (+25 % of its takings a day), tier 2 (another +25 %
-//!   of the base, needs tier 1), a night safe (takings wait 4 days, not 2);
+//!   of the base, needs tier 1). (A night safe was a third until the takings
+//!   went to the bank by themselves: taken out and paid back, 2026-12-23);
 //! - an operation: bulk supplier (supplies x 0.8), premium product (the
 //!   buyer's unit price x 1.10, before the distance bonus), bigger stockroom
 //!   (stock and supply room x 1.25, after staff's x 1.5).
@@ -22,7 +23,7 @@
 //! Test switch (with LARP_SHOP=1): `LARP_UPGRADES_BUY=<name part>:<1-3>@<t>|...`
 //! asks the shop for that upgrade of the business or operation whose name
 //! holds the part (1 tier 1 / bulk supplier, 2 tier 2 / premium product, 3
-//! night safe / bigger stockroom), as the phone would; `t` as
+//! nothing / bigger stockroom), as the phone would; `t` as
 //! shopgoto::moment (`w<s>` after the world began).
 
 use std::sync::Mutex;
@@ -36,35 +37,30 @@ use crate::shopconfig::{self as cfg, K};
 use crate::shopmoney::{Ask, money};
 
 /// A business's upgrades: its key, the two tiers (name, what it is, price)
-/// and the night safe's price. The design's table.
+/// and what a night safe cost while one was sold (`restore` pays it back).
+/// The design's table.
 struct BizUps {
     key: u32,
     tiers: [(&'static str, &'static str, K); 2],
-    safe: K,
+    safe: u32,
 }
 
 const BIZ_UPS: [BizUps; super::N] = [
-    BizUps { key: joaat(b"larp_business_bump_and_grind_coffee"), tiers: [("Longer opening hours", "Opens two hours longer.", K::UP_BUMP_1), ("Pastry counter", "Sells pastries with the coffee.", K::UP_BUMP_2)], safe: K::UP_BUMP_SAFE },
-    BizUps { key: joaat(b"larp_business_ron_car_wash_salton"), tiers: [("Second wash bay", "Washes two cars at once.", K::UP_WASH_1), ("Detailing service", "Cleans cars inside as well.", K::UP_WASH_2)], safe: K::UP_WASH_SAFE },
-    BizUps { key: joaat(b"larp_business_riverbank_waterside_bar"), tiers: [("Terrace seating", "Tables on the waterside terrace.", K::UP_RIVERBANK_1), ("Happy hour", "Cheap drinks at six, more guests all night.", K::UP_RIVERBANK_2)], safe: K::UP_RIVERBANK_SAFE },
-    BizUps { key: joaat(b"larp_business_the_rusty_anchor"), tiers: [("Live music nights", "A band on Friday and Saturday.", K::UP_ANCHOR_1), ("Seafood kitchen", "Serves food from the catch.", K::UP_ANCHOR_2)], safe: K::UP_ANCHOR_SAFE },
-    BizUps { key: joaat(b"larp_business_vice_auto_customs"), tiers: [("Second lift", "Works on two cars at once.", K::UP_CUSTOMS_1), ("Paint booth", "Paints cars in house.", K::UP_CUSTOMS_2)], safe: K::UP_CUSTOMS_SAFE },
-    BizUps { key: joaat(b"larp_business_the_vault"), tiers: [("Guest DJs", "A known DJ every weekend.", K::UP_VAULT_1), ("VIP tables", "Bottle service at reserved tables.", K::UP_VAULT_2)], safe: K::UP_VAULT_SAFE },
-    BizUps { key: joaat(b"larp_business_delights_cabaret"), tiers: [("Second stage", "A second stage in the back room.", K::UP_CABARET_1), ("Champagne room", "A private room for big spenders.", K::UP_CABARET_2)], safe: K::UP_CABARET_SAFE },
-    BizUps { key: super::DYNAMIX, tiers: [("Group classes", "Sell passes for group classes.", K::UP_DYNAMIX_1), ("Personal training", "Offer one-on-one coaching.", K::UP_DYNAMIX_2)], safe: K::UP_DYNAMIX_SAFE },
-    BizUps { key: super::BAYSIDE_247, tiers: [("Coffee refills", "Sell refill passes for morning coffee.", K::UP_BAYSIDE_1), ("Lunch specials", "Pair sandwiches with a cold drink.", K::UP_BAYSIDE_2)], safe: K::UP_BAYSIDE_SAFE },
-    BizUps { key: super::ELECTRIC, tiers: [("Accessory bundles", "Sell cases and chargers together.", K::UP_ELECTRIC_1), ("Repair contracts", "Take on repairs for local businesses.", K::UP_ELECTRIC_2)], safe: K::UP_ELECTRIC_SAFE },
-    BizUps { key: super::EMPOWERED, tiers: [("Trade-ins", "Resell refurbished electronics.", K::UP_EMPOWERED_1), ("Home installation", "Offer delivery and home setup.", K::UP_EMPOWERED_2)], safe: K::UP_EMPOWERED_SAFE },
-    BizUps { key: super::LIQUOR, tiers: [("Cold storage", "Keep more stock chilled.", K::UP_LIQUOR_1), ("Special orders", "Source rare bottles on request.", K::UP_LIQUOR_2)], safe: K::UP_LIQUOR_SAFE },
-    BizUps { key: super::PEEWEES, tiers: [("Breakfast specials", "Pair breakfast sandwiches with coffee.", K::UP_PEEWEES_1), ("Catering orders", "Supply lunches for local offices.", K::UP_PEEWEES_2)], safe: K::UP_PEEWEES_SAFE },
-    BizUps { key: super::SALON, tiers: [("Hair care products", "Sell shampoo and conditioner to regulars.", K::UP_SALON_1), ("Bridal packages", "Book styling appointments for wedding parties.", K::UP_SALON_2)], safe: K::UP_SALON_SAFE },
+    BizUps { key: joaat(b"larp_business_bump_and_grind_coffee"), tiers: [("Longer opening hours", "Opens two hours longer.", K::UP_BUMP_1), ("Pastry counter", "Sells pastries with the coffee.", K::UP_BUMP_2)], safe: 1_800 },
+    BizUps { key: joaat(b"larp_business_ron_car_wash_salton"), tiers: [("Second wash bay", "Washes two cars at once.", K::UP_WASH_1), ("Detailing service", "Cleans cars inside as well.", K::UP_WASH_2)], safe: 3_600 },
+    BizUps { key: joaat(b"larp_business_riverbank_waterside_bar"), tiers: [("Terrace seating", "Tables on the waterside terrace.", K::UP_RIVERBANK_1), ("Happy hour", "Cheap drinks at six, more guests all night.", K::UP_RIVERBANK_2)], safe: 7_200 },
+    BizUps { key: joaat(b"larp_business_the_rusty_anchor"), tiers: [("Live music nights", "A band on Friday and Saturday.", K::UP_ANCHOR_1), ("Seafood kitchen", "Serves food from the catch.", K::UP_ANCHOR_2)], safe: 13_000 },
+    BizUps { key: joaat(b"larp_business_vice_auto_customs"), tiers: [("Second lift", "Works on two cars at once.", K::UP_CUSTOMS_1), ("Paint booth", "Paints cars in house.", K::UP_CUSTOMS_2)], safe: 22_000 },
+    BizUps { key: joaat(b"larp_business_the_vault"), tiers: [("Guest DJs", "A known DJ every weekend.", K::UP_VAULT_1), ("VIP tables", "Bottle service at reserved tables.", K::UP_VAULT_2)], safe: 33_000 },
+    BizUps { key: joaat(b"larp_business_delights_cabaret"), tiers: [("Second stage", "A second stage in the back room.", K::UP_CABARET_1), ("Champagne room", "A private room for big spenders.", K::UP_CABARET_2)], safe: 39_500 },
+    BizUps { key: super::DYNAMIX, tiers: [("Group classes", "Sell passes for group classes.", K::UP_DYNAMIX_1), ("Personal training", "Offer one-on-one coaching.", K::UP_DYNAMIX_2)], safe: 15_600 },
+    BizUps { key: super::BAYSIDE_247, tiers: [("Coffee refills", "Sell refill passes for morning coffee.", K::UP_BAYSIDE_1), ("Lunch specials", "Pair sandwiches with a cold drink.", K::UP_BAYSIDE_2)], safe: 4_800 },
+    BizUps { key: super::ELECTRIC, tiers: [("Accessory bundles", "Sell cases and chargers together.", K::UP_ELECTRIC_1), ("Repair contracts", "Take on repairs for local businesses.", K::UP_ELECTRIC_2)], safe: 11_200 },
+    BizUps { key: super::EMPOWERED, tiers: [("Trade-ins", "Resell refurbished electronics.", K::UP_EMPOWERED_1), ("Home installation", "Offer delivery and home setup.", K::UP_EMPOWERED_2)], safe: 10_400 },
+    BizUps { key: super::LIQUOR, tiers: [("Cold storage", "Keep more stock chilled.", K::UP_LIQUOR_1), ("Special orders", "Source rare bottles on request.", K::UP_LIQUOR_2)], safe: 5_600 },
+    BizUps { key: super::PEEWEES, tiers: [("Breakfast specials", "Pair breakfast sandwiches with coffee.", K::UP_PEEWEES_1), ("Catering orders", "Supply lunches for local offices.", K::UP_PEEWEES_2)], safe: 8_400 },
+    BizUps { key: super::SALON, tiers: [("Hair care products", "Sell shampoo and conditioner to regulars.", K::UP_SALON_1), ("Bridal packages", "Book styling appointments for wedding parties.", K::UP_SALON_2)], safe: 3_200 },
 ];
-
-const SAFE_NAME: &str = "Night safe";
-/// "Your takings wait up to four days instead of two." (shopconfig's days).
-fn safe_text() -> String {
-    format!("Your takings wait up to {} instead of {}.", super::wait_days_text(cap_days_with(B_SAFE)), cfg::word(super::cap_days()))
-}
 
 /// An operation's upgrades' prices (bulk supplier, premium product, bigger
 /// stockroom), by its name in shopempire::OPS. The design's table.
@@ -80,7 +76,7 @@ const OP_UPS: [(&str, [K; 3]); OPS.len()] = [
 
 const OP_NAMES: [&str; 3] = ["Bulk supplier", "Premium product", "Bigger stockroom"];
 
-/// Flag bits: a business's tier 1, tier 2, night safe; an operation's bulk
+/// Flag bits: a business's tier 1, tier 2 (and, in old saves, a night safe); an operation's bulk
 /// supplier, premium product, bigger stockroom.
 const B_TIER1: u8 = 1;
 const B_TIER2: u8 = 2;
@@ -100,11 +96,6 @@ static OPF: [AtomicU8; OPS.len()] = [const { AtomicU8::new(0) }; OPS.len()];
 pub(crate) fn per_day_with(base: u32, bits: u8) -> u32 {
     let tiers = u32::from(bits & B_TIER1 != 0) + u32::from(bits & B_TIER2 != 0);
     (u64::from(base) * (100 + cfg::int(K::TAKINGS_RISE_PERCENT) as u64 * u64::from(tiers)) / 100).min(u64::from(u32::MAX)) as u32
-}
-
-/// Days of takings kept.
-pub(crate) fn cap_days_with(bits: u8) -> i64 {
-    if bits & B_SAFE != 0 { cfg::int(K::SAFE_WAIT_DAYS).max(super::cap_days()) } else { super::cap_days() }
 }
 
 pub(crate) fn supply_cost_with(base: i64, bits: u8) -> i64 {
@@ -137,11 +128,6 @@ fn op_bits(op: &Op) -> u8 {
 /// Business `i`'s takings a day now.
 pub(crate) fn per_day(i: usize) -> u32 {
     super::BUSINESSES.get(i).map_or(0, |b| per_day_with(b.per_day(), biz_bits(i)))
-}
-
-/// Business `i`'s days of takings kept now.
-pub(crate) fn cap_days(i: usize) -> i64 {
-    cap_days_with(biz_bits(i))
 }
 
 /// An operation's supply cost now.
@@ -200,7 +186,7 @@ fn row_of(key: u32) -> Option<Row> {
     if key & OPS_BIT != 0 {
         (i < OPS.len()).then_some(Row::Op(i, u))
     } else {
-        (i < super::BUSINESSES.len() && biz_ups(i).is_some()).then_some(Row::Biz(i, u))
+        (i < super::BUSINESSES.len() && biz_ups(i).is_some() && u != Some(2)).then_some(Row::Biz(i, u))
     }
 }
 
@@ -237,7 +223,7 @@ fn upgrade(row: Row) -> Option<(String, String, u32, u8)> {
                     let bits = if u == 0 { B_TIER1 } else { B_TIER1 | B_TIER2 };
                     Some((name.to_owned(), format!("{what} Takings rise to {} a day.", money(i64::from(per_day_with(base, bits)))), cfg::money(price), if u == 0 { B_TIER1 } else { B_TIER2 }))
                 }
-                _ => Some((SAFE_NAME.to_owned(), safe_text(), cfg::money(ups.safe), B_SAFE)),
+                _ => None,
             }
         }
         Row::Op(i, Some(u)) => {
@@ -278,7 +264,7 @@ fn lower(name: &str) -> String {
 }
 
 /// The rows for the catalogue: per business, then per operation, its
-/// Upgrades row and its three upgrades.
+/// Upgrades row and its upgrades (two, an operation three).
 pub(crate) fn rows() -> Vec<menu::Entry> {
     let mut v = Vec::new();
     let mut add = |row: Row| {
@@ -390,7 +376,7 @@ pub(crate) fn live() -> (Vec<(u32, menu::Live)>, Vec<u32>) {
                 // Why tier 2 cannot be bought yet: a line on the Upgrades page
                 // (run 711: in the row's own label it was cut with "...").
                 let lines = blocked(Row::Biz(i, Some(1))).and_then(|_| biz_ups(i)).map(|u| vec![format!("The {} needs the {} first.", lower(u.tiers[1].0), lower(u.tiers[0].0))]).unwrap_or_default();
-                menu::Live { button: Some("Upgrades".into()), price: Some(format!("{} of 3 installed", have.count_ones())), lines, ..Default::default() }
+                menu::Live { button: Some("Upgrades".into()), price: Some(format!("{} of 2 installed", have.count_ones())), lines, ..Default::default() }
             }
             Row::Op(_, None) => menu::Live { button: Some("Upgrades".into()), price: Some(format!("{} of 3 installed", have.count_ones())), ..Default::default() },
             _ => {
@@ -413,7 +399,7 @@ pub(crate) fn live() -> (Vec<(u32, menu::Live)>, Vec<u32>) {
 /// (run 710: with none, the line only said the description's figures again).
 pub(crate) fn earns_line(key: u32) -> Option<String> {
     let i = super::BUSINESSES.iter().position(|b| b.key == key)?;
-    (biz_bits(i) != 0).then(|| format!("With its upgrades it earns {} a day. Takings wait up to {} days.", money(i64::from(per_day(i))), cap_days(i)))
+    (biz_bits(i) != 0).then(|| format!("With its upgrades it earns {} a day.", money(i64::from(per_day(i)))))
 }
 
 /// For an Upgrades row (a page of its own): the page it hangs on (the
@@ -608,8 +594,10 @@ pub(crate) fn give_up_op(i: usize) -> i64 {
     op_prices(i).map_or(0, |p| p.iter().enumerate().filter(|(k, _)| bits >> k & 1 != 0).map(|(_, v)| i64::from(*v)).sum())
 }
 
-/// The state of the save loaded.
-pub(crate) fn restore(lines: &[String]) {
+/// The state of the save loaded; what the night safes in it cost, to be paid
+/// back (they are not written again).
+pub(crate) fn restore(lines: &[String]) -> i64 {
+    let mut back = 0;
     // Purchase tickets and cached ownership belong to the previous save.
     // Keep the one-shot test schedule, which spans the initial load.
     {
@@ -626,7 +614,10 @@ pub(crate) fn restore(lines: &[String]) {
         match w.first().copied() {
             Some("b") => {
                 if let Some(i) = w.get(1).and_then(|k| u32::from_str_radix(k, 16).ok()).and_then(|k| super::BUSINESSES.iter().position(|b| b.key == k)) {
-                    BIZ[i].store(bits, Ordering::Relaxed);
+                    BIZ[i].store(bits & !B_SAFE, Ordering::Relaxed);
+                    if bits & B_SAFE != 0 {
+                        back += biz_ups(i).map_or(0, |u| i64::from(u.safe));
+                    }
                 }
             }
             Some("o") => {
@@ -639,6 +630,7 @@ pub(crate) fn restore(lines: &[String]) {
     }
     let lines = save_lines();
     tracing::info!("upgrades: state restored: {}", if lines.is_empty() { "none".to_owned() } else { lines.join("; ") });
+    back
 }
 
 #[cfg(test)]
@@ -669,7 +661,6 @@ mod tests {
             assert_eq!(crate::business::BUSINESSES[i].per_day(), base, "{name}");
             assert_eq!(per_day_with(base, B_TIER1), t1, "{name}");
             assert_eq!(per_day_with(base, B_TIER1 | B_TIER2), t2, "{name}");
-            assert_eq!(per_day_with(base, B_TIER1 | B_TIER2 | B_SAFE), t2, "{name}");
             let ups = biz_ups(i).expect(name);
             // Paybacks: tier 1 about 15 days of its gain, tier 2 about 18, the
             // safe two days of takings (the design rounds the prices).
@@ -678,15 +669,12 @@ mod tests {
             let p2 = f64::from(cfg::money(ups.tiers[1].2)) / gain;
             assert!((14.8..=15.2).contains(&p1), "{name} tier 1 pays back in {p1:.2} days");
             assert!((17.8..=18.2).contains(&p2), "{name} tier 2 pays back in {p2:.2} days");
-            let safe_days = f64::from(cfg::money(ups.safe)) / f64::from(base);
+            let safe_days = f64::from(ups.safe) / f64::from(base);
             assert!((1.99..=2.01).contains(&safe_days), "{name} safe {safe_days:.3} days");
             // The texts carry the new figures.
             assert!(upgrade(Row::Biz(i, Some(0))).unwrap().1.contains(&money(i64::from(t1))), "{name}");
             assert!(upgrade(Row::Biz(i, Some(1))).unwrap().1.contains(&money(i64::from(t2))), "{name}");
         }
-        assert_eq!(cap_days_with(0), 2);
-        assert_eq!(cap_days_with(B_SAFE), 4);
-        assert_eq!(cap_days_with(B_TIER1 | B_TIER2), 2);
         // Every business has its row of upgrades.
         for i in 0..crate::business::BUSINESSES.len() {
             assert!(biz_ups(i).is_some(), "{}", crate::business::BUSINESSES[i].name);
@@ -735,14 +723,27 @@ mod tests {
     }
 
     #[test]
+    fn a_night_safe_in_an_old_save_is_paid_back_once() {
+        let lines = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // The owner's own: coffee with all three, the 247 with the first and a safe.
+        assert_eq!(restore(&lines(&["u b 4d4a6161 7 # Bump & Grind Coffee", "u b d48c5976 5 # 247 - Bayside"])), 1_800 + 4_800);
+        assert_eq!((biz_bits(0), save_lines().len()), (3, 2));
+        // What is written now holds none: nothing more at the next load.
+        assert_eq!(restore(&save_lines()), 0);
+        assert_eq!(biz_bits(0), 3);
+        assert_eq!(restore(&[]), 0);
+    }
+
+    #[test]
     fn keys_rows_and_texts() {
         assert_eq!(row_of(key_of(Row::Biz(3, Some(1)))), Some(Row::Biz(3, Some(1))));
         assert_eq!(row_of(key_of(Row::Op(4, None))), Some(Row::Op(4, None)));
         assert_eq!(row_of(KEY_BASE | 3), None);
         assert!(!is_ours(KEY_BASE | 0x7f00 | 1) && !is_ours(0x5041_0001) && !is_ours(0xe3e0_0010));
-        // Each business and operation has a page row and three upgrades.
+        assert_eq!(row_of(key_of(Row::Biz(0, Some(2)))), None);
+        // Each business has a page row and two upgrades, each operation three.
         let sold = (0..OPS.len()).filter(|&i| crate::shopempire::listed(i)).count();
-        assert_eq!((sold, rows().len()), (3, (crate::business::BUSINESSES.len() + sold) * 4));
+        assert_eq!((sold, rows().len()), (3, crate::business::BUSINESSES.len() * 3 + sold * 4));
         // The operation pages are the empire's own rows.
         let empire: Vec<u32> = crate::shopempire::rows().iter().map(|e| e.key).collect();
         for i in 0..OPS.len() {

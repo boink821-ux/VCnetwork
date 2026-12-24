@@ -87,7 +87,6 @@ pub(crate) fn pitch(key: u32, group: usize, name: &str) -> Option<&'static str> 
         return match name {
             "Clear wanted level" => Some("A donation to the right people. Your record is tidied accordingly."),
             "Police look away" => Some("A period of quiet, arranged in advance."),
-            "Clear the road" => Some("The road is cleared for you, as it would be for any visiting dignitary."),
             _ => None,
         };
     }

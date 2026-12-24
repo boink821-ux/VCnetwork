@@ -81,7 +81,7 @@ pub(crate) const SECTIONS: &[(&str, &str)] = &[
     ("operations", "The operations of the drug empire. One supply makes one unit of product."),
     ("operation_upgrades", "The three upgrades on each operation's Upgrades page, and what they do."),
     ("empire", "Sales, raids, the police and the equipment, staff and security of the operations."),
-    ("bribes", "Phil T. Lucre, Esq., the lawyer under Underworld (bribes): Clear wanted level, Police look away and Clear the road."),
+    ("bribes", "Grifter & Grifts Law Firm under Underworld (bribes): Clear wanted level and Police look away."),
     ("merryweather", "Merryweather: the deposit for each unit, and what it costs a day, taken at midnight, in-game. One sent for a guard who was killed costs a tenth of the deposit."),
 
 ];
@@ -933,48 +933,33 @@ tunables! {
 
     UP_BUMP_1: "business_upgrades" "bump_and_grind_coffee_upgrade_1" 3_400 [0, MONEY] 0 "dollars" "Bump & Grind Coffee: Longer opening hours.";
     UP_BUMP_2: "business_upgrades" "bump_and_grind_coffee_upgrade_2" 4_050 [0, MONEY] 0 "dollars" "Bump & Grind Coffee: Pastry counter.";
-    UP_BUMP_SAFE: "business_upgrades" "bump_and_grind_coffee_night_safe" 1_800 [0, MONEY] 0 "dollars" "Bump & Grind Coffee: Night safe.";
     UP_WASH_1: "business_upgrades" "ron_car_wash_upgrade_1" 6_750 [0, MONEY] 0 "dollars" "RON Car Wash: Second wash bay.";
     UP_WASH_2: "business_upgrades" "ron_car_wash_upgrade_2" 8_100 [0, MONEY] 0 "dollars" "RON Car Wash: Detailing service.";
-    UP_WASH_SAFE: "business_upgrades" "ron_car_wash_night_safe" 3_600 [0, MONEY] 0 "dollars" "RON Car Wash: Night safe.";
     UP_RIVERBANK_1: "business_upgrades" "riverbank_waterside_bar_upgrade_1" 13_500 [0, MONEY] 0 "dollars" "Riverbank Waterside Bar: Terrace seating.";
     UP_RIVERBANK_2: "business_upgrades" "riverbank_waterside_bar_upgrade_2" 16_200 [0, MONEY] 0 "dollars" "Riverbank Waterside Bar: Happy hour.";
-    UP_RIVERBANK_SAFE: "business_upgrades" "riverbank_waterside_bar_night_safe" 7_200 [0, MONEY] 0 "dollars" "Riverbank Waterside Bar: Night safe.";
     UP_ANCHOR_1: "business_upgrades" "rusty_anchor_upgrade_1" 24_500 [0, MONEY] 0 "dollars" "The Rusty Anchor: Live music nights.";
     UP_ANCHOR_2: "business_upgrades" "rusty_anchor_upgrade_2" 29_000 [0, MONEY] 0 "dollars" "The Rusty Anchor: Seafood kitchen.";
-    UP_ANCHOR_SAFE: "business_upgrades" "rusty_anchor_night_safe" 13_000 [0, MONEY] 0 "dollars" "The Rusty Anchor: Night safe.";
     UP_CUSTOMS_1: "business_upgrades" "vice_auto_customs_upgrade_1" 41_000 [0, MONEY] 0 "dollars" "Vice Auto Customs: Second lift.";
     UP_CUSTOMS_2: "business_upgrades" "vice_auto_customs_upgrade_2" 49_500 [0, MONEY] 0 "dollars" "Vice Auto Customs: Paint booth.";
-    UP_CUSTOMS_SAFE: "business_upgrades" "vice_auto_customs_night_safe" 22_000 [0, MONEY] 0 "dollars" "Vice Auto Customs: Night safe.";
     UP_VAULT_1: "business_upgrades" "the_vault_upgrade_1" 62_000 [0, MONEY] 0 "dollars" "The Vault: Guest DJs.";
     UP_VAULT_2: "business_upgrades" "the_vault_upgrade_2" 74_000 [0, MONEY] 0 "dollars" "The Vault: VIP tables.";
-    UP_VAULT_SAFE: "business_upgrades" "the_vault_night_safe" 33_000 [0, MONEY] 0 "dollars" "The Vault: Night safe.";
     UP_CABARET_1: "business_upgrades" "delights_cabaret_upgrade_1" 74_000 [0, MONEY] 0 "dollars" "Delights Cabaret: Second stage.";
     UP_CABARET_2: "business_upgrades" "delights_cabaret_upgrade_2" 89_000 [0, MONEY] 0 "dollars" "Delights Cabaret: Champagne room.";
-    UP_CABARET_SAFE: "business_upgrades" "delights_cabaret_night_safe" 39_500 [0, MONEY] 0 "dollars" "Delights Cabaret: Night safe.";
     UP_DYNAMIX_1: "business_upgrades" "dynamix_fitness_upgrade_1" 29_250 [0, MONEY] 0 "dollars" "Dynamix Fitness: Group classes.";
     UP_DYNAMIX_2: "business_upgrades" "dynamix_fitness_upgrade_2" 35_100 [0, MONEY] 0 "dollars" "Dynamix Fitness: Personal training.";
-    UP_DYNAMIX_SAFE: "business_upgrades" "dynamix_fitness_night_safe" 15_600 [0, MONEY] 0 "dollars" "Dynamix Fitness: Night safe.";
     UP_BAYSIDE_1: "business_upgrades" "bayside_247_upgrade_1" 9_000 [0, MONEY] 0 "dollars" "247 - Bayside: Coffee refills.";
     UP_BAYSIDE_2: "business_upgrades" "bayside_247_upgrade_2" 10_800 [0, MONEY] 0 "dollars" "247 - Bayside: Lunch specials.";
-    UP_BAYSIDE_SAFE: "business_upgrades" "bayside_247_night_safe" 4_800 [0, MONEY] 0 "dollars" "247 - Bayside: Night safe.";
     UP_ELECTRIC_1: "business_upgrades" "electric_boulevard_upgrade_1" 21_000 [0, MONEY] 0 "dollars" "Electric Boulevard: Accessory bundles.";
     UP_ELECTRIC_2: "business_upgrades" "electric_boulevard_upgrade_2" 25_200 [0, MONEY] 0 "dollars" "Electric Boulevard: Repair contracts.";
-    UP_ELECTRIC_SAFE: "business_upgrades" "electric_boulevard_night_safe" 11_200 [0, MONEY] 0 "dollars" "Electric Boulevard: Night safe.";
     UP_EMPOWERED_1: "business_upgrades" "empowered_electronics_upgrade_1" 19_500 [0, MONEY] 0 "dollars" "Empowered Electronics: Trade-ins.";
     UP_EMPOWERED_2: "business_upgrades" "empowered_electronics_upgrade_2" 23_400 [0, MONEY] 0 "dollars" "Empowered Electronics: Home installation.";
-    UP_EMPOWERED_SAFE: "business_upgrades" "empowered_electronics_night_safe" 10_400 [0, MONEY] 0 "dollars" "Empowered Electronics: Night safe.";
     UP_LIQUOR_1: "business_upgrades" "liquor_store_nw_1st_upgrade_1" 10_500 [0, MONEY] 0 "dollars" "Liquor Store: Cold storage.";
     UP_LIQUOR_2: "business_upgrades" "liquor_store_nw_1st_upgrade_2" 12_600 [0, MONEY] 0 "dollars" "Liquor Store: Special orders.";
-    UP_LIQUOR_SAFE: "business_upgrades" "liquor_store_nw_1st_night_safe" 5_600 [0, MONEY] 0 "dollars" "Liquor Store: Night safe.";
     UP_PEEWEES_1: "business_upgrades" "peewees_belville_upgrade_1" 15_750 [0, MONEY] 0 "dollars" "Peewees - Belville: Breakfast specials.";
     UP_PEEWEES_2: "business_upgrades" "peewees_belville_upgrade_2" 18_900 [0, MONEY] 0 "dollars" "Peewees - Belville: Catering orders.";
-    UP_PEEWEES_SAFE: "business_upgrades" "peewees_belville_night_safe" 8_400 [0, MONEY] 0 "dollars" "Peewees - Belville: Night safe.";
     UP_SALON_1: "business_upgrades" "salon_belle_upgrade_1" 6_000 [0, MONEY] 0 "dollars" "Salon Belle: Hair care products.";
     UP_SALON_2: "business_upgrades" "salon_belle_upgrade_2" 7_200 [0, MONEY] 0 "dollars" "Salon Belle: Bridal packages.";
-    UP_SALON_SAFE: "business_upgrades" "salon_belle_night_safe" 3_200 [0, MONEY] 0 "dollars" "Salon Belle: Night safe.";
-    TAKINGS_RISE_PERCENT: "business_upgrades" "takings_rise_percent" 25 [0, 400] 0 "percent" "Each of a business's first two upgrades raises its takings by this share of the base takings.";
-    SAFE_WAIT_DAYS: "business_upgrades" "night_safe_wait_days" 4 [1, 30] 0 "in-game days" "The most days of takings a business with a night safe keeps (never fewer than takings_wait_days).";
+    TAKINGS_RISE_PERCENT: "business_upgrades" "takings_rise_percent" 25 [0, 400] 0 "percent" "Each of a business's two upgrades raises its takings by this share of the base takings.";
 
     OP_TRAILER_PRICE: "operations" "sunrise_trailer_price" 150_000 [0, MONEY] 0 "dollars" "Sunrise RV Park Trailer (pills).";
     OP_TRAILER_RATE: "operations" "sunrise_trailer_per_hour" 8.0 [0.1, 1000] 1 "units an in-game hour" "Pills it makes while it has supplies.";
@@ -1062,14 +1047,6 @@ tunables! {
     CLEAR_GRACE_SECONDS: "bribes" "clear_wanted_grace_seconds" 30 [0, 300] 0 "seconds" "After a clear, the police leave you alone this long to get away.";
     LOOK_PRICE: "bribes" "look_away_price" 25_000 [0, MONEY] 0 "dollars" "Police look away.";
     LOOK_MINUTES: "bribes" "look_away_minutes" 5 [1, 60] 0 "real minutes" "How long the police look away.";
-    ROAD_BASE: "bribes" "clear_road_base_price" 5_000 [0, MONEY] 0 "dollars" "Clear the road: the price before the distance.";
-    ROAD_PER_METRE: "bribes" "clear_road_price_per_metre" 10 [0, 100_000] 0 "dollars a metre" "Clear the road: the price for each metre to your marker (straight line).";
-    ROAD_ROUND: "bribes" "clear_road_round_to" 500 [1, 1_000_000] 0 "dollars" "Clear the road: the price is rounded to the nearest multiple of this.";
-    ROAD_MOST: "bribes" "clear_road_most_price" 60_000 [0, MONEY] 0 "dollars" "Clear the road: the highest price.";
-    ROAD_MIN_METRES: "bribes" "clear_road_min_metres" 100 [10, 10_000] 0 "metres" "Clear the road: how far away your marker must be at least.";
-    ROAD_TIME_SECONDS: "bribes" "clear_road_time_base_seconds" 60 [0, 600] 0 "seconds" "Clear the road: time you get before the distance.";
-    ROAD_TIME_SPEED: "bribes" "clear_road_time_metres_per_second" 10 [1, 50] 0 "metres a second" "Clear the road: you get one more second for each this many metres to your marker.";
-    ROAD_TIME_MOST: "bribes" "clear_road_time_most_minutes" 10 [1, 30] 0 "real minutes" "Clear the road: the most time you get.";
 
     MW_WATCH_FEE: "merryweather" "watchman_deposit" 1_000 [0, MONEY] 0 "dollars" "The deposit for a Watchman.";
     MW_WATCH_WAGE: "merryweather" "watchman_a_day" 600 [0, DAILY] 0 "dollars a day" "What a Watchman costs a day.";
@@ -1518,13 +1495,12 @@ mod tests {
 
     #[test]
     fn values_are_clamped_to_their_range() {
-        let r = parse("vice_seven_condo = -5\nsleep_hours = 99\nheat_stars = 0\nlook_away_price = 99999999999999999999999999\nclear_road_round_to = 0\n");
-        assert_eq!(r.faults.len(), 5, "{:?}", r.faults);
+        let r = parse("vice_seven_condo = -5\nsleep_hours = 99\nheat_stars = 0\nlook_away_price = 99999999999999999999999999\n");
+        assert_eq!(r.faults.len(), 4, "{:?}", r.faults);
         assert_eq!(r.values[K::HOME_VICE_SEVEN_CONDO as usize], 0.0);
         assert_eq!(r.values[K::SLEEP_HOURS as usize], 23.0);
         assert_eq!(r.values[K::HEAT_STARS as usize], 1.0);
         assert_eq!(r.values[K::LOOK_PRICE as usize], MONEY as f64);
-        assert_eq!(r.values[K::ROAD_ROUND as usize], 1.0);
         assert!(r.faults[0].starts_with("line 1: 'vice_seven_condo = -5' is below 0"), "{}", r.faults[0]);
         assert!(r.faults[1].contains("above 23"), "{}", r.faults[1]);
     }

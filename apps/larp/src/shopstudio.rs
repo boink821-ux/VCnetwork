@@ -209,8 +209,7 @@ pub(super) unsafe fn check_handoff(image: usize, me: [u64; 2], s: &mut Rooms, po
     let Some(check) = &mut s.handoff else { return };
     if !check.completed || check.reported { return; }
     let (name, clear) = match check.mode {
-        AfterRun::Road if world >= 224_000 => ("road", bribes::patrols_drained()
-            && super::dist(pos, [653.5, -640.5, 14.3]) < 18.),
+        AfterRun::Road if world >= 224_000 => ("road", super::dist(pos, [653.5, -640.5, 14.3]) < 18.),
         AfterRun::Ship if world >= 442_000 => ("ship", s.made > 0 && s.made == s.deleted
             && s.failed == 0 && s.refused == 0 && s.going.is_empty() && s.props.is_empty()
             && cruise::ashore_and_drained(pos)),

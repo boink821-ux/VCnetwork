@@ -8,7 +8,7 @@ pub enum AppIcon { Shillow, Market, Homes, Mine, Business, Underworld, Crew, Cas
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Network {
-    /// Empty: "VC Network", "Your cash".
+    /// Empty: "VC Network", "Your bank".
     pub title: String,
     pub label: String,
     pub cash: String,
@@ -205,7 +205,7 @@ pub(super) fn paint(c: &mut Canvas, n: &Network) {
         }
     }
     c.print(61., 32., 150., 20.5, 700, WHITE, if n.title.is_empty() { "VC Network" } else { &n.title }, 0);
-    c.print(304., 27., 90., 11.5, 600, SOFT, if n.label.is_empty() { "Your cash" } else { &n.label }, 2);
+    c.print(304., 27., 90., 11.5, 600, SOFT, if n.label.is_empty() { "Your bank" } else { &n.label }, 2);
     c.print(304., 41., 110., 15., 700, WHITE, &n.cash, 2);
     for (i, (icon, name)) in n.apps.iter().enumerate() {
         // (A fifth row: all of them lower.)

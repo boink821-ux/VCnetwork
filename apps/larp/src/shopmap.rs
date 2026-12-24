@@ -1,5 +1,5 @@
 //! PandaMart's native map markers. Properties stay on the map through a
-//! purchase. Their names change in place. Buyers follow the carried load
+//! purchase. Their names change in place. The buyer is always there
 //! and a marked parking bay follows the player's selection. Temporary
 //! pickup objectives track the booked vehicle without changing GPS.
 //!
@@ -172,6 +172,8 @@ impl Marker {
         match self.status {
             Status::Locked | Status::ForSale => Some(crate::shop::joaat(b"blip_modifier_pause_map_only")),
             Status::Destination if self.style() == OBJECTIVE_STYLE => None,
+            // (On the minimap from any distance: that is where he is to go.)
+            Status::Destination if crate::shopempire::is_buyer(self.pin.key) => None,
             Status::Owned | Status::Destination => Some(crate::shop::joaat(b"blip_modifier_short_range")),
         }
     }
@@ -814,11 +816,12 @@ mod tests {
         let businesses = crate::business::business_markers(&vec![false; crate::business::BUSINESSES.len()]);
         for (business, marker) in crate::business::BUSINESSES.iter().zip(&businesses) {
             assert_eq!(marker.pin.key, business.key);
-            assert_eq!(marker.pin.sprite, crate::business::SPRITE);
+            assert_eq!(marker.pin.sprite, crate::business::SALE_SPRITE);
             if let Some(door) = business.blip {
                 assert_eq!(marker.pin.at, door);
             }
         }
+        assert!(crate::business::business_markers(&vec![true; businesses.len()]).iter().all(|m| m.pin.sprite == crate::business::SPRITE));
         markers.extend(businesses);
         let empire = crate::shopempire::empire_markers(true, true, |i| i == 0);
         let buyers = crate::shopempire::SELL_POINTS.len();
@@ -826,6 +829,10 @@ mod tests {
         assert_eq!(empire[0].status, Status::Owned);
         assert_eq!(empire[1].status, Status::ForSale);
         let locked = crate::shopempire::empire_markers(false, false, |_| false);
+        // The buyer is on the map always: near only while there is nothing to deliver.
+        let (buyer, locked): (Vec<_>, Vec<_>) = locked.into_iter().partition(|m| crate::shopempire::is_buyer(m.pin.key));
+        assert_eq!(buyer.len(), buyers);
+        assert!(buyer.iter().all(|m| m.status == Status::Owned && m.visibility() == Some(0x5252_1b55)));
         assert_eq!(locked.len(), (0..crate::shopempire::OPS.len()).filter(|&i| crate::shopempire::listed(i)).count());
         assert!(locked.iter().all(|m| m.status == Status::Locked));
         assert!(locked[0].same_pin(&empire[0]));
@@ -847,7 +854,7 @@ mod tests {
         let businesses = crate::business::BUSINESSES.len();
         sites.push(airfield_marker(false));
         sites.extend(crate::business::business_markers(&vec![false; businesses]));
-        sites.extend(crate::shopempire::empire_markers(false, false, |_| false));
+        sites.extend(crate::shopempire::empire_markers(false, false, |_| false).into_iter().filter(|m| !crate::shopempire::is_buyer(m.pin.key)));
         let sites = catalog(sites);
         assert_eq!(sites.len(), home_count + businesses + (0..crate::shopempire::OPS.len()).filter(|&i| crate::shopempire::listed(i)).count() + 1);
         for m in sites {
@@ -863,12 +870,16 @@ mod tests {
     }
 
     #[test]
-    fn buyers_stay_nearby_even_with_a_long_range_marked_bay() {
+    fn buyers_show_from_any_distance_and_are_no_goals() {
         let alternatives = crate::shopempire::empire_markers(true, true, |_| true);
         assert!(alternatives.iter().all(|m| m.coordinate_args()[0] == 0xfa79_d23f));
         let bay = Want { key: crate::shoprooms::lot::LOT, at: [1., 2., 3.], sprite: 0x79b2_3f08, label: 0 };
         assert_eq!(Marker::new(bay, "Bay 4", Status::Destination).visibility(), None);
-        assert!(alternatives.iter().all(|m| m.visibility() == Some(0x5252_1b55)));
+        for m in &alternatives {
+            let near_only = !crate::shopempire::is_buyer(m.pin.key);
+            assert_eq!(m.visibility(), near_only.then_some(0x5252_1b55), "{:08x}", m.pin.key);
+        }
+        assert_eq!(alternatives.iter().filter(|m| m.visibility().is_none()).count(), crate::shopempire::SELL_POINTS.len());
         assert_eq!(Marker::new(bay, "Bay 4", Status::Destination).coordinate_args()[0], 0x1857_a152);
     }
 

@@ -434,36 +434,42 @@ pub fn banner_rows(width: u32, height: u32) -> (u32, u32) {
     (0, h)
 }
 
-// The "classifieds" look (the player's choice, 2026-12-21): a white page under
-// a yellow head, wide photos, bold prices; the chosen row a black card.
-const BACKGROUND: u32 = 0xffffff;
+// The "sunset" look (the player's choice, 2026-12-23): a deep purple page
+// with no head bar, small cards, pink into orange for what is chosen.
+/// The page from top to bottom ([`Canvas::sky`]).
+const SKY: [u32; 3] = [0x2b1553, 0x180f31, 0x0d0a1c];
 /// Behind the app's name under the title's dark grid.
 const STRIP: u32 = 0x0b0c0f;
-const SUN: u32 = 0xffcf24;
-/// Text, and the chosen row's card.
-const INK: u32 = 0x15181d;
-/// Text on the yellow that is not a name.
-const ON_SUN: u32 = 0x3d3515;
-/// Sales lines, labels.
-const SOFT: u32 = 0x3a4048;
-/// Second lines, the footer.
-const DIM: u32 = 0x5b626c;
-/// A second line on the black card.
-const ON_INK: u32 = 0xc9ced5;
-/// Buttons and chips not chosen, a photo's place.
-const GREY: u32 = 0xeef0f3;
-const LINE: u32 = 0xdfe2e6;
-/// "Yours", and a notice that went well.
+/// What is chosen, left to right.
+const GLOW: [u32; 2] = [0xff5d8f, 0xff9d5c];
+/// Text on the glow.
+const ON_GLOW: u32 = 0x2a0a18;
+const WHITE: u32 = 0xffffff;
+/// Prices.
+const PRICE: u32 = 0xffc58a;
+/// Sales lines.
+const SOFT: u32 = 0xddd5f0;
+/// Labels, second lines, the footer.
+const DIM: u32 = 0xb6a9d6;
+/// A list row's card, the chosen one's, and buttons and chips not chosen.
+const CARD: u32 = 0x281b4a;
+const CARD_ON: u32 = 0x40296a;
+const TILE: u32 = 0x35275c;
+const LINE: u32 = 0x3b2f5c;
+/// "Yours".
+const MINE: u32 = 0x9fe8ff;
+/// A notice that went well, and one that did not.
 const GREEN: u32 = 0x1b6e3c;
 const RED: u32 = 0xb3261e;
 const SANS: &str = "Segoe UI";
 /// The page's side margin, the header's lines (units).
 const MARGIN: f32 = 14.0;
-const HEAD_Y: f32 = 11.0;
-const TITLE_Y: f32 = 29.0;
-const TITLE_SIZE: f32 = 23.0;
-const KICK_Y: f32 = 60.0;
-const HEAD_H: f32 = 84.0;
+const HEAD_Y: f32 = 9.0;
+const TITLE_Y: f32 = 26.0;
+const TITLE_SIZE: f32 = 22.0;
+const HEAD_H: f32 = 60.0;
+/// The photo of one thing, from the top of the screen.
+const HERO_H: f32 = 212.0;
 /// The panda mark before the first page's title: its centre and radius (units).
 const MARK: (f32, f32, f32) = (MARGIN + 13.0, TITLE_Y + 16.5, 12.0);
 
@@ -554,6 +560,15 @@ struct Canvas {
     clip: (i32, i32),
 }
 
+/// `a` going over into `b`, by `t` (0..1).
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let part = |shift: u32| {
+        let (a, b) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        ((a + (b - a) * t.clamp(0.0, 1.0)).round() as u32) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
 impl Canvas {
     fn new(width: u32, height: u32) -> Canvas {
         let (w, h) = (width.max(1) as i32, height.max(1) as i32);
@@ -619,6 +634,37 @@ impl Canvas {
                 let cy = fy.clamp(y0 as f32 + r, y1 as f32 - r);
                 let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
                 self.blend(x, y, rgb, r - d + 0.5);
+            }
+        }
+    }
+
+    /// The page's colour at row `y`.
+    fn sky(&self, y: i32) -> u32 {
+        let t = (y as f32 / self.h as f32).clamp(0.0, 1.0);
+        if t < 0.45 { mix(SKY[0], SKY[1], t / 0.45) } else { mix(SKY[1], SKY[2], (t - 0.45) / 0.55) }
+    }
+
+    /// Rows `y0`..`y1` of the page's own colour.
+    fn paint_sky(&mut self, y0: i32, y1: i32) {
+        for y in y0.max(0)..y1.min(self.h) {
+            let rgb = self.sky(y);
+            for x in 0..self.w {
+                self.blend(x, y, rgb, 1.0);
+            }
+        }
+    }
+
+    /// A rounded box in the glow, pink at its left into orange at its right.
+    fn glow(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, r: f32) {
+        let r = r.min((x1 - x0) as f32 / 2.0).min((y1 - y0) as f32 / 2.0).max(0.0);
+        for x in x0.max(0)..x1.min(self.w) {
+            let rgb = mix(GLOW[0], GLOW[1], (x - x0) as f32 / (x1 - x0).max(1) as f32);
+            for y in y0.max(0)..y1.min(self.h) {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let cx = fx.clamp(x0 as f32 + r, x1 as f32 - r);
+                let cy = fy.clamp(y0 as f32 + r, y1 as f32 - r);
+                let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                self.blend(x, y, rgb, if r < 1.0 { 1.0 } else { r - d + 0.5 });
             }
         }
     }
@@ -795,54 +841,32 @@ impl Canvas {
         if page.banner {
             let (y0, y1) = banner_rows(w as u32, h as u32);
             let (y0, y1) = (y0 as i32, y1 as i32);
-            self.round_rect(0, y0, w, y1, 0.0, BACKGROUND);
+            self.paint_sky(y0, y1);
             let margin = self.px(12.0);
             if let Some(row) = page.rows.first() {
                 self.row(row, false, margin, y0 + self.px(8.0), w - margin, y1 - self.px(8.0));
             }
             return;
         }
-        self.round_rect(0, 0, w, h, 0.0, BACKGROUND);
+        self.paint_sky(0, h);
         let margin = self.px(MARGIN);
-        // The yellow head: where Back goes, the name, a line under it; the
-        // cash on the right.
-        self.round_rect(0, 0, w, self.px(HEAD_H), 0.0, SUN);
-        let mut free = w - margin;
-        if let Some(m) = &page.money {
-            let font = self.font(17.0, 700, SANS);
-            let mw = self.measure(&font, m);
-            self.text(w - margin, self.px(HEAD_Y + 3.0), 12.0, 400, SANS, ON_SUN, &larp_i18n::tr("Your cash"), self.px(90.0), 2);
-            self.text(w - margin, self.px(TITLE_Y + 3.0), 17.0, 700, SANS, INK, m, mw + 4, 2);
-            free -= mw + self.px(12.0);
-        }
-        if page.back {
-            let back = match &page.back_to {
-                Some(to) => format!("\u{2039}  {to}"),
-                None => "\u{2039}".to_owned(),
-            };
-            self.text(margin, self.px(HEAD_Y), 13.5, 400, SANS, ON_SUN, &back, w - margin - self.px(110.0), 0);
-        }
-        if let Some(k) = &page.kicker {
-            self.text(margin, self.px(KICK_Y), 13.0, 400, SANS, ON_SUN, k, w - 2 * margin, 0);
-        }
-        let title_x = if page.title_mark { self.px(MARK.0 + MARK.2 + 8.0) } else { margin };
-        // (A long name gets smaller, to 60 %, before it is cut.)
-        self.shrink = 0.6;
-        self.text(title_x, self.px(TITLE_Y), TITLE_SIZE, 700, SANS, INK, &page.title, free - title_x, 0);
-        self.shrink = 0.78;
         let y = self.px(HEAD_H);
         // Under the title the page scrolls as one: the photo (or the line
         // saying there is none), the rows and the inside photo. It moves so
         // the chosen row is in view with a little of the next one; what goes
         // on past an edge fades there. (Run 1091: whole rows skipped hid a
         // long text and the rows under the chosen button with no sign.)
+        // One thing's own page: its photo from the very top, the header over it
+        // (until the page scrolls: then the header has its bar as elsewhere).
         let top = y;
         // (A clear gap over the footer: run 1092, a faded row ran into it.)
         let bottom = h - self.px(if page.footer.is_some() { 38.0 } else { 8.0 });
         let room = bottom - top;
         let ph = (w as f32 * 0.5625) as i32;
-        let photo = page.picture.as_ref().filter(|p| scaled(p, w as u32, ph as u32).is_some());
-        let lead = if photo.is_some() || page.no_picture.is_some() { ph + self.px(6.0) } else { self.px(6.0) };
+        let hero = self.px(HERO_H);
+        let photo = page.picture.as_ref().filter(|p| scaled(p, w as u32, hero as u32).is_some());
+        let big = photo.is_some() || page.no_picture.is_some();
+        let lead = if big { hero - top + self.px(6.0) } else { self.px(4.0) };
         self.indent = page.rows.iter().any(|r| r.kind == RowKind::Item && (r.thumb.is_some() || r.face.is_some()));
         self.small = page.rows.iter().any(|r| r.more);
         let heights: Vec<i32> = page.rows.iter().map(|r| self.row_height(r, w - 2 * margin)).collect();
@@ -875,17 +899,43 @@ impl Canvas {
                 }
             }
         }
-        self.clip = (top, bottom);
         let mut y = top - off;
-        if let Some(path) = photo {
-            self.round_rect(0, y, w, y + ph, 0.0, GREY);
-            self.picture(path, 0, y, w, y + ph, 0.0);
-        } else if let Some(none) = &page.no_picture {
-            // The photo's place, plain, saying there is none (the page keeps
-            // its siblings' shape).
-            self.round_rect(0, y, w, y + ph, 0.0, GREY);
-            self.text(w / 2, y + ph / 2 - self.px(10.0), 14.0, 400, SANS, DIM, none, w - 2 * margin, 1);
+        if big {
+            self.clip = (0, bottom);
+            let from = y - top;
+            match photo {
+                Some(path) => { self.picture(path, 0, from, w, from + hero, 0.0); }
+                None => {
+                    // The photo's place, plain, saying there is none.
+                    self.round_rect(0, from, w, from + hero, 0.0, CARD);
+                    if let Some(none) = &page.no_picture {
+                        self.text(w / 2, from + hero / 2 - self.px(10.0), 14.0, 400, SANS, DIM, none, w - 2 * margin, 1);
+                    }
+                }
+            }
+            // Darker under the header, and into the page at its foot.
+            let (above, foot) = (self.px(70.0), self.px(92.0));
+            for k in 0..above {
+                for x in 0..w {
+                    self.blend(x, from + k, SKY[2], 0.72 * (1.0 - k as f32 / above as f32));
+                }
+            }
+            for k in 0..foot {
+                let at = from + hero - foot + k;
+                let (rgb, cover) = (self.sky(at), ((k + 1) as f32 / foot as f32).powf(0.8));
+                for x in 0..w {
+                    self.blend(x, at, rgb, cover);
+                }
+            }
+            if off == 0 {
+                self.shrink = 0.6;
+                self.text(margin, from + hero - self.px(40.0), 27.0, 700, SANS, WHITE, &page.title, w - 2 * margin, 0);
+                self.shrink = 0.78;
+            }
+            self.clip = (0, h);
         }
+        self.header(page, margin, big && off == 0);
+        self.clip = (top, bottom);
         y += lead;
         for (i, row) in page.rows.iter().enumerate() {
             let rh = heights[i];
@@ -901,7 +951,7 @@ impl Canvas {
                 let inside = larp_i18n::tr("Inside");
                 let font = self.font(12.5, 600, SANS);
                 let tw = self.measure(&font, &inside);
-                self.round_rect(margin, y0 + self.px(8.0), margin + tw + self.px(16.0), y0 + self.px(29.0), self.px(6.0) as f32, INK);
+                self.round_rect(margin, y0 + self.px(8.0), margin + tw + self.px(16.0), y0 + self.px(29.0), self.px(6.0) as f32, CARD);
                 self.text(margin + self.px(8.0), y0 + self.px(9.0), 12.5, 600, SANS, 0xffffff, &inside, w / 2, 0);
             }
         }
@@ -909,15 +959,17 @@ impl Canvas {
         let fade = self.px(20.0).max(1);
         if off > 0 {
             for k in 0..fade {
+                let rgb = self.sky(top + k);
                 for x in 0..w {
-                    self.blend(x, top + k, BACKGROUND, 1.0 - k as f32 / fade as f32);
+                    self.blend(x, top + k, rgb, 1.0 - k as f32 / fade as f32);
                 }
             }
         }
         if top - off + content > bottom {
             for k in 0..fade {
+                let rgb = self.sky(bottom - 1 - k);
                 for x in 0..w {
-                    self.blend(x, bottom - 1 - k, BACKGROUND, 1.0 - k as f32 / fade as f32);
+                    self.blend(x, bottom - 1 - k, rgb, 1.0 - k as f32 / fade as f32);
                 }
             }
         }
@@ -933,11 +985,58 @@ impl Canvas {
             let lines = self.wrap_px(notice, x1 - x0 - self.px(28.0), SANS, 14.0);
             let nh = self.px(20.0 + 19.0 * lines.len().min(4) as f32);
             let y0 = self.px(HEAD_H + 7.0);
-            self.round_rect(x0 - 2, y0 - 2, x1 + 2, y0 + nh + 2, self.px(12.0) as f32, BACKGROUND);
+            self.round_rect(x0 - 2, y0 - 2, x1 + 2, y0 + nh + 2, self.px(12.0) as f32, SKY[2]);
             self.round_rect(x0, y0, x1, y0 + nh, self.px(11.0) as f32, if page.notice_refused { RED } else { GREEN });
             for (n, line) in lines.iter().take(4).enumerate() {
                 self.text(x0 + self.px(14.0), y0 + self.px(9.0 + 19.0 * n as f32), 14.0, 600, SANS, 0xffffff, line, x1 - x0 - self.px(28.0), 0);
             }
+        }
+    }
+
+    /// The first lines: where Back goes and the line about the page, the
+    /// title, the bank's balance on the right. `bare`: over a photo, which
+    /// has the title at its foot.
+    fn header(&mut self, page: &Page, margin: i32, bare: bool) {
+        let w = self.w;
+        if !bare {
+            self.paint_sky(0, self.px(HEAD_H));
+        }
+        let small = if bare { WHITE } else { DIM };
+        let mut free = w - margin;
+        let mut first = w - margin;
+        if let Some(m) = &page.money {
+            let font = self.font(17.0, 700, SANS);
+            let mw = self.measure(&font, m);
+            let label = larp_i18n::tr("Your bank");
+            let font = self.font(12.0, 400, SANS);
+            first -= self.measure(&font, &label) + self.px(12.0);
+            self.text(w - margin, self.px(HEAD_Y + 1.0), 12.0, 400, SANS, small, &label, self.px(90.0), 2);
+            self.text(w - margin, self.px(TITLE_Y + 3.0), 17.0, 700, SANS, WHITE, m, mw + 4, 2);
+            free -= mw + self.px(12.0);
+        }
+        let mut line = String::new();
+        if page.back {
+            line.push('\u{2039}');
+            if let Some(to) = &page.back_to {
+                line.push_str("  ");
+                line.push_str(to);
+            }
+        }
+        if let Some(k) = &page.kicker {
+            if !line.is_empty() {
+                line.push_str("  \u{b7}  ");
+            }
+            // (Not the same name twice: "Cars . Listing 3 of 84 . Cars".)
+            let tail = page.back_to.as_ref().map(|to| format!(" \u{b7} {to}")).unwrap_or_default();
+            line.push_str(k.strip_suffix(tail.as_str()).unwrap_or(k));
+        }
+        self.text(margin, self.px(HEAD_Y), 13.0, 400, SANS, small, &line, first - margin, 0);
+        if !bare {
+            let title_x = if page.title_mark { self.px(MARK.0 + MARK.2 + 8.0) } else { margin };
+            // (A long name gets smaller, to 60 %, before it is cut.)
+            self.shrink = 0.6;
+            self.text(title_x, self.px(TITLE_Y), TITLE_SIZE, 700, SANS, WHITE, &page.title, free - title_x, 0);
+            self.shrink = 0.78;
         }
     }
 
@@ -948,7 +1047,7 @@ impl Canvas {
     fn row_height(&self, row: &Row, width: i32) -> i32 {
         match row.kind {
             RowKind::Header => self.px(26.0),
-            RowKind::Chips => self.px(46.0),
+            RowKind::Chips => self.px(42.0),
             RowKind::Note => {
                 let aside = if row.face.is_some() { self.px(FACE + 12.0) } else { 0 };
                 let lines = self.wrap_px(row.detail.as_deref().unwrap_or(""), width - aside, SANS, 14.5).len().max(1) as f32;
@@ -962,9 +1061,9 @@ impl Canvas {
             RowKind::Button => self.px(54.0),
             RowKind::Bar => self.px(46.0),
             RowKind::State => self.px(38.0),
-            RowKind::Item if row.thumb.is_some() && !self.small => self.px(82.0),
-            RowKind::Item if row.thumb.is_some() || row.detail.is_some() || self.small => self.px(58.0),
-            RowKind::Item => self.px(46.0),
+            RowKind::Item if row.thumb.is_some() && !self.small => self.px(58.0),
+            RowKind::Item if row.thumb.is_some() || row.detail.is_some() || self.small => self.px(52.0),
+            RowKind::Item => self.px(44.0),
         }
     }
 
@@ -983,18 +1082,19 @@ impl Canvas {
                 return;
             }
             RowKind::Chips => {
-                let (cy0, cy1) = (y0 + self.px(8.0), y1 - self.px(8.0));
+                let (cy0, cy1) = (y0 + self.px(6.0), y1 - self.px(6.0));
                 let mut x = x0;
                 for (i, name) in row.label.split('\n').enumerate() {
                     let font = self.font(13.5, 600, SANS);
                     let cw = self.measure(&font, name) + self.px(20.0);
                     let on = i == row.fill as usize;
                     if on && chosen {
-                        let g = self.px(3.0);
-                        self.round_rect(x - g, cy0 - g, x + cw + g, cy1 + g, self.px(11.0) as f32, SUN);
+                        let g = self.px(2.0);
+                        self.round_rect(x - g, cy0 - g, x + cw + g, cy1 + g, self.px(18.0) as f32, WHITE);
                     }
-                    self.round_rect(x, cy0, x + cw, cy1, self.px(8.0) as f32, if on { INK } else { GREY });
-                    self.text(x + cw / 2, cy0 + self.px(5.5), 13.5, 600, SANS, if on { 0xffffff } else { INK }, name, cw, 1);
+                    let r = self.px(15.0) as f32;
+                    if on { self.glow(x, cy0, x + cw, cy1, r) } else { self.round_rect(x, cy0, x + cw, cy1, r, TILE) }
+                    self.text(x + cw / 2, cy0 + self.px(5.5), 13.5, 600, SANS, if on { ON_GLOW } else { WHITE }, name, cw, 1);
                     x += cw + self.px(7.0);
                 }
                 return;
@@ -1003,7 +1103,7 @@ impl Canvas {
                 let bar = row.kind == RowKind::Bar;
                 let ty = y0 + self.px(6.0);
                 let right = match &row.value {
-                    Some(v) => self.value_right(x1, ty, 14.5, 600, INK, v),
+                    Some(v) => self.value_right(x1, ty, 14.5, 600, WHITE, v),
                     None => x1,
                 };
                 self.text(x0, ty, 14.5, 400, SANS, DIM, &row.label, (right - x0).max(self.px(40.0)), 0);
@@ -1012,7 +1112,7 @@ impl Canvas {
                     self.round_rect(x0, by0, x1, by1, self.px(3.5) as f32, LINE);
                     let fx = x0 + ((x1 - x0) as f32 * row.fill.clamp(0.0, 1.0)).round() as i32;
                     if fx > x0 {
-                        self.round_rect(x0, by0, fx.max(x0 + self.px(7.0)), by1, self.px(3.5) as f32, INK);
+                        self.glow(x0, by0, fx.max(x0 + self.px(7.0)), by1, self.px(3.5) as f32);
                     }
                 } else {
                     self.hairline(x0, x1, y1 - self.px(5.0));
@@ -1040,18 +1140,19 @@ impl Canvas {
                 return;
             }
             RowKind::Button => {
-                // An action: a grey card; the chosen one black in a yellow ring.
+                // An action: a card; the chosen one in the glow (one that does
+                // nothing now only gets its edge).
                 let (bx0, by0, bx1, by1) = (x0, y0 + self.px(5.0), x1, y1 - self.px(5.0));
-                let r = self.px(11.0) as f32;
-                let (fg, sub, price) = if chosen {
-                    let g = self.px(3.5);
-                    self.round_rect(bx0 - g, by0 - g, bx1 + g, by1 + g, r + g as f32, SUN);
-                    self.round_rect(bx0, by0, bx1, by1, r, INK);
-                    (0xffffff, ON_INK, SUN)
-                } else {
-                    self.round_rect(bx0, by0, bx1, by1, r, GREY);
-                    (if row.disabled { DIM } else { INK }, DIM, INK)
-                };
+                let r = self.px(13.0) as f32;
+                if chosen {
+                    self.glow(bx0, by0, bx1, by1, r);
+                }
+                let lit = chosen && !row.disabled;
+                if !lit {
+                    let g = if chosen { self.px(2.0) } else { 0 };
+                    self.round_rect(bx0 + g, by0 + g, bx1 - g, by1 - g, r - g as f32, TILE);
+                }
+                let (fg, sub, price) = if lit { (ON_GLOW, ON_GLOW, ON_GLOW) } else { (if row.disabled { DIM } else { WHITE }, DIM, PRICE) };
                 let pad = self.px(14.0);
                 let ty = if row.detail.is_some() { by0 + self.px(7.0) } else { (by0 + by1) / 2 - self.px(12.0) };
                 let right = match &row.value {
@@ -1070,67 +1171,72 @@ impl Canvas {
             }
             RowKind::Item => {}
         }
-        // A list row: a wide photo, the name, and under it the price (or at
-        // the right, for a row without one). The chosen row is a black card.
-        let pad = self.px(6.0);
+        // A list row: a small card with its photo at the left, the name, and
+        // under it the price (or at the right, for a row without a photo or
+        // with a third line). The chosen one has a glowing edge.
+        let (cx0, cy0, cx1, cy1) = (x0 - self.px(4.0), y0 + self.px(2.0), x1 + self.px(4.0), y1 - self.px(2.0));
+        let r = self.px(12.0) as f32;
         if chosen {
-            self.round_rect(x0 - pad, y0 + self.px(1.0), x1 + pad, y1 - self.px(1.0), self.px(12.0) as f32, INK);
+            self.glow(cx0, cy0, cx1, cy1, r);
+            let g = self.px(2.0);
+            self.round_rect(cx0 + g, cy0 + g, cx1 - g, cy1 - g, r - g as f32, CARD_ON);
+        } else {
+            self.round_rect(cx0, cy0, cx1, cy1, r, CARD);
         }
-        let (name, sub, price) = if chosen { (0xffffff, ON_INK, SUN) } else { (if row.disabled { DIM } else { INK }, DIM, INK) };
-        let mut tx = x0;
-        let ph = y1 - y0 - 2 * self.px(7.0);
+        let (name, sub, price) = (if row.disabled && !chosen { DIM } else { WHITE }, if chosen { SOFT } else { DIM }, PRICE);
+        let x1 = x1 - self.px(8.0);
+        let mut tx = x0 + self.px(1.0);
+        let ph = y1 - y0 - 2 * self.px(6.0);
         let pw = ph * 5 / 3;
         if let Some(path) = &row.thumb {
-            let (py, r) = (y0 + self.px(7.0), self.px(7.0) as f32);
-            self.round_rect(tx, py, tx + pw, py + ph, r, GREY);
+            let (py, r) = (y0 + self.px(6.0), self.px(8.0) as f32);
+            self.round_rect(tx, py, tx + pw, py + ph, r, TILE);
             self.picture(path, tx, py, tx + pw, py + ph, r);
             tx += pw + self.px(11.0);
         } else if let Some(p) = row.face.and_then(network::picture) {
             let u = self.u;
-            self.icon(p, (tx + (pw - ph) / 2) as f32 / u, (y0 + self.px(7.0)) as f32 / u, ph as f32 / u);
+            self.icon(p, (tx + (pw - ph) / 2) as f32 / u, (y0 + self.px(6.0)) as f32 / u, ph as f32 / u);
             tx += pw + self.px(11.0);
         } else if self.indent && row.more {
             // No photo: a plain tile with a mark or the name's first letter.
-            let py = y0 + self.px(7.0);
-            self.round_rect(tx, py, tx + pw, py + ph, self.px(7.0) as f32, if chosen { 0x2c313a } else { GREY });
+            let py = y0 + self.px(6.0);
+            self.round_rect(tx, py, tx + pw, py + ph, self.px(8.0) as f32, TILE);
             let mark = row.icon.or_else(|| row.label.chars().next()).map_or(String::new(), String::from);
             self.text(tx + pw / 2, py + ph / 2 - self.px(14.0), 20.0, 700, SANS, sub, &mark, pw, 1);
             tx += pw + self.px(11.0);
+        } else {
+            tx += self.px(8.0);
         }
-        let wide = row.thumb.is_some() && !self.small;
+        let wide = row.thumb.is_some() && !self.small && !(row.detail.is_some() && (row.value.is_some() || row.tag.is_some()));
         let max = (x1 - tx).max(self.px(40.0));
         self.shrink = 0.66;
         if wide {
-            // Name, price, second line: centred on the photo's height.
-            let three = row.detail.is_some() && (row.value.is_some() || row.tag.is_some());
-            let mut ty = (y0 + y1) / 2 - self.px(if three { 31.0 } else { 23.0 });
-            self.text(tx, ty, 16.0, 600, SANS, name, &row.label, max, 0);
-            ty += self.px(20.0);
+            // Two lines, centred on the photo's height.
+            let ty = (y0 + y1) / 2 - self.px(21.0);
+            self.text(tx, ty, 15.5, 600, SANS, name, &row.label, max, 0);
+            let ty = ty + self.px(20.0);
             if let Some(v) = &row.value {
-                self.text(tx, ty, 18.0, 700, SANS, price, v, max, 0);
-                ty += self.px(22.0);
+                self.text(tx, ty, 16.0, 700, SANS, price, v, max, 0);
             } else if let Some(tag) = &row.tag {
-                self.text(tx, ty + self.px(1.0), 15.0, 600, SANS, if chosen { SUN } else { GREEN }, tag, max, 0);
-                ty += self.px(22.0);
-            }
-            if let Some(d) = &row.detail {
+                self.text(tx, ty, 15.0, 600, SANS, MINE, tag, max, 0);
+            } else if let Some(d) = &row.detail {
                 self.text(tx, ty, 13.0, 400, SANS, sub, d, max, 0);
             }
             self.shrink = 0.78;
             return;
         }
-        let ty = if row.detail.is_some() { y0 + self.px(8.0) } else { (y0 + y1) / 2 - self.px(12.0) };
+        let ty = if row.detail.is_some() { (y0 + y1) / 2 - self.px(21.0) } else { (y0 + y1) / 2 - self.px(12.0) };
         let mut right = x1;
         if let Some(value) = &row.value {
-            right = self.value_right(x1, ty + self.px(1.5), 15.0, 600, if chosen { SUN } else { DIM }, value);
+            right = self.value_right(x1, ty + self.px(1.5), 15.0, 600, if row.more { DIM } else { PRICE }, value);
         }
         if let Some(tag) = &row.tag {
-            right = self.value_right(right, ty + self.px(1.5), 14.0, 600, if chosen { SUN } else { GREEN }, tag);
+            right = self.value_right(right, ty + self.px(1.5), 14.0, 600, MINE, tag);
         }
-        self.text(tx, ty, 17.0, 600, SANS, name, &row.label, (right - tx).max(self.px(40.0)), 0);
+        self.text(tx, ty, 16.0, 600, SANS, name, &row.label, (right - tx).max(self.px(40.0)), 0);
         self.shrink = 0.78;
         if let Some(detail) = &row.detail {
-            self.text(tx, y0 + self.px(32.0), 13.0, 400, SANS, sub, detail, max, 0);
+            self.text(tx, (y0 + y1) / 2 + self.px(1.0), 13.0, 400, SANS, sub, detail, max, 0);
         }
     }
 
@@ -1149,7 +1255,7 @@ mod tests {
     use super::*;
 
     /// Writes RGBA pixels as an RGB PNG (for looking at a page by eye).
-    fn write_png(path: &std::path::Path, w: u32, h: u32, px: &[[u8; 4]]) {
+    pub(super) fn write_png(path: &std::path::Path, w: u32, h: u32, px: &[[u8; 4]]) {
         std::fs::write(path, super::super::png::encode(w, h, px, false)).unwrap();
     }
 
@@ -1317,8 +1423,8 @@ mod tests {
             title: s("Weather"), label: s("Right now"), cash: s("Sunny"), apps: [(WxNormal, "Normal"), (WxSunny, "Sunny"), (WxClear, "Clear"), (WxCloudy, "Cloudy"), (WxOvercast, "Overcast"), (WxFoggy, "Fog"), (WxRain, "Rain"), (WxStorm, "Storm"), (WxHurricane, "Hurricane"), (WxDynamic, "Dynamic"), (WxHaarp, "HAARP")].map(|(i, n)| (i, n.into())).into(), chosen: 10,
             card: [s("HAARP"), s("$5,000,000"), s("Government surplus. Controls the weather")], change: None, hints: [s("A  Buy it"), s("B  Back")], notice: None, ..Network::default()
         }), ..Page::default() });
-        show("lawyer", Page { title: s("Phil T. Lucre, Esq."), back: true, back_to: Some(s("Underworld")), money: Some(s("$80,255")), rows: vec![Row { value: Some(s("$5,000")), ..Row::item(None, "Clear wanted level") }, Row { value: Some(s("$25,000")), ..Row::item(None, "Police look away") }, Row { face: Some(Lawyer), detail: Some(s("Attorney at law, mostly around it. Phil arranges things with the police, paid by the job. Some prices depend on your wanted level or the distance to your map marker.")), ..Row::of(RowKind::Note, None, "") }], chosen: Some(0), ..Page::default() });
-        show("underworld", Page { title: s("Underworld"), back: true, rows: vec![Row { value: Some(s("9")), more: true, ..Row::item(None, "Empire") }, Row { value: Some(s("3")), more: true, face: Some(Lawyer), ..Row::item(None, "Phil T. Lucre, Esq.") }], chosen: Some(1), ..Page::default() });
+        show("lawyer", Page { title: s("Grifter & Grifts"), back: true, back_to: Some(s("Underworld")), money: Some(s("$80,255")), rows: vec![Row { value: Some(s("$5,000")), ..Row::item(None, "Clear wanted level") }, Row { value: Some(s("$25,000")), ..Row::item(None, "Police look away") }, Row { face: Some(Lawyer), detail: Some(s("Grifter & Grifts Law Firm. They know the law, and which cops don't care for it. Paid by the job. The price goes up with every star.")), ..Row::of(RowKind::Note, None, "") }], chosen: Some(0), ..Page::default() });
+        show("underworld", Page { title: s("Underworld"), back: true, rows: vec![Row { value: Some(s("9")), more: true, ..Row::item(None, "Empire") }, Row { value: Some(s("3")), more: true, face: Some(Lawyer), ..Row::item(None, "Grifter & Grifts") }], chosen: Some(1), ..Page::default() });
         show("home", Page { network: Some(Network {
             cash: s("$80,255"), apps: apps.map(|(i, n)| (i, n.into())).into(), chosen: 0, card: [s("Shillow"), s("$181,300"), s("Buy property, rent it, sell it")],
             change: Some((s("+11.2%"), true)), hints: [s("A  Open"), s("B  Close")], notice: None, ..Network::default()
@@ -1453,7 +1559,7 @@ mod tests {
         let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) else { return };
         let pic = std::env::var_os("LARP_SHOP_PICTURES").map(std::path::PathBuf::from).unwrap_or_default();
         let photo = |n: &str| Some(pic.join(format!("{n}.png")));
-        let kinds = [("Cars", 84, "vehicles/893f984b"), ("Motorcycles & bicycles", 16, "vehicles/0e4b5625"), ("Trucks, vans & service", 31, "vehicles/f6e35ff6"), ("Boats", 14, "vehicles/090e2137"), ("Homes", 1, "buildings/3bbf01dd"), ("Garages", 21, "buildings/ea17bc53"), ("Businesses", 22, "buildings/d72e7e9f"), ("Bribes", 3, ""), ("Bodyguards", 3, "guards/42470001"), ("Predators", 7, "pets/5054ff2a")];
+        let kinds = [("Cars", 84, "vehicles/893f984b"), ("Motorcycles & bicycles", 16, "vehicles/0e4b5625"), ("Trucks, vans & service", 31, "vehicles/f6e35ff6"), ("Boats", 14, "vehicles/090e2137"), ("Homes", 1, "buildings/3bbf01dd"), ("Garages", 21, "buildings/ea17bc53"), ("Businesses", 22, "buildings/d72e7e9f"), ("Bribes", 3, ""), ("Bodyguards", 3, "guards/42470001")];
         let mut rows: Vec<Row> = kinds.iter().map(|(n, c, p)| Row { value: Some(c.to_string()), more: true, thumb: photo(p).filter(|_| !p.is_empty()), ..Row::item(None, *n) }).collect();
         rows.push(Row { value: Some("Game's price".into()), more: true, ..Row::item(Some('$'), "Price") });
         let base = Page { back: true, money: Some("$1,025,114".into()), ..Page::default() };
@@ -1473,7 +1579,7 @@ mod tests {
             title: "Dominator".into(), back_to: Some("Cars".into()), kicker: Some("Listing 23 of 84 \u{b7} Cars".into()), footer: Some("A  Choose     B  Back".into()), chosen: Some(2), picture: photo("vehicles/893f984b"),
             rows: vec![
                 Row { detail: Some("Popular muscle car with an imposing profile. Parked in a free spot of a garage you own, and in My Vehicles at once.".into()), ..Row::of(RowKind::Note, None, "") },
-                Row { value: Some("$987,114".into()), ..Row::of(RowKind::State, None, "Cash after") },
+                Row { value: Some("$987,114".into()), ..Row::of(RowKind::State, None, "Bank after") },
                 Row { value: Some("$38,000".into()), ..Row::of(RowKind::Button, None, "Buy") },
             ],
             ..base.clone()
@@ -1501,7 +1607,7 @@ mod tests {
         let shop = Page {
             title: "Peewees - Belville".into(), back_to: Some("Businesses".into()), kicker: Some("Listing 14 of 22 \u{b7} Businesses".into()), footer: Some("A  Choose     B  Back".into()), chosen: Some(4), picture: photo("buildings/d72e7e9f"),
             rows: vec![
-                Row { detail: Some("A diner partnership. Hold Y at its door to collect the takings.".into()), ..Row::of(RowKind::Note, None, "") },
+                Row { detail: Some("A diner partnership. Its takings go straight into your bank.".into()), ..Row::of(RowKind::Note, None, "") },
                 Row { value: Some("$8,400".into()), ..Row::of(RowKind::State, None, "Ready to collect") },
                 Row { value: Some("12/40".into()), fill: 0.3, ..Row::of(RowKind::Bar, None, "Supplies") },
                 Row::of(RowKind::Button, None, "Show on the map"),

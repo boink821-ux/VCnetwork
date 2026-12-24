@@ -290,9 +290,18 @@ pub(crate) unsafe fn fades(image: usize, now: u64) {
     }
 }
 
-/// The Wait app: until which hour, since when, and whether the clock was
-/// moved. Only time passes: no health, no rest (shoprested.rs), no save.
-static WAITING: Mutex<Option<(u32, u64, bool)>> = Mutex::new(None);
+/// The Wait app: until which hour, since when, and how far it is. Only time
+/// passes: no health, no rest (shoprested.rs), no save.
+static WAITING: Mutex<Option<(u32, u64, Wait)>> = Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wait {
+    /// The phone is put away first: no page of it over a black screen.
+    Phone,
+    Fading,
+    /// The clock was moved.
+    Moved,
+}
 
 /// # Safety
 /// As `call`.
@@ -323,23 +332,30 @@ unsafe fn wait_step(image: usize, me: [u64; 2], now: u64) {
             match no {
                 Some(line) => hle::status(line),
                 None => {
-                    FADE.store(1, Ordering::Relaxed);
-                    *g = Some((hour, now, false));
+                    hle::alarm::put_away();
+                    *g = Some((hour, now, Wait::Phone));
                 }
             }
             return;
         }
         match *g {
-            Some((hour, since, false)) if call(image + IS_FADED_OUT, &[])[0] & 0xff != 0 || now >= since + 2_000 => {
+            Some((hour, since, Wait::Phone)) => {
+                if hle::alarm::poll(h * 60 + m) != hle::alarm::Outcome::Waiting || now >= since + 5_000 {
+                    tracing::info!("home: the phone was put away in {} ms", now - since);
+                    FADE.store(1, Ordering::Relaxed);
+                    *g = Some((hour, now, Wait::Fading));
+                }
+            }
+            Some((hour, since, Wait::Fading)) if call(image + IS_FADED_OUT, &[])[0] & 0xff != 0 || now >= since + 2_000 => {
                 let d = minutes_to(h, m, hour);
                 call(image + ADD_TO_CLOCK_TIME, &[u64::from(d / 60), u64::from(d % 60), 0]);
                 let (h1, m1) = time();
                 wait::set_now(h1 * 60 + m1);
                 tracing::info!("home: waited from {} until {} ({d} min)", clock_text(h, m), clock_text(h1, m1));
-                *g = Some((hour, now, true));
+                *g = Some((hour, now, Wait::Moved));
             }
             // (A moment of dark, for the sky to follow.)
-            Some((hour, since, true)) if now >= since + 900 => {
+            Some((hour, since, Wait::Moved)) if now >= since + 900 => {
                 FADE.store(3, Ordering::Relaxed);
                 *g = None;
                 hle::status(format!("You waited until {}.", clock_text(hour, 0)));
@@ -421,6 +437,10 @@ pub(crate) fn bed_camera() -> Option<([[f32; 3]; 4], [f32; 3])> {
 /// by the load itself).
 pub(crate) fn reset_lie() {
     wardrobe::reset();
+    // (Nor does a wait asked for in the old save go on.)
+    if let Ok(mut g) = WAITING.try_lock() {
+        *g = None;
+    }
     if let Ok(mut g) = LIE.lock() {
         if let Some(l) = g.as_ref() {
             tracing::info!("home: a load ends the lie-down (stage {})", l.stage);

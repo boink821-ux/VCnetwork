@@ -733,6 +733,7 @@ fn work(original: usize) {
             crate::shopmoney::tick(image);
             step(&"shopbag");
             crate::shopbag::tick(image);
+            crate::shopfence::tick(image);
         }
         step(&"business");
         crate::business::tick(image, original);

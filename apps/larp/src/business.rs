@@ -3,9 +3,10 @@
 //! places of the world (the title's own map blips there give each its place
 //! and its name text), bought on the phone shop's page after the homes, with
 //! takings that build up with the title's clock (`shopclock`, in-game
-//! seconds since 1970). Full days go to the player's BuckMe. The owner
-//! can still collect waiting takings in person with Y at a storefront.
-//! PandaMart itself pays a dividend to BuckMe and has no collection spot.
+//! seconds since 1970). Full days go straight into the player's bank
+//! (shopbank.rs); nothing is collected in person (the owner's word,
+//! 2026-12-23).
+//! PandaMart itself pays a dividend the same way.
 //!
 //! Shared with the drug empire (merge of 2026-12-11): money moves only
 //! through `shopmoney`, the state
@@ -145,15 +146,6 @@ pub(crate) static BUSINESSES: [Business; N] = [
     Business { key: SALON, name: "Salon Belle", kind: "salon partnership", spot: [-1303.60, 819.02, 6.60, 157.6], label: 0xa7ec_d6d7, price: crate::shopconfig::K::BIZ_SALON_PRICE, per_day: crate::shopconfig::K::BIZ_SALON_DAY, tier: Tier::Legal, blip: None, privacy: false },
 ];
 
-/// Where a business's takings are collected, for its texts.
-pub(crate) fn collect_where(b: &Business) -> &'static str {
-    if b.partnership() { "at the sidewalk marker" } else if b.blip.is_some() { "at the bar inside" } else { "at its door" }
-}
-
-pub(crate) fn collect_where_word(b: &Business) -> String {
-    larp_i18n::tr(collect_where(b))
-}
-
 /// Takings wait at most this many in-game days (shopconfig's).
 fn cap_days() -> i64 {
     crate::shopconfig::int(crate::shopconfig::K::TAKINGS_WAIT_DAYS)
@@ -163,6 +155,8 @@ const DAY: i64 = 86_400;
 /// The map blip of an owned business (sprite of the title's "Bank" blips,
 /// run 91: distinct from every place's own).
 pub(crate) const SPRITE: u32 = 0x8a71_66bc;
+/// One that is still for sale (the player's choice, 2026-12-23).
+pub(crate) const SALE_SPRITE: u32 = crate::shop::joaat(b"blip_cash_stash");
 
 /// The business whose name holds `query` (letters and digits only, any
 /// case: "vault" finds "The Vault"), for the test switches.
@@ -307,8 +301,6 @@ struct State {
     hold_until: u64,
     daily: Option<Payday>,
     job: Option<Job>,
-    /// Which business, the displayed dollars and when they were counted.
-    shown: Option<(usize, u32, i64)>,
     /// Test switches' times done.
     buys: Vec<(String, u64, bool, bool)>,
     /// `LARP_BUSINESS_PRIVACY`: name part, time, done.
@@ -317,8 +309,6 @@ struct State {
     log_every: u64,
     log_next: u64,
     probe_at: Option<u64>,
-    /// After a collection: its line, until this time.
-    said: Option<(String, Instant)>,
     /// `LARP_BUSINESS_SPOTPROBE`: collection spots measured this run (they
     /// stand in for the table's), the one being measured and since when,
     /// and frames to ask for (ms).
@@ -327,7 +317,7 @@ struct State {
     shots: Vec<u64>,
 }
 
-/// A purchase or a collection under way: its money ticket.
+/// A purchase under way: its money ticket.
 struct Job {
     what: What,
     ticket: u64,
@@ -335,7 +325,6 @@ struct Job {
 
 enum What {
     Buy { i: usize, price: u32 },
-    Collect { i: usize, amount: u32, at: i64 },
     Give { amount: u32 },
 }
 
@@ -450,8 +439,6 @@ fn restore_accounts(s: &mut State, lines: &[String]) {
     s.hold_until = 0;
     s.daily = None;
     s.job = None;
-    s.shown = None;
-    s.said = None;
     for w in crate::modsave::tagged(lines, "b") {
         let (Some(key), Some(owned), Some(last)) = (w.first().and_then(|k| u32::from_str_radix(k, 16).ok()), w.get(1), w.get(2).and_then(|l| l.parse::<i64>().ok())) else { continue };
         if let Some(i) = account_index(key) {
@@ -476,7 +463,7 @@ fn restore_accounts(s: &mut State, lines: &[String]) {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct Takings {
-    waiting: u32, // includes today's partial day, collectable at the door
+    waiting: u32, // includes today's partial day, not paid yet
     due: u32,
     through: i64,
 }
@@ -514,7 +501,7 @@ fn balance(s: &State, i: usize, now: i64) -> Takings {
     if BUSINESSES[i].tier != Tier::Legal {
         return Takings::default();
     }
-    accrued(s.last[i], s.unpaid[i], now, upgrades::per_day(i), upgrades::cap_days(i))
+    accrued(s.last[i], s.unpaid[i], now, upgrades::per_day(i), cap_days())
 }
 
 fn takings(s: &State, i: usize, now: i64) -> u32 {
@@ -575,7 +562,6 @@ impl Payday {
 
 fn booked(s: &mut State, batch: &[Takings], paid: u32, due: u64, clock: i64) {
     settle(batch, paid, &mut s.last, &mut s.unpaid);
-    s.shown = None;
     tracing::info!("business: daily deposit {paid} of {due} to the bank at {clock}");
     menu::status_args("Your businesses paid {0} into your bank.", &[&larp_i18n::money(i64::from(paid))]);
 }
@@ -663,8 +649,8 @@ fn transfer(s: &mut State, i: usize, clock: i64, paid: Option<i64>) -> String {
     }
     crate::shopmap::refresh();
     let b = &BUSINESSES[i];
-    larp_i18n::tr_args("{0} is now yours, {1}. It pays {2} a day into your bank. Hold Y {3} to collect early.",
-        &[&b.listing(), &cost, &larp_i18n::money(i64::from(b.per_day())), &collect_where_word(b)])
+    larp_i18n::tr_args("{0} is now yours, {1}. It pays {2} a day straight into your bank.",
+        &[&b.listing(), &cost, &larp_i18n::money(i64::from(b.per_day()))])
 }
 
 pub(crate) const STARTUP_FAILURE: &str =
@@ -696,7 +682,7 @@ pub(crate) unsafe fn buy(image: usize, handler: usize, key: u32) -> String {
         if i == COMPANY {
             return "Welcome back, Chairman. You already own VC Network.".into();
         }
-        return larp_i18n::tr_args("You already own {0}. Hold Y {1} to collect its takings.", &[name, &collect_where_word(&BUSINESSES[i])]);
+        return larp_i18n::tr_args("You already own {0}. Its takings go straight into your bank.", &[name]);
     }
     if i == COMPANY && matches!(&s.job, Some(Job { what: What::Buy { i: COMPANY, .. }, .. })) {
         return "VC Network payment is already processing. Please wait.".into();
@@ -731,50 +717,15 @@ pub(crate) unsafe fn buy(image: usize, handler: usize, key: u32) -> String {
     }
 }
 
-/// The line at a business for the player at `pos` (on foot), with how far
-/// its spot is, and a held Y there. None when he is at none.
-///
-/// # Safety
-/// On the hook's script thread, inside a native call.
-unsafe fn spot_line(image: usize, s: &mut State, pos: [f32; 3], pressed: bool) -> Option<(f32, String)> {
-    let Some(i) = (0..N).find(|&i| s.owned[i] && near(pos, spot_of(s, i))) else {
-        // At one not owned: where to buy it.
-        let i = (0..N).find(|&i| !s.owned[i] && near(pos, spot_of(s, i)))?;
-        let b = &BUSINESSES[i];
-        return Some((flat(pos, spot_of(s, i)), format!("{} is for sale for {}. Buy it in VC Network on your phone.", b.listing(), money(i64::from(b.price())))));
-    };
-    let d = flat(pos, spot_of(s, i));
+/// The line at a business he does not own, on foot: where to buy it. (At his
+/// own there is none: the takings go to the bank by themselves.)
+fn spot_line(s: &State, pos: [f32; 3]) -> Option<(f32, String)> {
+    let i = (0..N).find(|&i| !s.owned[i] && near(pos, spot_of(s, i)))?;
     let b = &BUSINESSES[i];
-    if let Some((line, until)) = &s.said {
-        if Instant::now() < *until {
-            return Some((d, line.clone()));
-        }
-    }
-    if s.daily.as_ref().is_some_and(|p| p.receipt.held) || s.retry_at == u64::MAX {
-        return Some((d, "Collection paused until BuckMe confirms the last deposit.".into()));
-    }
-    if s.job.is_some() || s.daily.is_some() {
-        return Some((d, format!("Collecting from {}.", b.name)));
-    }
-    // SAFETY: by contract.
-    let now = unsafe { crate::shopclock::epoch(image) };
-    if pressed {
-        if let Some((j, amount, at)) = s.shown.filter(|&(j, a, t)| j == i && a > 0 && t <= now && a == takings(s, i, t)) {
-            let ticket = crate::shopbank::start(amount, "Business takings");
-            tracing::info!("business: Y held at {}: collecting {} (clock {now}, last {})", b.name, money(i64::from(amount)), s.last[j]);
-            s.job = Some(Job { what: What::Collect { i: j, amount, at }, ticket });
-            return Some((d, format!("Collecting {} from {}.", money(i64::from(amount)), b.name)));
-        }
-    }
-    let amount = takings(s, i, now);
-    s.shown = Some((i, amount, now));
-    Some((
-        d,
-        if amount > 0 { format!("Hold Y   Collect {} from {}", money(i64::from(amount)), b.name) } else { format!("{} has no takings yet. It earns {} a day.", b.name, money(i64::from(upgrades::per_day(i)))) },
-    ))
+    Some((flat(pos, spot_of(s, i)), format!("{} is for sale for {}. Buy it in VC Network on your phone.", b.listing(), money(i64::from(b.price())))))
 }
 
-/// Where business `i`'s takings are collected: a spot measured this run
+/// Where business `i`'s line shows: a spot measured this run
 /// (`LARP_BUSINESS_SPOTPROBE`), else the table's.
 fn spot_of(s: &State, i: usize) -> [f32; 4] {
     s.spots[i].unwrap_or(BUSINESSES[i].spot)
@@ -804,7 +755,7 @@ pub(crate) fn business_markers(owned: &[bool]) -> Vec<crate::shopmap::Marker> {
     use crate::shopmap::{Marker, Status, Want};
     BUSINESSES.iter().zip(owned).map(|(b, &held)| {
         let at = b.blip.unwrap_or([b.spot[0], b.spot[1], b.spot[2]]);
-        let pin = Want { key: b.key, at, sprite: SPRITE, label: b.label };
+        let pin = Want { key: b.key, at, sprite: if held { SPRITE } else { SALE_SPRITE }, label: b.label };
         Marker::new(pin, b.name, if held { Status::Owned } else { Status::ForSale })
     }).collect()
 }
@@ -914,11 +865,9 @@ unsafe fn step(image: usize, handler: usize, s: &mut State, now: u64) {
         let r = call(image + GET_ENTITY_COORDS, &[me[0], me[1], 1]);
         let pos = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
         // The line where he stands: on foot, in the world (not over the
-        // loading screen, run 105). The press is taken before the line is
-        // offered again.
-        let pressed = crate::shopprompt::pressed(Source::Business);
+        // loading screen, run 105).
         let in_vehicle = call(image + IN_ANY_VEHICLE, &[me[0], me[1], 0, 0, 0])[0] & 0xff != 0;
-        let line = if in_vehicle || menu::world_ms().is_none() { None } else { spot_line(image, s, pos, pressed) };
+        let line = if in_vehicle || menu::world_ms().is_none() { None } else { spot_line(s, pos) };
         crate::shopprompt::offer(Source::Business, line);
         // LARP_BUSINESS_SPOTPROBE=1: 3 s after the player comes within 30 m
         // of a business, the nearest open-sky point at street height around
@@ -1047,30 +996,6 @@ fn finish(s: &mut State, what: What, o: &crate::shopmoney::Outcome, clock: i64) 
         What::Buy { i, price } => {
             menu::status(finish_purchase(s, i, price, o, clock));
         }
-        What::Collect { i, amount, at } => {
-            let b = &BUSINESSES[i];
-            let got = o.paid_in();
-            s.shown = None;
-            if got == i64::from(amount) {
-                s.last[i] = at;
-                s.unpaid[i] = 0;
-                tracing::info!("business: collected {} from {}: cash {before} -> {after} (request state {:?})", money(got), b.name, o.state);
-                let line = format!("Collected {} from {}", money(got), b.name);
-                menu::status(line.clone());
-                s.said = Some((line, Instant::now() + Duration::from_secs(5)));
-            } else if got > 0 {
-                // Less came in than asked (a full wallet or account): what
-                // did not stays to be collected.
-                let short = (i64::from(amount) - got).max(0);
-                s.last[i] = at;
-                s.unpaid[i] = short as u32;
-                tracing::warn!("business: collected at {}: cash went {before} -> {after} ({}), not by {}; {} stays to collect", b.name, money(got), money(i64::from(amount)), money(short));
-                s.said = Some((format!("Collected {} from {}. Your bank is full: collect the other {} later.", money(got), b.name, money(short)), Instant::now() + Duration::from_secs(5)));
-            } else {
-                tracing::warn!("business: collection at {} failed: request state {:?} code {code:#x}, cash {before} -> {after}", b.name, o.state);
-                s.said = Some((format!("Not collected from {}: the game refused the payment. If your bank is full, spend some first.", b.name), Instant::now() + Duration::from_secs(5)));
-            }
-        }
         What::Give { amount } => {
             tracing::info!("business: test income {}: request state {:?} code {code:#x}, cash {before} -> {after} ({})", money(i64::from(amount)), o.state, money(o.delta()));
         }
@@ -1133,7 +1058,7 @@ unsafe fn probe(image: usize, inventory: u32) {
     }
 }
 
-/// Only cash available at an actual collection spot belongs in the butler's report.
+/// The butler reports the stores' takings, not the company's dividend.
 ///
 /// # Safety
 /// On the hook's script thread, inside a native call (the clock is read).

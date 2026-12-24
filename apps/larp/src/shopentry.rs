@@ -449,7 +449,7 @@ fn switch_of(key: u32) -> Option<crate::shopconfig::K> {
 }
 
 /// Whether the player's settings have this home. One that is off is not
-/// listed, sold, marked or entered. Its deed, upgrades, pets and stash stay
+/// listed, sold, marked or entered. Its deed, upgrades and stash stay
 /// in the save as they are.
 #[cfg(not(test))]
 pub(crate) fn switched_on(key: u32) -> bool {

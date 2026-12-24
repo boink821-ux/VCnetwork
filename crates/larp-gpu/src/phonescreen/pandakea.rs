@@ -1,13 +1,11 @@
 //! Pandakea's phone pages. All positions are logical phone units, using
 //! the same texture and input as the other phone apps.
-use super::{Canvas, Page, SANS, Showroom, Source, scaled_photo};
+use super::{CARD, CARD_ON, Canvas, DIM as MUTED, LINE, ON_GLOW, PRICE, Page, SANS, SKY, Showroom, Source, TILE, WHITE, scaled_photo};
 
+/// Brands, and where Back goes.
+const PINK: u32 = 0xff9ab8;
+/// On the white label of a flat pack.
 const NAVY: u32 = 0x092b54;
-const BLUE: u32 = 0x0055b8;
-const SUN: u32 = 0xffda36;
-const WHITE: u32 = 0xffffff;
-const MUTED: u32 = 0x52667a;
-const PAPER: u32 = 0xf4f5f4;
 const BLACK: &str = "Arial Black";
 
 struct Shop<'a>(&'a mut Canvas);
@@ -15,6 +13,11 @@ impl Shop<'_> {
     fn block(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
         let c = &mut self.0;
         c.round_rect(c.px(x), c.px(y), c.px(x + w), c.px(y + h), r * c.u, color);
+    }
+
+    fn glow(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        let c = &mut self.0;
+        c.glow(c.px(x), c.px(y), c.px(x + w), c.px(y + h), r * c.u);
     }
 
     fn print(
@@ -68,10 +71,9 @@ impl Shop<'_> {
     }
 
     fn header(&mut self, p: &Page) {
-        self.block(0., 0., 320., 67., 0., BLUE);
-        self.block(13., 14., 141., 38., 19., SUN);
-        self.print(83.5, 19., 130., 20., 900, BLUE, "PANDAKEA", 1);
-        self.print(305., 10., 140., 11.5, 700, WHITE, "AVAILABLE", 2);
+        self.glow(13., 14., 141., 38., 19.);
+        self.print(83.5, 19., 130., 20., 900, ON_GLOW, "PANDAKEA", 1);
+        self.print(305., 10., 140., 12., 400, MUTED, &larp_i18n::tr("Your bank"), 2);
         self.print(
             305.,
             26.,
@@ -96,11 +98,11 @@ impl Shop<'_> {
             284.,
             13.5,
             600,
-            BLUE,
+            MUTED,
             &format!("‹  {}", p.back_to.as_deref().unwrap_or("Back")),
             0,
         );
-        self.print(15., 97., 223., 22., 800, NAVY, &p.title, 0);
+        self.print(15., 97., 223., 22., 800, WHITE, &p.title, 0);
         self.print(
             305.,
             104.,
@@ -114,14 +116,18 @@ impl Shop<'_> {
         for (index, row) in p.rows.iter().enumerate().take(end).skip(start) {
             let y = 137. + (index - start) as f32 * height;
             let active = at == index;
-            let bg = if active { SUN } else { WHITE };
-            let fg = if row.disabled { MUTED } else { NAVY };
-            self.block(11., y, 298., height - 4., 4., bg);
+            let fg = if row.disabled { MUTED } else { WHITE };
+            if active {
+                self.glow(11., y, 298., height - 4., 12.);
+                self.block(13., y + 2., 294., height - 8., 10., CARD_ON);
+            } else {
+                self.block(11., y, 298., height - 4., 12., CARD);
+            }
             if home {
                 if let Some(&kind) = icons.get(index) {
                     self.art(kind, 16., y + 5., 65., 38.);
                 } else {
-                    self.block(16., y + 5., 65., 38., 3., BLUE);
+                    self.block(16., y + 5., 65., 38., 3., TILE);
                     self.print(48., y + 6., 52., 23., 700, WHITE, "⌂", 1);
                 }
                 self.print(92., y + 11., 154., 17., 700, fg, &row.label, 0);
@@ -145,7 +151,7 @@ impl Shop<'_> {
                     150.,
                     13.,
                     800,
-                    BLUE,
+                    PINK,
                     row.detail.as_deref().unwrap_or(""),
                     0,
                 );
@@ -156,7 +162,7 @@ impl Shop<'_> {
                     80.,
                     17.,
                     800,
-                    NAVY,
+                    PRICE,
                     row.value.as_deref().unwrap_or(""),
                     0,
                 );
@@ -171,12 +177,12 @@ impl Shop<'_> {
                     2,
                 );
             }
-            self.print(294., y + height * 0.5 - 19., 18., 22., 600, BLUE, "›", 1);
+            self.print(294., y + height * 0.5 - 19., 18., 22., 600, MUTED, "›", 1);
         }
         if end - start < visible {
             let y = 137. + (end - start) as f32 * height + 8.;
-            self.block(11., y, 298., 63., 4., BLUE);
-            self.print(24., y + 6., 270., 17., 800, SUN, "Assembly included.", 0);
+            self.block(11., y, 298., 63., 12., TILE);
+            self.print(24., y + 6., 270., 17., 800, PRICE, "Assembly included.", 0);
             self.print(
                 24.,
                 y + 30.,
@@ -195,7 +201,7 @@ impl Shop<'_> {
             199.,
             13.,
             600,
-            BLUE,
+            MUTED,
             if total > 1 {
                 "‹  Previous    ·    Next  ›"
             } else {
@@ -209,7 +215,7 @@ impl Shop<'_> {
             81.,
             13.,
             700,
-            NAVY,
+            WHITE,
             &format!("{} / {}", start / visible + 1, total),
             2,
         );
@@ -222,7 +228,7 @@ impl Shop<'_> {
             200.,
             14.,
             600,
-            BLUE,
+            MUTED,
             &format!("‹  {}", p.back_to.as_deref().unwrap_or("Back")),
             0,
         );
@@ -243,11 +249,11 @@ impl Shop<'_> {
             195.,
             23.,
             900,
-            NAVY,
+            PINK,
             p.kicker.as_deref().unwrap_or(""),
             0,
         );
-        self.print(14., 317., 200., 18., 600, NAVY, &p.title, 0);
+        self.print(14., 317., 200., 18., 600, WHITE, &p.title, 0);
         self.print(
             14.,
             348.,
@@ -262,19 +268,19 @@ impl Shop<'_> {
             return;
         };
         let price = &p.rows[n];
-        self.block(214., 286., 94., 43., 2., SUN);
+        self.block(214., 286., 94., 43., 12., TILE);
         self.print(
             261.,
             294.,
             86.,
             19.,
             900,
-            NAVY,
+            PRICE,
             price.value.as_deref().unwrap_or(""),
             1,
         );
-        self.block(14., 380., 292., 1., 0., 0xcfd9df);
-        self.print(14., 390., 292., 14., 600, NAVY, &p.rows[n + 1].label, 0);
+        self.block(14., 380., 292., 1., 0., LINE);
+        self.print(14., 390., 292., 14., 600, WHITE, &p.rows[n + 1].label, 0);
         self.print(
             14.,
             414.,
@@ -288,8 +294,8 @@ impl Shop<'_> {
         for (i, row) in p.rows.iter().take(n).enumerate() {
             let on = Some(i) == p.chosen;
             let y = 454. + i as f32 * 57.;
-            let fg = if on { WHITE } else { BLUE };
-            self.block(12., y, 296., 50., 25., if on { BLUE } else { 0xdfe8f2 });
+            let fg = if on { ON_GLOW } else { WHITE };
+            if on { self.glow(12., y, 296., 50., 14.) } else { self.block(12., y, 296., 50., 14., TILE) }
             self.print(29., y + 12., 170., 17., 700, fg, &row.label, 0);
             self.print(
                 292.,
@@ -297,7 +303,7 @@ impl Shop<'_> {
                 90.,
                 15.,
                 700,
-                if on { SUN } else { NAVY },
+                if on { ON_GLOW } else { PRICE },
                 row.value.as_deref().unwrap_or("›"),
                 2,
             );
@@ -307,21 +313,23 @@ impl Shop<'_> {
 
 pub(super) fn paint(canvas: &mut Canvas, p: &Page, view: &Showroom) {
     let mut s = Shop(canvas);
-    s.block(0., 0., 320., 640., 0., PAPER);
+    let h = s.0.h;
+    s.0.paint_sky(0, h);
     s.header(p);
     match view {
         Showroom::Departments(icons) => s.list(p, icons, true),
         Showroom::Products(icons) => s.list(p, icons, false),
         Showroom::Item(id) => s.product(p, *id),
     }
-    s.block(0., 587., 320., 53., 0., NAVY);
+    s.block(0., 587., 320., 53., 0., SKY[2]);
+    s.block(0., 587., 320., 1., 0., LINE);
     s.print(
         160.,
         601.,
         295.,
         14.,
         600,
-        WHITE,
+        MUTED,
         p.footer.as_deref().unwrap_or(""),
         1,
     );
@@ -330,6 +338,23 @@ pub(super) fn paint(canvas: &mut Canvas, p: &Page, view: &Showroom) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the shop's pages drawn to PNG files.
+    #[test]
+    fn furniture_pages() {
+        use super::super::{Row, RowKind, draw, tests::write_png};
+        let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) else { return };
+        let row = |n: &str, d: &str, v: &str| Row { detail: Some(d.into()), value: Some(v.into()), ..Row::item(None, n) };
+        let base = Page { money: Some("$1,025,114".into()), chosen: Some(1), back_to: Some("Homes".into()), footer: Some("A  Choose     B  Back".into()), ..Page::default() };
+        let home = Page { title: "Rooms".into(), rows: ["Living room", "Bedroom", "Kitchen", "Your homes"].iter().map(|n| row(n, "", "12")).collect(), showroom: Some(Showroom::Departments(vec![1, 2, 3])), ..base.clone() };
+        let list = Page { title: "Bedroom".into(), kicker: Some("12 pieces".into()), rows: ["Bed", "Night table", "Lamp", "Rug"].iter().map(|n| row(n, "VISIT", "$499")).collect(), showroom: Some(Showroom::Products(vec![1, 2, 3, 4])), ..base.clone() };
+        let item = Page { title: "Guest bed".into(), kicker: Some("VISIT".into()), notice: Some("Just enough bed for a short stay.".into()), chosen: Some(0),
+            rows: vec![Row { value: Some("$499".into()), ..Row::of(RowKind::Button, None, "Buy") }, Row::of(RowKind::Button, None, "Your homes"), row("price", "Goes to the home you pick.", "$499"), Row::item(None, "In stock")],
+            showroom: Some(Showroom::Item(3)), ..base };
+        for (n, p) in [("home", &home), ("list", &list), ("item", &item)] {
+            write_png(&out.join(format!("fur-{n}.png")), 512, 1024, &draw(p, 512, 1024));
+        }
+    }
+
     #[test]
     fn all_packaged_photos_decode() {
         let photos = super::super::super::FURNITURE_PHOTOS;

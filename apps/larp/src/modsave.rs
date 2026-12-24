@@ -523,7 +523,7 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     crate::shoprooms::yacht::restore(&lines);
     crate::shoprooms::cruise::restore(&lines);
     crate::shoprooms::guards::restore(&lines);
-    crate::business::upgrades::restore(&lines);
+    let safes = crate::business::upgrades::restore(&lines);
     crate::shoprooms::fitness::restore(&lines);
     crate::shoprooms::lot::restore(&lines, destination, lot.as_deref());
     crate::shoprooms::hangar::restore(hangar);
@@ -538,6 +538,11 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     if valid && had_trooper(&lines) {
         crate::shopbank::put(32_000, "LHP Buffalo refund");
         tracing::info!("mod state: the trooper car is no longer sold: $32,000 to the bank");
+    }
+    // So are the night safes (the takings go to the bank by themselves now).
+    if valid && safes > 0 {
+        crate::shopbank::put(safes, "Night safe refund");
+        tracing::info!("mod state: night safes are no longer sold: ${safes} to the bank");
     }
     if valid {
         crate::shopempire::retest();

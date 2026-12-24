@@ -26,7 +26,7 @@ const CASH: u32 = 0x7c40_7083;
 
 /// The groups in the order the app lists them, with their symbols
 /// (Segoe UI Symbol).
-const GROUPS: [(&str, char); 14] = [
+const GROUPS: [(&str, char); 15] = [
     ("Cars", '\u{1F697}'),
     ("Motorcycles & bicycles", '\u{1F3CD}'),
     ("Trucks, vans & service", '\u{1F69A}'),
@@ -42,6 +42,7 @@ const GROUPS: [(&str, char); 14] = [
     // (After "Other": the groups' numbers above stay as they were.)
     ("Bribes", '\u{1F46E}'),
     ("My Vehicles", ' '),
+    ("Buyers", '\u{1F4B5}'),
 ];
 
 // The phone's three model queries can be masked while My Vehicles is
@@ -254,7 +255,6 @@ fn exact_photo_keys_and_subpage_fallbacks() {
     let front = expected(0xe3e0_0000, None);
     assert_eq!(expected(0xe3e0_0001, Some(0xe3e0_0000)), front);
     assert_eq!(expected(0x5550_80ff, Some(0xe3e0_0000)), front);
-    assert_eq!(photo(dir, "pets", 0x5054_ff0c, true), Some(dir.join("pets/5054ff0c.png")));
 }
 
 /// Gives every catalogue row its group, line and picture (once, after the
@@ -295,7 +295,10 @@ pub(crate) fn install() {
             continue;
         }
         let mut parent = None;
-        let (group, about, folder) = if crate::shopempire::is_ours(e.key) {
+        let (group, about, folder) = if e.key == crate::shopempire::BUYER_ROW {
+            // Where the operations' goods are sold.
+            (14, crate::shopempire::BUYER_ABOUT.to_owned(), "buildings")
+        } else if crate::shopempire::is_ours(e.key) {
             // List the summary and operations, with supplies and upgrades on each page.
             let (summary, op) = (e.key & 0xfff0 == 0xfff0, (e.key >> 4 & 0xfff) as usize);
             if !summary && e.key & 0xf != 0 {
@@ -303,7 +306,7 @@ pub(crate) fn install() {
             }
             let about = match crate::shopempire::OPS.get(op) {
                 Some(o) if !summary => format!(
-                    "Load {} here. Buyers pay more for longer deliveries.",
+                    "Load {} here and take them to the buyer in Key Lento.",
                     o.product
                 ),
                 _ => "Your operations, their stock, your load and the money owed to you.".to_owned(),
@@ -369,12 +372,10 @@ pub(crate) fn install() {
             (
                 8,
                 larp_i18n::tr_args(
-                    "A {0}. {1} The standard safe holds {2} of earnings. Each full game day pays into your bank. Hold Y {3} to collect early.{4}",
+                    "A {0}. {1} Its takings go straight into your bank every game day.{2}",
                     &[
                         &larp_i18n::tr(b.kind),
                         &earnings,
-                        &crate::business::wait_days_text(crate::shopconfig::int(crate::shopconfig::K::TAKINGS_WAIT_DAYS)),
-                        &crate::business::collect_where_word(b),
                         &if b.partnership() { format!(" {}", larp_i18n::tr("The venue stays open to the public.")) }
                             else if b.privacy { format!(" {}", larp_i18n::tr("You can make it private from this page once you own it.")) }
                             else { String::new() },
@@ -425,6 +426,8 @@ pub(crate) fn install() {
         // The names without the panel's prefixes and prices.
         let name = if e.key == hangar::AIRFIELD || e.key == menu::PANDAMART {
             Some(e.name.clone())
+        } else if e.key == crate::shopempire::BUYER_ROW {
+            Some(crate::shopempire::SELL_POINTS[0].name.to_owned())
         } else if crate::shopempire::is_ours(e.key) {
             let op = (e.key >> 4 & 0xfff) as usize;
             Some(if e.key & 0xfff0 == 0xfff0 { "Summary".to_owned() } else { crate::shopempire::OPS.get(op).map_or_else(String::new, |o| o.name.to_owned()) })
@@ -1026,7 +1029,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                 key,
                 menu::Live {
                     tag: Some("Owned".into()),
-                    lines: vec![larp_i18n::tr_args("Takings waiting: {0}.", &[&larp_i18n::money(i64::from(takings))])]
+                    lines: vec![larp_i18n::tr_args("Next bank deposit: {0} so far.", &[&larp_i18n::money(i64::from(takings))])]
                         .into_iter()
                         .chain(crate::business::upgrades::earns_line(key))
                         .collect(),
@@ -1063,6 +1066,18 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                 button: (v.owed > 0).then(|| format!("Collect {}", money(v.owed))),
                 disabled: v.owed <= 0,
                 price: Some(format!("{} of {}", v.owned, sold)),
+                ..Default::default()
+            },
+        ));
+        // (Nothing to press but his waypoint: a line of state.)
+        live.push((
+            crate::shopempire::BUYER_ROW,
+            menu::Live {
+                button: Some("Carrying".into()),
+                // ("16 pills from Sunrise RV Park Trailer": the goods alone.)
+                tag: Some(v.load.as_deref().map_or("Nothing", |l| l.split(" from ").next().unwrap_or(l)).to_owned()),
+                disabled: true,
+                price: Some("Key Lento".into()),
                 ..Default::default()
             },
         ));

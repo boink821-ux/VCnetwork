@@ -8,7 +8,7 @@ Original mod: PandaMart v7 by Leering, https://github.com/Leering/PandaMart
 Changed: the phone apps (VC Network, Shillow, Dock Tease, Crew, Weather, Bank,
 Radio, Wait, Casino), homes, boats, weather, Pete's runs, prices and pictures.
 Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs, shoplucia.rs,
-shopweather.rs, shopcost.rs
+shopweather.rs, shopcost.rs, shopfence.rs
 and the phone pages that go with them.
 The furniture photos of the original are not included.
 
@@ -121,6 +121,8 @@ MIT License
 
 Copyright (c) 2026 letilav0
 Copyright (c) 2026 ACDevkit and the Kerosene contributors
+Copyright (c) 2026 NaveeleaL (Merge Da Bags, a reference for selling the stash
+bag in shopfence.rs)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

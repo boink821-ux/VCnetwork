@@ -162,9 +162,9 @@ fn report(rows: &[(u32, bool, u32)]) -> Option<String> {
     owned.peek()?;
     let total: i64 = owned.map(|(_, _, amount)| i64::from(*amount)).sum();
     Some(if total == 0 {
-        "No takings to collect.".to_owned()
+        "No takings since the last deposit.".to_owned()
     } else {
-        format!("{} to collect from your businesses.", crate::shopmoney::money(total))
+        format!("Your businesses made {} since the last deposit.", crate::shopmoney::money(total))
     })
 }
 
@@ -325,7 +325,6 @@ pub(super) fn is_mod_actor(ped: [u64; 2]) -> bool {
         || super::islandsecurity::is_guard(ped)
         || super::yacht::is_mod_actor(ped)
         || super::cruise::is_mod_actor(ped)
-        || super::bribes::is_mod_actor(ped)
         || super::grouper::is_mod_actor(ped)
 }
 
@@ -563,8 +562,8 @@ mod tests {
     #[test]
     fn butler_reports_only_owned_takings_without_overflow() {
         assert_eq!(report(&[(1, false, 500)]), None);
-        assert_eq!(report(&[(1, true, 0)]).as_deref(), Some("No takings to collect."));
-        assert_eq!(report(&[(1, true, u32::MAX), (2, true, 1), (3, false, 400)]).as_deref(), Some("$4,294,967,296 to collect from your businesses."));
+        assert_eq!(report(&[(1, true, 0)]).as_deref(), Some("No takings since the last deposit."));
+        assert_eq!(report(&[(1, true, u32::MAX), (2, true, 1), (3, false, 400)]).as_deref(), Some("Your businesses made $4,294,967,296 since the last deposit."));
     }
 
     #[test]

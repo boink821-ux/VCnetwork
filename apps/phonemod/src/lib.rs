@@ -23,6 +23,8 @@ mod shoplayout;
 mod shop;
 #[path = "../../larp/src/shopbag.rs"]
 mod shopbag;
+#[path = "../../larp/src/shopfence.rs"]
+mod shopfence;
 #[path = "../../larp/src/shopclock.rs"]
 mod shopclock;
 #[path = "../../larp/src/shopconfig.rs"]

@@ -856,7 +856,7 @@ fn act_on(s: &mut State, act: u32) {
 /// Use the same filtered list for drawing and dispatching the selection.
 fn panel_entries() -> Vec<&'static shop::Entry> {
     let mut list = shop::listed();
-    list.retain(|e| e.key != shop::PANDAMART && e.key & 0xffff_0000 != 0x5054_0000);
+    list.retain(|e| e.key != shop::PANDAMART);
     list
 }
 

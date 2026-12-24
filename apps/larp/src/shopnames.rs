@@ -118,11 +118,11 @@ fn read(at: usize, len: usize) -> Option<Vec<u8>> {
     (ok != 0 && got == len).then_some(to)
 }
 
-fn read_u32(at: usize) -> Option<u32> {
+pub(crate) fn read_u32(at: usize) -> Option<u32> {
     read(at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-fn read_u64(at: usize) -> Option<u64> {
+pub(crate) fn read_u64(at: usize) -> Option<u64> {
     read(at, 8).map(|b| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
 }
 

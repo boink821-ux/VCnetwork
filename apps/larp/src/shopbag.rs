@@ -27,7 +27,7 @@ use crate::shop::{Item, call};
 
 const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
 /// "sold" [hash; research 2026-12-11]: a kind the remove request takes.
-const SOLD: u32 = 0x644a_fcbe;
+pub(crate) const SOLD: u32 = 0x644a_fcbe;
 
 /// The game's item for each operation's product, in the order of
 /// shopempire's OPS (whose product names follow these items). Each carries
@@ -165,7 +165,7 @@ pub(crate) unsafe fn current_character(image: usize, inventory: u32) -> Option<[
 pub(crate) unsafe fn bag_away(image: usize, inventory: u32, item: u32) -> Option<([u32; 4], [u32; 4])> {
     // SAFETY: by contract.
     unsafe {
-        if carried(image, inventory, crate::shopmoney::STASH_BAG) > 0 {
+        if crate::shopfence::has_bag(image, inventory) {
             return None;
         }
         let ch = current_character(image, inventory)?;
@@ -237,7 +237,7 @@ pub(crate) unsafe fn stash_bags(image: usize, inventory: u32) -> Vec<(Item, Vec<
 unsafe fn bag_anywhere(image: usize, inventory: u32) -> Option<(Item, [u32; 4])> {
     // SAFETY: by contract.
     unsafe {
-        if carried(image, inventory, crate::shopmoney::STASH_BAG) > 0 {
+        if crate::shopfence::has_bag(image, inventory) {
             return None;
         }
         let ch = current_character(image, inventory)?;
@@ -258,6 +258,11 @@ unsafe fn bag_anywhere(image: usize, inventory: u32) -> Option<(Item, [u32; 4])>
 pub(crate) unsafe fn fetch(image: usize, inventory: u32, bag: [u32; 4], to: [u32; 4], item: u32) -> Result<u64, String> {
     // SAFETY: by contract.
     unsafe { begin(image, inventory, Kind::Fetch { bag, to, item, sent: false }) }
+}
+
+/// A load or a sale is under way.
+pub(crate) fn busy() -> bool {
+    JOB.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 /// The outcome of ticket `id` once the job has ended.
@@ -295,45 +300,84 @@ unsafe fn stacks_of(image: usize, inventory: u32, item: u32) -> Vec<Item> {
 unsafe fn on_him(image: usize, inventory: u32, item: u32, carries: i64) -> Option<Item> {
     // SAFETY: by contract.
     unsafe {
-        let get = |g| crate::shop::get_item(image, inventory, g);
-        let mut found: Vec<(Item, [u32; 4])> = Vec::new();
-        let mut away = 0;
-        for s in stacks_of(image, inventory, item) {
-            let holder = get(s.parent).filter(|b| b.id == crate::shopmoney::STASH_BAG).and_then(|b| get(b.parent)).filter(|h| h.id == crate::shopmoney::BAG_HOLDER);
-            match holder {
-                Some(h) => found.push((s, h.parent)),
-                None => away += s.count,
-            }
-        }
+        let mut stacks = stacks_of(image, inventory, item);
         let me = current_character(image, inventory);
-        let pick = whose_stack(&found.iter().map(|(s, who)| (s.count, *who)).collect::<Vec<_>>(), me, carries);
-        tracing::info!("bag: {carries} of {item:08x} on him: {} stacks in bags worn, {away} put away and left alone; sold from {pick:?}", found.len());
-        pick.map(|i| found.swap_remove(i).0)
+        // The items each lies in, innermost first.
+        let chains: Vec<Vec<Item>> = stacks
+            .iter()
+            .map(|s| {
+                let mut v: Vec<Item> = Vec::new();
+                let mut at = s.parent;
+                while v.len() < 6 && let Some(p) = crate::shop::get_item(image, inventory, at) {
+                    at = p.parent;
+                    v.push(p);
+                }
+                v
+            })
+            .collect();
+        let list: Vec<Lies> = stacks
+            .iter()
+            .zip(&chains)
+            .map(|(s, c)| Lies { count: s.count, parent: s.parent, his: me.is_some_and(|m| c.iter().any(|p| p.guid == m)), worn: c.iter().any(|p| p.id == crate::shopmoney::BAG_HOLDER) && me.is_some_and(|m| c.iter().any(|p| p.guid == m)) })
+            .collect();
+        let pick = his_stack(&list, carries);
+        let told: Vec<String> = list.iter().zip(&chains).map(|(l, c)| format!("{}{} in {:08x?}", l.count, if l.worn { " worn" } else { "" }, c.iter().map(|p| p.id).collect::<Vec<_>>())).collect();
+        tracing::info!("bag: {carries} of {item:08x} on him; all of them: {told:?}; sold from {pick:?}");
+        pick.map(|i| stacks.swap_remove(i))
     }
 }
 
-/// How many of `item` lie in no bag anybody wears (a car's trunk, a bag put
-/// in it), garages left out. A walk of the inventory: not for every tick.
+/// How many of `item` are his and not on him (a car's trunk, a bag put in it),
+/// garages left out: all of them less what the game counts on him. A walk of
+/// the inventory: not for every tick.
 ///
 /// # Safety
 /// As `carried`.
 pub(crate) unsafe fn put_away(image: usize, inventory: u32, item: u32) -> u32 {
     // SAFETY: by contract.
-    unsafe {
-        let get = |g| crate::shop::get_item(image, inventory, g);
-        let worn = |s: &Item| get(s.parent).filter(|b| b.id == crate::shopmoney::STASH_BAG).and_then(|b| get(b.parent)).is_some_and(|h| h.id == crate::shopmoney::BAG_HOLDER);
-        stacks_of(image, inventory, item).iter().filter(|s| s.count > 0 && !worn(s)).map(|s| s.count).sum::<i64>().clamp(0, i64::from(u32::MAX)) as u32
-    }
+    let all: i64 = unsafe { stacks_of(image, inventory, item) }.iter().map(|s| s.count.max(0)).sum();
+    // SAFETY: by contract.
+    (all - unsafe { carried(image, inventory, item) }).clamp(0, i64::from(u32::MAX)) as u32
 }
 
-/// Which of the stacks (count, the character wearing its bag) is his: the
-/// biggest of the current character's, else one that is all he carries (the
-/// character is told by the money on him, which two can have alike).
-fn whose_stack(stacks: &[(i64, [u32; 4])], me: Option<[u32; 4]>, carries: i64) -> Option<usize> {
-    (0..stacks.len())
-        .filter(|&i| stacks[i].0 > 0 && Some(stacks[i].1) == me)
-        .max_by_key(|&i| stacks[i].0)
-        .or_else(|| (0..stacks.len()).find(|&i| stacks[i].0 > 0 && stacks[i].0 == carries))
+/// Where a stack lies: how many, in what, and whether that is a bag the
+/// current character wears.
+#[derive(Clone, Copy, Debug)]
+struct Lies {
+    count: i64,
+    parent: [u32; 4],
+    /// Somewhere under the current character.
+    his: bool,
+    worn: bool,
+}
+
+/// The stack to sell from, when the game counts `carries` on him. Sure ways
+/// only: all there is is on him; it is in the bag he wears, or at least under
+/// him in the tree; or one place alone holds just as many. (The bag's place in the tree alone was asked before, and
+/// did not hold: "Not sold", with the one pill there was on him, 2026-12-23.)
+fn his_stack(stacks: &[Lies], carries: i64) -> Option<usize> {
+    let biggest = |pass: &dyn Fn(&Lies) -> bool| (0..stacks.len()).filter(|&i| stacks[i].count > 0 && pass(&stacks[i])).max_by_key(|&i| stacks[i].count);
+    let sum = |pass: &dyn Fn(&Lies) -> bool| stacks.iter().filter(|s| pass(s)).map(|s| s.count.max(0)).sum::<i64>();
+    if carries <= 0 {
+        return None;
+    }
+    if sum(&|_| true) == carries {
+        return biggest(&|_| true);
+    }
+    if sum(&|s| s.worn) == carries {
+        return biggest(&|s| s.worn);
+    }
+    if sum(&|s| s.his) == carries {
+        return biggest(&|s| s.his);
+    }
+    let mut places: Vec<[u32; 4]> = stacks.iter().map(|s| s.parent).collect();
+    places.sort_unstable();
+    places.dedup();
+    places.retain(|p| sum(&|s| s.parent == *p) == carries);
+    match places[..] {
+        [p] => biggest(&|s| s.parent == p),
+        _ => None,
+    }
 }
 
 /// On every call of the shop's hook: the job's next request, or its end.
@@ -359,7 +403,7 @@ pub(crate) unsafe fn tick(image: usize) {
         let next: Option<u64> = match &mut job.kind {
             Kind::Load { item, units, phase } => {
                 let add = |id: u32, n: u32| call(image + crate::shop::ADD_REQUEST, &[u64::from(inv), crate::shop::add_struct_default(id, n, crate::shopmoney::INCOME_KEY) as u64])[0] & 0xffff_ffff;
-                let has_bag = carried(image, inv, crate::shopmoney::STASH_BAG) > 0;
+                let has_bag = crate::shopfence::has_bag(image, inv);
                 match *phase {
                     // His own bag away from him: moved back, never a second one.
                     Phase::Start if !has_bag => match bag_anywhere(image, inv) {
@@ -465,14 +509,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_sale_takes_from_the_bag_he_wears() {
-        let (me, her) = ([1, 2, 3, 4], [5, 6, 7, 8]);
-        assert_eq!(whose_stack(&[(12, her), (2, me)], Some(me), 2), Some(1));
-        assert_eq!(whose_stack(&[(12, her)], Some(me), 2), None);
-        assert_eq!(whose_stack(&[(12, her), (2, me)], None, 2), Some(1));
-        assert_eq!(whose_stack(&[(12, her)], None, 2), None);
-        assert_eq!(whose_stack(&[], Some(me), 0), None);
-        // Taken for her, the money on both being the same.
-        assert_eq!(whose_stack(&[(2, me)], Some(her), 2), Some(0));
+    fn a_sale_takes_what_is_on_him_and_never_what_he_put_away() {
+        let (bag, trunk, other) = ([1, 2, 3, 4], [5, 6, 7, 8], [9, 9, 9, 9]);
+        let s = |count, parent, worn| Lies { count, parent, his: worn, worn };
+        // The one pill there is, wherever the game keeps it.
+        assert_eq!(his_stack(&[s(1, bag, false)], 1), Some(0));
+        assert_eq!(his_stack(&[s(10, bag, false), s(3, bag, false)], 13), Some(0));
+        // 12 put away, 2 on him: the 2, known by the bag or by the number.
+        assert_eq!(his_stack(&[s(12, trunk, false), s(2, bag, true)], 2), Some(1));
+        assert_eq!(his_stack(&[s(12, trunk, false), s(2, bag, false)], 2), Some(1));
+        assert_eq!(his_stack(&[s(10, trunk, false), s(10, bag, false), s(2, bag, false)], 12), Some(1));
+        // Not to be told apart: none.
+        assert_eq!(his_stack(&[s(2, trunk, false), s(2, bag, false)], 2), None);
+        assert_eq!(his_stack(&[s(2, trunk, false), s(2, bag, true)], 2), Some(1));
+        assert_eq!(his_stack(&[s(2, trunk, false), Lies { his: true, ..s(2, bag, false) }], 2), Some(1));
+        assert_eq!(his_stack(&[s(5, trunk, false), s(1, bag, false), s(1, other, false)], 2), None);
+        assert_eq!(his_stack(&[s(12, trunk, false)], 0), None);
+        assert_eq!(his_stack(&[], 3), None);
     }
 }

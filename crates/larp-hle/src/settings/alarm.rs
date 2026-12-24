@@ -141,6 +141,14 @@ pub fn drop_it() {
     }
 }
 
+/// The app closed and the phone put away, for the Wait app (its page stood
+/// over the whole screen for a second as the game came back from black:
+/// 2026-12-23). [`poll`] tells when it is done: anything but `Waiting`.
+pub fn put_away() {
+    phoneapp::close();
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { stage: Stage::Going { since: Instant::now(), end: Outcome::Back, asked: None }, now: 0, hour: 0 });
+}
+
 /// A load: nothing is asked any more (the phone goes with the old save).
 pub fn forget() {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;

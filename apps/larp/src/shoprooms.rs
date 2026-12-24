@@ -882,9 +882,10 @@ unsafe fn gym_near(image: usize, me: [u64; 2], s: &Rooms, pos: [f32; 3], model: 
     unsafe {
         let Some(p) = read_u64(image + OBJECT_POOL).and_then(|o| pool_from(OBJECT_POOL.0, o as usize)) else { return };
         let mut best: Option<([f32; 3], [u64; 2])> = None;
+        let mut rows = Rows::default();
         for k in live(&p) {
             let e = p.storage + k * p.stride;
-            let Some(b) = read(e, 0x90) else { continue };
+            let Some(b) = rows.at(&p, k) else { continue };
             if read_u64(u64_at(&b, 0x20) as usize + 0x60).unwrap_or(0) != key {
                 continue;
             }
@@ -1583,6 +1584,39 @@ fn live(p: &Pool) -> Vec<usize> {
     (0..p.capacity).filter(|&i| u32_at(&f, i * 4) & p.mask == p.mask).collect()
 }
 
+/// The first 0x90 bytes of a pool's entries, for a pass over all of them:
+/// read many at a time. (One system call for each of 3,400 objects took 2 to 4
+/// ms, once a second at that: a small regular stutter, 2026-12-23.)
+#[derive(Default)]
+struct Rows {
+    first: usize,
+    count: usize,
+    bytes: Vec<u8>,
+}
+
+impl Rows {
+    const LEN: usize = 0x90;
+
+    fn at(&mut self, p: &Pool, k: usize) -> Option<[u8; Self::LEN]> {
+        if k >= p.capacity {
+            return None;
+        }
+        if k < self.first || k >= self.first + self.count {
+            // To the end of the last entry's part that is looked at only.
+            let count = (0x1_0000 / p.stride).clamp(1, p.capacity - k);
+            self.count = 0;
+            if let Some(b) = read(p.storage + k * p.stride, (count - 1) * p.stride + Self::LEN) {
+                (self.first, self.count, self.bytes) = (k, count, b);
+            } else {
+                // (A part that cannot be read: this entry alone.)
+                return read(p.storage + k * p.stride, Self::LEN)?.try_into().ok();
+            }
+        }
+        let from = (k - self.first) * p.stride;
+        self.bytes.get(from..from + Self::LEN)?.try_into().ok()
+    }
+}
+
 /// The pools found by the census (rva of the owner pointer).
 static POOLS: Mutex<Vec<Pool>> = Mutex::new(Vec::new());
 
@@ -1642,8 +1676,9 @@ fn census(image: usize) {
 pub(crate) fn objects_near_axes(image: usize, at: [f32; 3], radius: f32, keys: &std::collections::HashSet<u64>) -> Vec<(u64, [f32; 3], [f32; 2], [f32; 2])> {
     let mut out = Vec::new();
     let Some(p) = read_u64(image + OBJECT_POOL).and_then(|o| pool_from(OBJECT_POOL.0, o as usize)) else { return out };
+    let mut rows = Rows::default();
     for k in live(&p) {
-        let Some(b) = read(p.storage + k * p.stride, 0x90) else { continue };
+        let Some(b) = rows.at(&p, k) else { continue };
         if b.get(0x30) != Some(&4) {
             continue;
         }
@@ -1662,8 +1697,9 @@ pub(crate) fn objects_near_axes(image: usize, at: [f32; 3], radius: f32, keys: &
 pub(crate) fn objects_near(image: usize, at: [f32; 3], radius: f32, keys: &std::collections::HashSet<u64>) -> Vec<(u64, [f32; 3])> {
     let mut out = Vec::new();
     let Some(p) = read_u64(image + OBJECT_POOL).and_then(|o| pool_from(OBJECT_POOL.0, o as usize)) else { return out };
+    let mut rows = Rows::default();
     for k in live(&p) {
-        let Some(b) = read(p.storage + k * p.stride, 0x90) else { continue };
+        let Some(b) = rows.at(&p, k) else { continue };
         if b.get(0x30) != Some(&4) {
             continue;
         }
@@ -1720,9 +1756,10 @@ const VEHICLE_POOL_OWNER: Addr = Addr(0xabb_e8c8);
 pub(crate) fn vehicles_near(image: usize, at: [f32; 3], r: f32) -> Vec<(u64, [f32; 3], usize)> {
     let mut out = Vec::new();
     let Some(p) = read_u64(image + VEHICLE_POOL_OWNER).and_then(|o| pool_from(VEHICLE_POOL_OWNER.0, o as usize)) else { return out };
+    let mut rows = Rows::default();
     for i in live(&p) {
         let e = p.storage + i * p.stride;
-        let Some(b) = read(e, 0x90) else { continue };
+        let Some(b) = rows.at(&p, i) else { continue };
         let pos = entity_place(&b);
         if pos.iter().all(|v| v.is_finite()) && ((pos[0] - at[0]).powi(2) + (pos[1] - at[1]).powi(2)).sqrt() < r {
             out.push((read_u64(u64_at(&b, 0x20) as usize + 0x60).unwrap_or(0), pos, e));
@@ -2113,8 +2150,9 @@ fn crowd(image: usize, at: [f32; 3], r: f32) -> (u32, u32) {
     let mut n = (0, 0);
     for (rva, kind) in [(OBJECT_POOL, 4u8), (PED_POOL, 3u8)] {
         let Some(p) = read_u64(image + rva).and_then(|o| pool_from(rva.0, o as usize)) else { continue };
+        let mut rows = Rows::default();
         for i in live(&p) {
-            let Some(b) = read(p.storage + i * p.stride, 0x90) else { continue };
+            let Some(b) = rows.at(&p, i) else { continue };
             if b.get(0x30) == Some(&kind) && dist(entity_place(&b), at) < r {
                 if kind == 4 {
                     n.0 += 1;
@@ -2337,11 +2375,11 @@ pub(crate) const FIXTURES_SOLD: bool = true;
 
 /// The groups (bit = place in the list; new groups only at the end, the
 /// saved flags keep their bits). "bed" is never switched off.
-pub(crate) const FIXTURE_GROUPS: [&str; 27] = ["bed", "fridge", "shower", "workout:kettlebell", "workout:bench", "workout:treadmill", "snacks", "workout:kettlebell2", "tv", "wardrobe", "decor", "garage:storage", "garage:tools", "garage:bench", "staff", "ship:suite", "ship:gym", "ship:crew", "staff:cook", "staff:butler", "ship:security", "ship:party", "ship:stash", "pet:macaw", "pet:cat", "pet:dog", "pet:iguana"];
+pub(crate) const FIXTURE_GROUPS: [&str; 23] = ["bed", "fridge", "shower", "workout:kettlebell", "workout:bench", "workout:treadmill", "snacks", "workout:kettlebell2", "tv", "wardrobe", "decor", "garage:storage", "garage:tools", "garage:bench", "staff", "ship:suite", "ship:gym", "ship:crew", "staff:cook", "staff:butler", "ship:security", "ship:party", "ship:stash"];
 
 /// Packs no home had before they were sold: off by default, also in a home
 /// (or garage) owned before this version.
-const LOOK_GROUPS: [&str; 18] = ["tv", "wardrobe", "garage:storage", "garage:tools", "garage:bench", "staff", "ship:suite", "ship:gym", "ship:crew", "staff:cook", "staff:butler", "ship:security", "ship:party", "ship:stash", "pet:macaw", "pet:cat", "pet:dog", "pet:iguana"];
+const LOOK_GROUPS: [&str; 14] = ["tv", "wardrobe", "garage:storage", "garage:tools", "garage:bench", "staff", "ship:suite", "ship:gym", "ship:crew", "staff:cook", "staff:butler", "ship:security", "ship:party", "ship:stash"];
 
 /// `unless` swaps out base furniture only while its replacement is
 /// installed. Both halves use the same bit and the normal live extras diff.
@@ -4190,9 +4228,10 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                     let keys: Vec<u64> = models.split(',').map(|m| mm3(&m.trim().to_ascii_lowercase())).collect();
                     if let Some(p) = read_u64(image + OBJECT_POOL).and_then(|o| pool_from(OBJECT_POOL.0, o as usize)) {
                         let mut n = 0;
+                        let mut rows = Rows::default();
                         for k in live(&p) {
                             let e = p.storage + k * p.stride;
-                            let Some(b) = read(e, 0x90) else { continue };
+                            let Some(b) = rows.at(&p, k) else { continue };
                             let model = read_u64(u64_at(&b, 0x20) as usize + 0x60).unwrap_or(0);
                             let at = entity_place(&b);
                             if !keys.contains(&model) || dist(at, pos) > 30.0 {
@@ -4776,7 +4815,6 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                 cruise::tick(image, me, s, now);
                 staff::tick(image, me, s, now);
                 fitness::tick(image, me, now);
-                bribes::makers(image, s, now, pos);
                 if s.handoff.is_some() { studio::check_handoff(image, me, s, pos, world); }
                 crate::shophome::fades(image, now);
                 bed_camera(image, s);
@@ -4946,8 +4984,9 @@ unsafe fn rooms(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut Rooms, now: u
                 let models: Vec<u64> = s.table[i].props.iter().map(|p| p.0).collect();
                 let mut orphans = 0;
                 if let Some(p) = read_u64(image + OBJECT_POOL).and_then(|o| pool_from(OBJECT_POOL.0, o as usize)) {
+                    let mut rows = Rows::default();
                     for k in live(&p) {
-                        if let Some(b) = read(p.storage + k * p.stride, 0x90) {
+                        if let Some(b) = rows.at(&p, k) {
                             let key = read_u64(u64_at(&b, 0x20) as usize + 0x60).unwrap_or(0);
                             if b.get(0x30) == Some(&4) && models.contains(&key) && dist(entity_place(&b), s.table[i].at) < s.table[i].radius {
                                 orphans += 1;
@@ -5282,9 +5321,10 @@ unsafe fn strip(image: usize, r: &Room, stripped: &mut Vec<([u64; 2], [f32; 3])>
         return found;
     }
     let Some(p) = read_u64(image + OBJECT_POOL).and_then(|o| pool_from(OBJECT_POOL.0, o as usize)) else { return found };
+    let mut rows = Rows::default();
     for i in live(&p) {
         let e = p.storage + i * p.stride;
-        let Some(b) = read(e, 0x90) else { continue };
+        let Some(b) = rows.at(&p, i) else { continue };
         if b.get(0x30) != Some(&4) {
             continue;
         }
@@ -5460,9 +5500,10 @@ pub(crate) fn gang_left(i: usize) -> i32 {
 unsafe fn people_within(image: usize, at: [f32; 3], r: f32) -> Vec<([u64; 2], u64, [f32; 3])> {
     let mut v = Vec::new();
     let Some(p) = read_u64(image + PED_POOL).and_then(|o| pool_from(PED_POOL.0, o as usize)) else { return v };
+    let mut rows = Rows::default();
     for i in live(&p) {
         let e = p.storage + i * p.stride;
-        let Some(b) = read(e, 0x90) else { continue };
+        let Some(b) = rows.at(&p, i) else { continue };
         let place = entity_place(&b);
         if b.get(0x30) != Some(&3) || dist(place, at) > r || dist(place, at) < 0.3 {
             continue;
@@ -5979,18 +6020,27 @@ mod tests {
     }
 
     #[test]
-    fn pet_upgrades_are_opt_in_even_with_old_all_ones_fixture_masks() {
-        let home = crate::shopentry::STAR_POINT;
-        let old = (1u32 << 23) - 1;
-        for (i, name) in ["pet:macaw", "pet:cat", "pet:dog", "pet:iguana"].iter().enumerate() {
-            let bit = 1 << (23 + i);
-            assert_eq!(group_bit(name), Some((23 + i) as u8));
-            assert_eq!(fixture_default(home) & bit, 0);
-            for known in [old, legacy_known(home, u32::MAX)] {
-                assert_eq!(fixture_merge(home, u32::MAX, known) & bit, 0);
-            }
-            assert_eq!(fixture_merge(home, bit, fixture_known()) & !old & fixture_known(), bit);
+    fn a_pool_read_in_bulk_gives_each_entry_its_own_bytes() {
+        const STRIDE: usize = 0x110;
+        let n = 1_000;
+        let store: Vec<u8> = (0..n * STRIDE).map(|i| ((i / STRIDE) * 7 + i % STRIDE) as u8).collect();
+        let p = Pool { rva: 0, storage: store.as_ptr() as usize, stride: STRIDE, capacity: n, flags: 0, mask: 1 };
+        let mut rows = Rows::default();
+        for k in (0..n).filter(|k| k % 3 != 1).chain([0, 999, 5]) {
+            assert_eq!(rows.at(&p, k).unwrap()[..], store[k * STRIDE..k * STRIDE + Rows::LEN], "{k}");
         }
+        assert!(rows.at(&p, n).is_none());
+    }
+
+    /// A save from when pets were sold (bits 23 to 26) loads, and means none.
+    #[test]
+    fn old_pet_flags_mean_nothing() {
+        let home = crate::shopentry::STAR_POINT;
+        assert_eq!(FIXTURE_GROUPS.len(), 23);
+        assert!(!FIXTURE_GROUPS.iter().any(|g| g.starts_with("pet:")));
+        let pets = 0b1111 << 23;
+        assert_eq!(fixture_known() & pets, 0);
+        assert_eq!(fixture_merge(home, pets | 1, pets | 1) & fixture_known(), fixture_merge(home, 1, 1) & fixture_known());
     }
 
     /// Every home has its own room, and every fixture group is known.

@@ -1738,6 +1738,59 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
     }
 }
 
+/// Everything the mod sells is paid from the Bank of Hialeah, and a refund
+/// goes back there: the name of the bank's line, none for what moves cash
+/// itself (a deposit, the stashes, casino chips, the sleep save, tests).
+fn from_bank(ask: Ask, who: &str) -> Option<&'static str> {
+    if let Ask::Income(_) = ask {
+        return (who == "a refund").then_some("Refund");
+    }
+    Some(match who {
+        "the bank" | "casino chips" | "a save after sleeping" => return None,
+        w if w.starts_with("the stash") || w.starts_with("a test") => return None,
+        "a shop purchase" => "Market",
+        "a business" => "Business bought",
+        "an upgrade" => "Business upgrade",
+        "the empire" => "Empire",
+        "a property" => "Shillow",
+        "home furniture" => "Pandakea",
+        "a home's fixture" => "Home upgrade",
+        "a bribe" => "Bribe",
+        "Merryweather" | "a Merryweather contract" => "Merryweather",
+        "a boat's handling" | "a boat's pickup" => "Dock Tease",
+        "a yacht's crew or deck" => "Yacht",
+        "the cruise ship" => "Cruise ship",
+        "the parking lot" => "Parking lot",
+        _ => "Purchase",
+    })
+}
+
+/// Paid (or given back) in the mod's own bank, at once. The outcome waits
+/// for its owner like any other, so a save never falls between the two.
+fn bank_payment(ask: Ask, who: &str, label: &str) -> Result<u64, String> {
+    if !crate::modsave::ready() {
+        return Err("Payments are not ready yet. Try again in a moment.".into());
+    }
+    let before = crate::shopbank::balance();
+    let after = match ask {
+        Ask::Income(n) => {
+            crate::shopbank::put(n.into(), label);
+            before + i64::from(n)
+        }
+        Ask::Charge(0) => before,
+        Ask::Charge(n) => {
+            if !crate::shopbank::charge(n.into(), label) {
+                return Err(format!("Not enough money in the bank. You need {} more. Deposit it in the Bank app.", money(i64::from(n) - before)));
+            }
+            before - i64::from(n)
+        }
+    };
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    tracing::info!("money: #{id} for {who}: {ask:?} at the Bank of Hialeah, {} -> {}", money(before), money(after));
+    remember_outcome(id, Outcome { ask, state: Some(5), code: 0, before, after });
+    Ok(id)
+}
+
 /// Asks the title for `ask` on behalf of `who` (for the log); the ticket to
 /// collect the outcome with ([`take`]), or why not (nothing asked then).
 ///
@@ -1751,6 +1804,9 @@ pub(crate) unsafe fn start(image: usize, inventory: u32, ask: Ask, who: &'static
     }
     if who == "a shop purchase" {
         *PRIMARY_RECEIPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    if let Some(label) = from_bank(ask, who) {
+        return bank_payment(ask, who, label);
     }
     // SAFETY: by contract, throughout.
     unsafe {
@@ -2127,6 +2183,21 @@ mod payment_tests {
         Purse {
             confirmed: true, mine, wallet: None, pocket: 0, ids: vec![],
             crowded: vec![], into: vec![],
+        }
+    }
+
+    #[test]
+    fn purchases_come_out_of_the_bank_and_cash_moves_do_not() {
+        for who in ["a shop purchase", "a business", "an upgrade", "the empire", "a property", "home furniture", "a home's fixture", "a bribe", "Merryweather",
+            "a Merryweather contract", "a boat's handling", "a boat's pickup", "a yacht's crew or deck", "the cruise ship", "the parking lot"] {
+            assert!(from_bank(Ask::Charge(5), who).is_some_and(|l| l != "Purchase"), "{who}");
+        }
+        for who in ["the bank", "casino chips", "a save after sleeping", "the stash (in)", "the stash (test)", "a test (LARP_MONEY_TEST)"] {
+            assert_eq!(from_bank(Ask::Charge(5), who), None, "{who}");
+        }
+        assert!(from_bank(Ask::Income(5), "a refund").is_some());
+        for who in ["the bank", "casino chips", "the stash (out)", "a test income"] {
+            assert_eq!(from_bank(Ask::Income(5), who), None, "{who}");
         }
     }
 

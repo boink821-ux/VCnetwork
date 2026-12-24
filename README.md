@@ -6,21 +6,31 @@ A phone network for GTA VI story mode on PC, for the unofficial [VODKA](https://
 
 > **This is a modified version of [PandaMart v7](https://github.com/Leering/PandaMart) by Leering.** It is not the original. Please don't report its problems to the original authors.
 
-**Status:** in development. The code here is version 1.2 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+**Status:** in development. The code here is version 1.3 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 **Made for VODKA only.** It hasn't been tested on LARP or other builds, where the phone pages may look different or not show up.
+
+## New in 1.3 beta
+
+- A new look for the Market, homes, businesses and the furniture shop, with more on each screen.
+- Everything you buy is paid from the Bank of Hialeah.
+- One buyer at Key Lento takes everything in your stash bag, the game's own loot included.
+- Business takings land in your bank by themselves.
+- Selling works again. It was broken in 1.2.
+
+The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What you can do
 
 - **Text people.** Mandy, Cal, Dunk and Vicki talk back, come hang out and fight beside you. Insult Lucia and she comes looking for you.
 - **Run drugs** for Pete through the swamp at night, with cops and airboats after you.
-- **Own drug businesses:** buy the place, keep it supplied and take the goods to buyers across the map.
+- **Own drug businesses:** buy the place, keep it supplied and sell the goods at the Key Lento garage.
 - **Hire Merryweather**, from one watchman to a black ops team.
 - **Control the weather**, including hurricanes that flood the streets.
 - **Buy, rent out and sell property** on Shillow.
 - **Buy cars and boats**, and have your boats put in the water near you.
 - **Gamble** in the casino: slots, roulette, cards and horses.
-- **Bank** at the Bank of Hialeah, where your earnings land.
+- **Bank** at the Bank of Hialeah, where your earnings land and your purchases are paid from.
 
 | | |
 |---|---|
@@ -89,6 +99,7 @@ I spent hours building and debugging this with vibe coding.
 - [PandaMart](https://github.com/Leering/PandaMart) by Leering
 - [VODKA](https://github.com/skuza-oss/vodka) by skuza
 - [VISE](https://github.com/letilav0/VISE) by letilav0 and [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit
+- Merge Da Bags by NaveeleaL, for how stash bags work
 - "Open GTA 6 Map" by fbritoferreira (CC BY 4.0), for the coast places
 
 Licensed under [GPL-3.0-or-later](LICENSE). PandaMart's own files are MIT ([LICENSE-PandaMart-MIT.txt](LICENSE-PandaMart-MIT.txt)). Full credits are in [NOTICE.txt](NOTICE.txt).

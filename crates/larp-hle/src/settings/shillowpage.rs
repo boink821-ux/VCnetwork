@@ -209,7 +209,7 @@ fn property(p: &Property, cash: i64) -> ShillowView {
 pub(super) fn page(a: &mut App, notice: Option<String>) -> Page {
     let all = shillow::view();
     let b = &mut a.shillow;
-    let cash = shop::money_now().unwrap_or(0).max(0);
+    let cash = shop::bank::balance().max(0);
     let picked = b.pick.and_then(|id| all.iter().find(|p| p.id == id));
     let rows = listed(&all, b.tab);
     b.at = b.at.min(rows.len().saturating_sub(1));

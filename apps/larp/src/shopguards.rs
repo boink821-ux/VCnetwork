@@ -187,6 +187,8 @@ const KNOCK_OUT: Addr = Addr(0x44c_7010);
 const KNOCK_TIME: Addr = Addr(0x44c_6fb0);
 const WAKE: Addr = Addr(0x4bd_3f60);
 const IS_RAGDOLL: Addr = Addr(0x4bd_1410);
+/// IS_PED_FLEEING (ped 2).
+const FLEEING: Addr = Addr(0x4bd_05e0);
 const INVINCIBLE: Addr = Addr(0x3c1_4370);
 /// GET_SAFE_COORD_FOR_PED (place 2, on ground, out place, flags) -> bool;
 /// GET_GAMEPLAY_CAM_ROT.
@@ -257,10 +259,13 @@ const CA_ALWAYS_FLEE: u64 = 8;
 const CA_DISABLE_FLEE: u64 = 43;
 const CA_DRIVEBYS: u64 = 61;
 const CA_LEAVE_VEHICLES: u64 = 75;
+const CA_FLEE_IN_VEHICLE: u64 = 65;
 const CA_USE_COVER: u64 = 102;
 /// Config flags [C: vise]: 7 DontInfluenceWantedLevel, 222 NeverLeavesGroup.
 const PCF_NO_WANTED: u64 = 7;
 const PCF_NEVER_LEAVES_GROUP: u64 = 222;
+/// 59 DisableExplosionReactions.
+const PCF_NO_BLAST_REACTION: u64 = 59;
 /// LAW::_SUPPRESS_WITNESSES_FOR_PED and _SUPPRESS_WITNESS_REPORTS_FOR_PED
 /// (ped 2, on) [vise's table: medium and low confidence]: a guard's shots and
 /// kills not seen or reported as crimes (the owner's play, 19:02: 2 stars 18 s
@@ -572,6 +577,45 @@ fn hurry(d: f32) -> f32 {
     if d > 40.0 { 1.8 } else if d > 20.0 { 1.5 } else if d > 11.0 { 1.25 } else { 1.0 }
 }
 
+/// Keeps a friend or a guard from running off when shots fall or somebody is
+/// hurt near him: his combat attributes hold in a fight, but the scare of an
+/// event round him sent him away for a moment all the same (2026-12-23). Once
+/// he runs he is stopped, and deaf to events for a while; longer when it
+/// happens again soon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Nerve {
+    /// Deaf to events until then; 0: he hears them.
+    calm_until: u64,
+    last: u64,
+    times: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Steady { Nothing, Stop, Release }
+
+impl Nerve {
+    const NEW: Self = Self { calm_until: 0, last: 0, times: 0 };
+
+    fn step(&mut self, flees: bool, now: u64) -> Steady {
+        if flees {
+            // (Asked again after half a second at the soonest: the stop needs
+            // a moment to show.)
+            if self.times > 0 && now < self.last + 500 {
+                return Steady::Nothing;
+            }
+            self.times = if self.times > 0 && now < self.last + 60_000 { self.times + 1 } else { 1 };
+            self.last = now;
+            self.calm_until = now + if self.times > 1 { 20_000 } else { 8_000 };
+            return Steady::Stop;
+        }
+        if self.calm_until != 0 && now >= self.calm_until {
+            self.calm_until = 0;
+            return Steady::Release;
+        }
+        Steady::Nothing
+    }
+}
+
 /// A group member can walk away in response to an ambient event without
 /// leaving the group. Give normal group pathfinding time to catch up first.
 #[derive(Clone, Copy)]
@@ -709,6 +753,7 @@ struct Body {
     floor: i32,
     down_until: u64,
     up_check: u64,
+    nerve: Nerve,
 }
 
 impl Body {
@@ -749,6 +794,7 @@ impl Body {
             floor: 0,
             down_until: 0,
             up_check: 0,
+            nerve: Nerve::NEW,
         }
     }
 }
@@ -1784,13 +1830,14 @@ unsafe fn configure(image: usize, me: [u64; 2], s: &mut State, i: usize, now: u6
         call(image + SET_REL, &[p[0], p[1], u64::from(REL_PLAYER_ALLY)]);
         call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
         call(image + FLEE_ATTRIBUTES, &[p[0], p[1], 0, 0]);
-        for (a, on) in [(CA_ALWAYS_FIGHT, 1), (CA_DISABLE_FLEE, 1), (CA_ALWAYS_FLEE, 0), (CA_USE_COVER, 1), (CA_LEAVE_VEHICLES, 1), (CA_EQUIP_BEST, 1), (CA_DRIVEBYS, 1)] {
+        for (a, on) in [(CA_ALWAYS_FIGHT, 1), (CA_DISABLE_FLEE, 1), (CA_ALWAYS_FLEE, 0), (CA_FLEE_IN_VEHICLE, 0), (CA_USE_COVER, 1), (CA_LEAVE_VEHICLES, 1), (CA_EQUIP_BEST, 1), (CA_DRIVEBYS, 1)] {
             call(image + COMBAT_ATTR, &[p[0], p[1], a, on]);
         }
         call(image + COMBAT_ABILITY, &[p[0], p[1], tier.ability]);
         call(image + ACCURACY, &[p[0], p[1], tier.accuracy]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_WANTED, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NEVER_LEAVES_GROUP, 1]);
+        call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_BLAST_REACTION, 1]);
         if switch("LARP_GUARDS_WITNESS").as_deref() != Some("0") {
             call(image + SUPPRESS_WITNESSES, &[p[0], p[1], 1]);
             call(image + SUPPRESS_REPORTS, &[p[0], p[1], 1]);
@@ -2338,6 +2385,29 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
             bm.wait_at = None;
             bm.group_check_at = 0;
             call(image + CLEAR_TASKS, &[p[0], p[1], 1, 0]);
+        }
+        // He does not run from trouble.
+        if image + FLEEING != 0 {
+            let flees = yes(call(image + FLEEING, &[p[0], p[1]]));
+            match s.bodies[i].nerve.step(flees, now) {
+                Steady::Stop => {
+                    let rides = vehicle_of(image, p).is_some();
+                    call(image + BLOCK_EVENTS, &[p[0], p[1], 1]);
+                    // (Out of a car his tasks are his seat's: left alone.)
+                    if !rides {
+                        call(image + CLEAR_TASKS, &[p[0], p[1], 1, 0]);
+                        if d > 4.0 && !b.arrives && my_car.is_none() {
+                            follow_task(image, me, p, i, true);
+                        }
+                    }
+                    let n = s.bodies[i].nerve;
+                    tracing::info!("guards: guard {} ({}) ran from trouble, {d:.0} m off, in a car {rides}: stopped, calm for {} s", i + 1, TIERS[b.tier].name, (n.calm_until - now) / 1000);
+                }
+                Steady::Release => {
+                    call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                }
+                Steady::Nothing => {}
+            }
         }
         // On his way over: he runs to him, or to a seat of his car.
         if b.arrives {
@@ -3060,6 +3130,23 @@ mod tests {
             let last = t.models.last().unwrap();
             assert!(t.models.len() > 1 && last.contains("security"), "{}: {last}", t.name);
         }
+    }
+
+    #[test]
+    fn a_friend_who_runs_is_stopped_and_hears_again_later() {
+        let mut n = Nerve::NEW;
+        assert_eq!(n.step(false, 1_000), Steady::Nothing);
+        assert_eq!(n.step(true, 1_100), Steady::Stop);
+        // The stop takes a moment; no second one at once.
+        assert_eq!(n.step(true, 1_300), Steady::Nothing);
+        assert_eq!(n.step(false, 5_000), Steady::Nothing);
+        assert_eq!(n.step(false, 9_100), Steady::Release);
+        assert_eq!(n.step(false, 9_200), Steady::Nothing);
+        // Again within the minute: calm for longer.
+        assert_eq!((n.step(true, 9_300), n.calm_until), (Steady::Stop, 29_300));
+        assert_eq!(n.step(false, 29_300), Steady::Release);
+        // Much later it counts anew.
+        assert_eq!((n.step(true, 100_000), n.calm_until), (Steady::Stop, 108_000));
     }
 
     #[test]

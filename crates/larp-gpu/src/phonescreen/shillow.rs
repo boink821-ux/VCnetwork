@@ -113,7 +113,7 @@ fn shown(c: &mut Canvas, photo: &Option<PathBuf>, kind: Sketch, x: f32, y: f32, 
 pub(super) fn paint(c: &mut Canvas, s: &Shillow) {
     c.block(0., 0., 320., 640., 0., WHITE);
     c.print(18., 27., 120., 18., 700, INK, "Shillow", 0);
-    c.print(302., 30., 150., 14., 600, GREY, &format!("Cash {}", s.cash), 2);
+    c.print(302., 30., 150., 14., 600, GREY, &format!("Bank {}", s.cash), 2);
     if let Some(tab) = s.tab {
         for (i, name) in ["Portfolio", "Homes", "Land"].iter().enumerate() {
             let x = 18. + i as f32 * 96.;

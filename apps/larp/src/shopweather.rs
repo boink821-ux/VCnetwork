@@ -41,19 +41,31 @@ struct Pending {
 }
 
 /// What follows each kind (a place in KINDS), and how likely.
+/// (About 12 % of the time wet, a quarter of an hour of playing at once, and a
+/// hurricane every 18 days. It was 30 %, 40 minutes and nine days: "it feels
+/// like it rains a lot", 2026-12-23.)
 const NEXT: [&[(usize, u32)]; KINDS.len()] = [
+    &[(1, 3), (2, 2), (3, 2)],
+    &[(2, 4), (3, 5)],
+    &[(1, 4), (3, 5), (5, 1)],
+    &[(1, 4), (2, 3), (4, 4), (6, 3)],
+    &[(3, 3), (6, 5), (7, 2)],
     &[(1, 2), (3, 3)],
-    &[(2, 3), (3, 5)],
-    &[(1, 4), (3, 4), (5, 1)],
-    &[(1, 4), (2, 2), (4, 3), (6, 2)],
-    &[(3, 3), (6, 4), (7, 3)],
-    &[(2, 3), (3, 3)],
-    &[(3, 4), (4, 2), (7, 3)],
-    &[(6, 3), (4, 2), (HURRICANE, 1)],
-    &[(7, 2), (6, 3)],
+    &[(3, 4), (1, 2), (7, 3)],
+    &[(3, 4), (6, 2), (4, 1), (HURRICANE, 1)],
+    &[(6, 3), (4, 2)],
     &[],
     &[],
 ];
+/// How long each kind stays: at least, and at most (hours of the title's).
+fn stays(kind: usize) -> (i64, i64) {
+    match kind {
+        1 | 2 => (3, 7),
+        6 | 7 => (1, 3),
+        HURRICANE => (2, 4),
+        _ => (2, 5),
+    }
+}
 const HURRICANE: usize = 8;
 const HOUR: i64 = 3_600;
 /// A mission is taken to go on this long after its objective last showed.
@@ -65,6 +77,15 @@ const CALM_FOR: Duration = Duration::from_secs(300);
 /// objective line (shophud.rs HUD_LOG): bytes 0x18d-0x1a4 are what it shows.
 const OBJECTIVE: Addr = Addr(0x9e2_4de8);
 const ALERT_FOR: Duration = Duration::from_secs(20);
+/// How often the weather is looked at. A weather that was set stays by itself:
+/// the title's cycle stands still while one is forced (Kerosene's notes, MIT,
+/// ACDevkit), and the launcher's watchdog only has to see the flag blink
+/// (`flag_down`). (It was looked at on every call, 1,700 a second, for a tenth
+/// of the game's time; in the owner's 8 minutes of hurricane it never went:
+/// 2026-12-23.)
+const LOOK: Duration = Duration::from_millis(250);
+/// The sea rises in steps of these.
+const LOOK_SEA: Duration = Duration::from_millis(100);
 const CUTSCENE: Addr = Addr(0x4bf_56c0);
 /// The byte of SET_MISSION_FLAG.
 const ON_MISSION: Addr = Addr(0x9e4_0e38);
@@ -103,10 +124,11 @@ impl Auto {
         ways.iter().find(|w| { let here = n < w.1; if !here { n -= w.1; } here }).map(|w| w.0)
     }
 
-    /// The next change, two to six hours on.
+    /// The next change, when what it is now has had its time.
     fn plan(&mut self, now: i64, has: &[bool]) {
         let at = self.at;
-        let wait = 2 * HOUR + i64::from(self.roll(4 * HOUR as u32));
+        let (least, most) = stays(at);
+        let wait = least * HOUR + i64::from(self.roll(((most - least) * HOUR) as u32));
         self.next = self.after(at, has).map(|k| (k, now + wait));
         self.warned = false;
     }
@@ -118,7 +140,7 @@ impl Auto {
             return Due::Nothing;
         };
         // (The date went back: another save. Or on by days: asleep.)
-        if when > now + 7 * HOUR {
+        if when > now + 8 * HOUR {
             self.plan(now, has);
             return Due::Nothing;
         }
@@ -520,7 +542,7 @@ pub(crate) unsafe fn tick(image: usize) {
     if asked.is_none() && s.look.is_some_and(|t| now < t) {
         return;
     }
-    s.look = Some(now + Duration::from_millis(if s.hold.frozen { 0 } else if s.surge.still() { 500 } else { 100 }));
+    s.look = Some(now + if s.surge.still() { LOOK } else { LOOK_SEA });
     let types = *s.types.get_or_insert_with(|| {
         let all = loaded(image);
         tracing::info!("weather: the title's types: {:08x?}", all);
@@ -679,7 +701,7 @@ fn a_hurricane_comes_out_of_a_storm_an_hour_after_its_warning() {
     let has = [true; KINDS.len()];
     let mut a = Auto { on: true, seed: 5, at: 3, ..Auto::default() };
     let (mut warned, mut seen) = (None, [0u32; KINDS.len()]);
-    let mut last = (3, 0);
+    let (mut last, mut spent) = ((3, 0), [0i64; KINDS.len()]);
     // Two years of the title's time, looked at every five minutes of it.
     for t in (0..720 * 24 * HOUR).step_by(300) {
         let was = a.at;
@@ -690,7 +712,8 @@ fn a_hurricane_comes_out_of_a_storm_an_hour_after_its_warning() {
                 assert!(NEXT[was].iter().any(|w| w.0 == k), "{was} -> {k}");
                 assert_eq!(over, was == HURRICANE);
                 assert_eq!(k == HURRICANE, warned.take().is_some_and(|w| t == w + HOUR));
-                assert!((2 * HOUR..=7 * HOUR).contains(&(t - last.1)), "{}", t - last.1);
+                assert!((HOUR..=8 * HOUR).contains(&(t - last.1)), "{}", t - last.1);
+                spent[was] += t - last.1;
                 last = (k, t);
                 seen[k] += 1;
             }
@@ -698,8 +721,11 @@ fn a_hurricane_comes_out_of_a_storm_an_hour_after_its_warning() {
     }
     let all: u32 = seen.iter().sum();
     assert!((3_600..5_400).contains(&all), "{all}");
-    // About one change in fifty, for they flood; every kind now and then.
-    assert!((all / 80..all / 32).contains(&seen[HURRICANE]), "{seen:?}");
+    // Every three weeks or so, for they flood; every kind now and then.
+    assert!((720 / 40..720 / 12).contains(&seen[HURRICANE]), "{seen:?}");
+    // Mostly dry: Florida, not Seattle.
+    let wet = 100 * spent[6..=HURRICANE].iter().sum::<i64>() / spent.iter().sum::<i64>();
+    assert!((11..=19).contains(&wet), "{wet} % of the time wet");
     assert!(seen[1..=HURRICANE].iter().all(|n| *n > 0), "{seen:?}");
 }
 
@@ -714,7 +740,7 @@ fn slept_through_or_loaded_it_starts_well() {
     // The clock of an older save: planned anew.
     let mut a = Auto { on: true, seed: 1, at: 1, next: Some((3, 900_000)), ..Auto::default() };
     assert_eq!(a.due(5_000, &has), Due::Nothing);
-    assert!(a.next.unwrap().1 <= 5_000 + 6 * HOUR);
+    assert!(a.next.unwrap().1 <= 5_000 + 7 * HOUR);
     // Only what the title has.
     let mut few = [false; KINDS.len()];
     (few[1], few[3]) = (true, true);
@@ -798,4 +824,13 @@ fn the_sea_comes_up_slowly_and_goes_all_the_way_back() {
     restore(&[]);
     let s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     assert!(s.surge.drop && s.surge.still());
+}
+
+#[test]
+fn the_flag_blinks_for_the_watchdog_at_the_pace_it_is_looked_at() {
+    // Wherever the looks fall: down once in every 5 s, and up again after.
+    for first in (0..250).step_by(7) {
+        let looks: Vec<bool> = (0..).map(|n| Duration::from_millis(first) + LOOK * n).take_while(|t| t.as_secs() < 60).map(flag_down).collect();
+        assert!(looks.chunks(20).all(|c| c.contains(&true) && c.contains(&false)), "{first}");
+    }
 }

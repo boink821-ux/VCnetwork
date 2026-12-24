@@ -81,7 +81,7 @@ const PACKS: [Pack; 16] = [
     Pack { group: "garage:bench", name: "Bench vice and grinder", about: "A vice and a bench grinder on the workbench.", prices: Some([K::GARAGE_BENCH; 4]), needs: None },
     Pack { group: "staff", name: "Housekeeper", about: "A housekeeper, on hand whenever you are home. Hold Y beside her for a meal: {meal} pass and your health fills up.", prices: Some([K::HOUSEKEEPER_MID, K::HOUSEKEEPER_MID, K::HOUSEKEEPER_UPPER, K::HOUSEKEEPER_LUXURY]), needs: None },
     Pack { group: "staff:cook", name: "Cook", about: "A cook, in the kitchen whenever you are home. Hold Y beside him for a meal: {meal} pass and your health fills up.", prices: Some([K::COOK; 4]), needs: None },
-    Pack { group: "staff:butler", name: "Butler", about: "Hold Y beside him in the gym for a meal and a clean-up. In {meal}, your health and stamina fill up and he reports takings awaiting collection.", prices: Some([K::BUTLER; 4]), needs: None },
+    Pack { group: "staff:butler", name: "Butler", about: "Hold Y beside him in the gym for a meal and a clean-up. In {meal}, your health and stamina fill up and he tells you what your businesses have made since the last bank deposit.", prices: Some([K::BUTLER; 4]), needs: None },
 ];
 
 /// A garage's free decor (UPGRADES.md: the garage poster).
@@ -200,7 +200,6 @@ fn parts(key: u32) -> Option<(usize, &'static crate::shopentry::Way, &'static st
     let i = (key >> 8 & 0xff) as usize;
     let w = way(i)?;
     let group = crate::shoprooms::FIXTURE_GROUPS.get((key & 0xff) as usize)?;
-    if group.starts_with("pet:") { return None; } // legacy fixture IDs can no longer submit orders
     // Old phone requests can refer to equipment a home no longer sells.
     if group.starts_with("workout:") && (!gym_offer(w.key, group)
         || !crate::shoprooms::fixture_groups_of(w.key).contains(group)) {
@@ -481,18 +480,6 @@ mod tests {
         set_fixture(home, "workout:treadmill", false);
         // The other homes have a place for each.
         assert_eq!(crate::shoprooms::wall_taken_by(crate::shopentry::VICE_SEVEN_CONDO, w.group), None);
-    }
-
-    #[test]
-    fn pet_orders_have_moved_out_of_customize() {
-        let catalog = rows();
-        for (i, _) in crate::shopentry::WAYS.iter().enumerate() {
-            for bit in 23..=26 {
-                let old = key(i,bit);
-                assert!(!catalog.iter().any(|row| row.key==old));
-                assert!(parts(old).is_none());
-            }
-        }
     }
 
     #[test]

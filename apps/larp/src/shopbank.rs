@@ -1,7 +1,8 @@
 //! The bank inside VC Network: what its apps earn him (rent, takings, sales)
 //! comes in here at once, in the mod's own state, and he moves it to BuckMe
 //! when he likes. So a payment never waits for the title, nor meets a limit
-//! of its. The casino's chips and what he buys do not go through it.
+//! of its. What he buys in the mod is paid from here (`shopmoney::start`);
+//! only the casino's chips and the stashes use his cash.
 //!
 //! The parts that wait for a payment of the title's (a ticket, then its
 //! [`Outcome`]) do the same here: [`start`] and [`take`].
@@ -138,6 +139,7 @@ pub(crate) fn restore(lines: &[String]) {
     // Nothing asked for in the game before goes on in this one.
     bank::take_ask();
     bank::publish(View { balance: s.balance, ..View::default() });
+    bank::set_balance(s.balance);
     *state() = s;
 }
 
@@ -153,6 +155,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         TODAY.store(clock.div_euclid(DAY), Ordering::Relaxed);
     }
     let mut s = state();
+    bank::set_balance(s.balance);
     if let Some(ticket) = s.job {
         let Some(o) = shopmoney::take(ticket) else { return };
         s.job = None;
