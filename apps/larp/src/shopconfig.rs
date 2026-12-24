@@ -109,7 +109,7 @@ tunables! {
     HOME_SKY_LOFT: "homes" "sky_loft" 1_800_000 [0, MONEY] 0 "dollars" "Vice Seven Sky Loft.";
     HOME_KEY_LENTO_BEACH_HOUSE: "homes" "key_lento_beach_house" 650_000 [0, MONEY] 0 "dollars" "Key Lento Beach House.";
     HOME_VICE_SEVEN_CONDO: "homes" "vice_seven_condo" 850_000 [0, MONEY] 0 "dollars" "Vice Seven Condo.";
-    HOME_PEGASSI_PENTHOUSE: "homes" "pegassi_penthouse" 2_500_000 [0, MONEY] 0 "dollars" "Pegassi Penthouse.";
+    HOME_PEGASSI_PENTHOUSE: "homes" "pegassi_penthouse" 25_000_000 [0, MONEY] 0 "dollars" "Pegassi Penthouse.";
 
     SWITCH_KEY_LENTO_HOUSE: "home_switches" "key_lento_house_on" 0 [0, 1] 0 "1 on, 0 off" "Key Lento House.";
     SWITCH_KEY_LENTO_BEACH_HOUSE: "home_switches" "key_lento_beach_house_on" 0 [0, 1] 0 "1 on, 0 off" "Key Lento Beach House.";
@@ -339,6 +339,12 @@ tunables! {
     OP_NORTHWOOD_SUPPLY_CAP: "operations" "northwood_sawmill_supplies_most" 80 [1, 1000] 0 "units" "Most supplies it holds.";
     OP_NORTHWOOD_SUPPLY_COST: "operations" "northwood_sawmill_supply_price" 625 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
     OP_NORTHWOOD_UNIT: "operations" "northwood_sawmill_sell_price" 2_500 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one skimmed brick, before the distance bonus.";
+    OP_COTTON_PRICE: "operations" "cottonmouth_lab_price" 80_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab (bags of crystal).";
+    OP_COTTON_RATE: "operations" "cottonmouth_lab_per_hour" 100.0 [0.1, 1000] 1 "units an in-game hour" "Bags of crystal done in an hour of cooking.";
+    OP_COTTON_CAP: "operations" "cottonmouth_lab_stock_most" 20 [1, 1000] 0 "units" "Most bags of crystal one cook makes.";
+    OP_COTTON_SUPPLY_CAP: "operations" "cottonmouth_lab_supplies_most" 20 [1, 1000] 0 "units" "Most supplies it holds.";
+    OP_COTTON_SUPPLY_COST: "operations" "cottonmouth_lab_supply_price" 300 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
+    OP_COTTON_UNIT: "operations" "cottonmouth_lab_sell_price" 1_500 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one bag of crystal, before the distance bonus.";
 
     UP_TRAILER_BULK: "operation_upgrades" "sunrise_trailer_bulk_supplier" 7_000 [0, MONEY] 0 "dollars" "Sunrise RV Park Trailer: Bulk supplier.";
     UP_TRAILER_PREMIUM: "operation_upgrades" "sunrise_trailer_premium_product" 15_000 [0, MONEY] 0 "dollars" "Sunrise RV Park Trailer: Premium product.";
@@ -361,6 +367,9 @@ tunables! {
     UP_NORTHWOOD_BULK: "operation_upgrades" "northwood_sawmill_bulk_supplier" 150_000 [0, MONEY] 0 "dollars" "Northwood Sawmill bulk supplier.";
     UP_NORTHWOOD_PREMIUM: "operation_upgrades" "northwood_sawmill_premium_product" 300_000 [0, MONEY] 0 "dollars" "Northwood Sawmill premium product.";
     UP_NORTHWOOD_STOCKROOM: "operation_upgrades" "northwood_sawmill_bigger_stockroom" 562_500 [0, MONEY] 0 "dollars" "Northwood Sawmill bigger stockroom.";
+    UP_COTTON_BULK: "operation_upgrades" "cottonmouth_lab_bulk_supplier" 18_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab: Bulk supplier.";
+    UP_COTTON_PREMIUM: "operation_upgrades" "cottonmouth_lab_premium_product" 27_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab: Premium product.";
+    UP_COTTON_STOCKROOM: "operation_upgrades" "cottonmouth_lab_bigger_stockroom" 45_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab: Bigger stockroom.";
     BULK_DISCOUNT_PERCENT: "operation_upgrades" "bulk_supplier_discount_percent" 20 [0, 100] 0 "percent" "What the bulk supplier takes off the price of supplies.";
     PREMIUM_PERCENT: "operation_upgrades" "premium_product_percent" 10 [0, 400] 0 "percent" "What premium product adds to a buyer's price.";
     STOCKROOM_PERCENT: "operation_upgrades" "bigger_stockroom_percent" 25 [0, 400] 0 "percent" "What the bigger stockroom adds to the most stock and supplies.";
@@ -810,7 +819,7 @@ mod tests {
         assert_eq!(r.values[K::HOME_VICE_SEVEN_CONDO as usize], 900_000.0);
         assert_eq!(r.values[K::LOOK_MINUTES as usize], 7.0);
         assert_eq!(r.values[K::LOOK_PRICE as usize], 30_000.0);
-        assert_eq!(r.values[K::HOME_PEGASSI_PENTHOUSE as usize], 2_500_000.0);
+        assert_eq!(r.values[K::HOME_PEGASSI_PENTHOUSE as usize], 25_000_000.0);
         // The key alone finds it, in any section or none; case does not matter.
         let r = parse("Vice_Seven_Condo=1\n");
         assert_eq!(r.values[K::HOME_VICE_SEVEN_CONDO as usize], 1.0);

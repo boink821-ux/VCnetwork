@@ -32,6 +32,12 @@ mod dockpage;
 mod crewpage;
 #[path = "waitpage.rs"]
 mod waitpage;
+#[path = "quitpage.rs"]
+mod quitpage;
+#[path = "alleypage.rs"]
+mod alleypage;
+#[path = "helppage.rs"]
+mod helppage;
 #[path = "radiopage.rs"]
 mod radiopage;
 
@@ -86,7 +92,7 @@ fn on_home_page(groups: &[Group]) -> Vec<usize> {
 }
 
 /// The apps of the network: icon, name, what it is for, the groups in it.
-const NET: [(AppIcon, &str, &str, &[&str]); 13] = [
+const NET: [(AppIcon, &str, &str, &[&str]); 15] = [
     (AppIcon::Shillow, "Shillow", "Buy property, rent it, sell it", &[]),
     (AppIcon::Market, "Market", "Buy and sell vehicles", &["My Vehicles", "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Other"]),
     (AppIcon::Dock, "Dock Tease", "Your boats, put in the nearest water", &[]),
@@ -94,11 +100,13 @@ const NET: [(AppIcon, &str, &str, &[&str]); 13] = [
     (AppIcon::Mine, "My Business", "The businesses you own and their takings", &[MINE]),
     (AppIcon::Business, "ZitBuySell", "Buy a business that pays you daily", &["Businesses"]),
     (AppIcon::Underworld, "Underworld", "Drug businesses, their buyer and a crooked law firm", &["Empire", "Buyers", "Bribes"]),
-    (AppIcon::Crew, "Crew", "Text your friends, hire Merryweather", &["Bodyguards"]),
+    (AppIcon::Crew, "Crew", "Text your people, hire Merryweather", &["Bodyguards"]),
     (AppIcon::Weather, "Weather", "Pick the weather you want", &[]),
     (AppIcon::Bank, "Bank", "Bank of Hialeah: your earnings", &[]),
     (AppIcon::Radio, "Radio", "The game's stations, on foot", &[]),
     (AppIcon::Wait, "Wait", "Let time pass, no rest and no save", &[]),
+    (AppIcon::Alley, "Silk Alley", "Sell your stash to strangers", &[]),
+    (AppIcon::Help, "Help", "How everything here works", &[]),
     (AppIcon::Casino, "Casino", "Slots, roulette, cards and horses", &[]),
 ];
 const SHILLOW: usize = 0;
@@ -109,8 +117,10 @@ const WEATHER: usize = 8;
 const BANK: usize = 9;
 const RADIO: usize = 10;
 const WAIT: usize = 11;
+const ALLEY: usize = 12;
+const HELP: usize = 13;
 /// (The last: it may not be there.)
-const CASINO: usize = 12;
+const CASINO: usize = 14;
 
 /// The app of group `name`; one that no app names is in the market.
 fn net_of(name: &str) -> usize {
@@ -143,6 +153,18 @@ fn on_grid(at: usize, n: usize, act: u32) -> usize {
     } else {
         at
     }
+}
+
+/// The apps and the bar under them: DOWN from the last row is on it, UP is
+/// back on the same app.
+fn on_hub(at: usize, bar: bool, n: usize, act: u32) -> (usize, bool) {
+    if bar {
+        return (at, act & UP == 0);
+    }
+    if act & DOWN != 0 && at / ACROSS == (n - 1) / ACROSS {
+        return (at, true);
+    }
+    (on_grid(at, n, act), false)
 }
 
 /// The first row of the tab after (or before) the one row `at` is on; the
@@ -197,10 +219,15 @@ struct App {
     dock: dockpage::Browser,
     crew: crewpage::Browser,
     radio: radiopage::Browser,
+    help: helppage::Browser,
+    alley: alleypage::Browser,
     wait: waitpage::Browser,
+    quit: quitpage::Browser,
     bank: bankpage::Browser,
     /// The cursor on the network's apps, and the one open (NET).
     hub_at: usize,
+    /// It is on the Save and quit bar under them.
+    hub_quit: bool,
     net: usize,
     /// Another mod's app is the one open (guest.rs).
     guest: bool,
@@ -619,7 +646,12 @@ fn start_app(guest: bool) {
         a.dock = Default::default();
         a.crew = Default::default();
         a.radio = Default::default();
+        a.help = Default::default();
+        a.alley = Default::default();
         a.wait = Default::default();
+        a.quit = Default::default();
+        a.hub_quit = false;
+        shop::quit::watch(false);
         shop::radio::watch(false);
         shop::chat::show(None);
         shop::docklist::watch(false);
@@ -1167,7 +1199,7 @@ mod navigation_tests {
         for name in TABS.iter().flat_map(|t| t.1) {
             assert_eq!(NET.iter().filter(|n| n.3.contains(name)).count(), 1, "{name}");
         }
-        assert_eq!((NET[SHILLOW].1, NET[MARKET].1, NET[DOCK].1, NET[CREW].1, NET[WEATHER].1, NET[BANK].1, NET[RADIO].1, NET[WAIT].1, NET[CASINO].1), ("Shillow", "Market", "Dock Tease", "Crew", "Weather", "Bank", "Radio", "Wait", "Casino"));
+        assert_eq!((NET[SHILLOW].1, NET[MARKET].1, NET[DOCK].1, NET[CREW].1, NET[WEATHER].1, NET[BANK].1, NET[RADIO].1, NET[WAIT].1, NET[ALLEY].1, NET[HELP].1, NET[CASINO].1), ("Shillow", "Market", "Dock Tease", "Crew", "Weather", "Bank", "Radio", "Wait", "Silk Alley", "Help", "Casino"));
         // His own businesses and the ones for sale are two apps.
         assert_eq!([NET[net_of(MINE)].1, NET[net_of("Businesses")].1], ["My Business", "ZitBuySell"]);
         let groups: Vec<Group> = ["Cars", "Businesses", MINE].map(|n| Group { name: n.into(), items: vec![] }).into();
@@ -1329,7 +1361,7 @@ fn act_on(act: u32) {
     let moves = UP | DOWN | LEFT | RIGHT | PREV_PAGE | NEXT_PAGE;
     with(|a| {
         // Ownership can change between reading the pad and building the list.
-        if !a.open || shop::vise_blocked() || lotpage::act(a, act) || sellpage::act(a, act) || shillowpage::act(a, act) || weatherpage::act(a, act) || dockpage::act(a, act) || bankpage::act(a, act) || radiopage::act(a, act) || waitpage::act(a, act) { return; }
+        if !a.open || shop::vise_blocked() || lotpage::act(a, act) || sellpage::act(a, act) || shillowpage::act(a, act) || weatherpage::act(a, act) || dockpage::act(a, act) || bankpage::act(a, act) || radiopage::act(a, act) || helppage::act(a, act) || alleypage::act(a, act) || waitpage::act(a, act) || quitpage::act(a, act) { return; }
         match crewpage::act(a, act) {
             crewpage::After::No => {}
             crewpage::After::Done => return,
@@ -1346,7 +1378,9 @@ fn act_on(act: u32) {
                 let n = net_apps();
                 a.hub_at = a.hub_at.min(n - 1);
                 if act & moves != 0 {
-                    a.hub_at = on_grid(a.hub_at, n, act);
+                    (a.hub_at, a.hub_quit) = on_hub(a.hub_at, a.hub_quit, n, act);
+                } else if act & CONFIRM != 0 && a.hub_quit {
+                    quitpage::open(a);
                 } else if act & BACK != 0 {
                     close_now = true;
                 } else if act & CONFIRM != 0 {
@@ -1358,6 +1392,8 @@ fn act_on(act: u32) {
                         DOCK => dockpage::open(a),
                         CREW => crewpage::open(a),
                         RADIO => radiopage::open(a),
+                        HELP => helppage::open(a),
+                        ALLEY => alleypage::open(a),
                         WAIT => waitpage::open(a),
                         BANK => bankpage::open(a),
                         CASINO => open_casino = true,
@@ -1373,7 +1409,7 @@ fn act_on(act: u32) {
                         },
                     }
                 }
-                at_text = NET[a.hub_at].1.to_owned();
+                at_text = if a.hub_quit { "Save and quit" } else { NET[a.hub_at].1 }.to_owned();
             }
             Level::Home => {
                 // The groups, then the old text list.
@@ -1582,7 +1618,10 @@ fn redraw() {
         if a.shillow.open { return Some(shillowpage::page(a, notice)); }
         if a.weather.open { return Some(weatherpage::page(a, notice)); }
         if a.radio.open { return Some(radiopage::page(a, notice)); }
+        if a.help.open { return Some(helppage::page(a)); }
+        if a.alley.open { return Some(alleypage::page(a, notice)); }
         if a.wait.open { return Some(waitpage::page(a)); }
+        if a.quit.open { return Some(quitpage::page(a)); }
         if a.crew.open { return Some(crewpage::page(a, cash, notice)); }
         if a.dock.open { return Some(dockpage::page(a, cash, notice, notice_refused)); }
         if a.bank.open { return Some(bankpage::page(a, cash, notice)); }
@@ -1597,10 +1636,11 @@ fn redraw() {
                         cash: cash.unwrap_or_default(),
                         apps: NET[..n].iter().map(|x| (x.0, tr(x.1))).collect(),
                         chosen: a.hub_at.min(n - 1),
-                        card: [tr(name), worth.as_ref().map(|w| w.0.clone()).or(holds).unwrap_or_default(), tr(about)],
-                        change: worth.map(|w| (w.1, w.2)),
+                        bar: Some((tr("Save and quit"), a.hub_quit)),
+                        card: if a.hub_quit { [tr("Save and quit"), String::new(), tr("Save the game and close it")] } else { [tr(name), worth.as_ref().map(|w| w.0.clone()).or(holds).unwrap_or_default(), tr(about)] },
+                        change: worth.filter(|_| !a.hub_quit).map(|w| (w.1, w.2)),
                         hints: [tr("A  Open"), tr("B  Close")],
-                        badges: Some(shop::chat::unread()).filter(|&n| n > 0).map(|n| (CREW, n)).into_iter().collect(),
+                        badges: Some(shop::chat::unread()).filter(|&n| n > 0).map(|n| (CREW, n)).into_iter().chain(Some(shop::alleylist::view().orders.iter().filter(|o| !o.going).count() as u32).filter(|&n| n > 0).map(|n| (ALLEY, n))).collect(),
                         notice,
                         ..Network::default()
                     }),

@@ -25,7 +25,7 @@ const NOBODY: u32 = 0x252f_f97d;
 /// by themselves (the title's own map colours the RV park up to some 175 m
 /// from the spot); the June Warehouse is in town, a club 104 m off; Palmer's
 /// buildings are 30-50 m from its spot. The last two have no gang.
-const REACH: [(f32, f32); shopempire::OPS.len()] = [(220., 80.), (220., 80.), (95., 30.), (220., 80.), (120., 50.), (30., 10.), (30., 10.)];
+const REACH: [(f32, f32); shopempire::OPS.len()] = [(220., 80.), (220., 80.), (95., 30.), (220., 80.), (120., 50.), (30., 10.), (30., 10.), (30., 10.)];
 /// Somebody of no gang who attacks him is calmed this near the spot only.
 const OTHERS_M: f32 = 45.;
 const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);

@@ -774,6 +774,8 @@ pub mod valet;
 #[path = "selllist.rs"]
 pub mod selllist;
 
+#[path = "alleylist.rs"]
+pub mod alleylist;
 #[path = "docklist.rs"]
 pub mod docklist;
 #[path = "chat.rs"]
@@ -798,4 +800,7 @@ pub mod alarm;
 
 #[path = "wait.rs"]
 pub mod wait;
+
+#[path = "quit.rs"]
+pub mod quit;
 

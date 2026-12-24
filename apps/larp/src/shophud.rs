@@ -287,7 +287,9 @@ const HUD_LOG: Addr = Addr(0x9e2_4de8);
 /// ahead: the title takes up (draws bright, takes the hold of) a prompt
 /// there (run 304 at Bump & Grind Coffee); one 0.55 m right and 0.5 m ahead
 /// was drawn dim there and its hold never ran (runs 305 and 307).
-const OFFSET: [f32; 3] = [0.0, 1.2, 0.9];
+/// Counted from his middle, 1 m over the floor: 0.9 was over his head (the
+/// owner, 2026-12-24).
+const OFFSET: [f32; 3] = [0.0, 1.2, 0.0];
 /// A move this far between two steps is a jump (teleport, load).
 const JUMP: f32 = 15.0;
 /// No prompt is made this soon after a jump, the world's start or the
@@ -322,7 +324,8 @@ unsafe fn player(image: usize, original: usize) -> ([u64; 2], [f32; 3], f32) {
         let me = call(original, &[]);
         let r = call(image + GET_ENTITY_COORDS, &[me[0], me[1], 1]);
         let pos = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
-        let heading = f32::from_bits(call(image + GET_ENTITY_HEADING, &[me[0], me[1]])[0] as u32).to_radians();
+        // (The native answers in radians.)
+        let heading = f32::from_bits(call(image + GET_ENTITY_HEADING, &[me[0], me[1]])[0] as u32);
         ([me[0], me[1]], pos, heading)
     }
 }
@@ -371,9 +374,11 @@ fn place(src: Source, pos: [f32; 3]) -> Option<[f32; 3]> {
             let i = w.inside();
             let door = if w.made.is_some() { [d[0], d[1], d[2] - 0.5] } else { w.mark };
             [door, [i[0], i[1], i[2] - 0.5]]
-        })),
+        }).chain([crate::shopentry::LOBBY_LIFT])),
         // A bed or a wardrobe: its own height, not chest height.
         Source::Home => return crate::shophome::sign(),
+        // On him, at his waist.
+        Source::Alley => return crate::shoprooms::alley::beside(),
         Source::IslandSafe => Some(crate::shoprooms::islandcouriers::SAFE),
         Source::Business => near(&mut crate::business::BUSINESSES.iter().map(|b| [b.spot[0], b.spot[1], b.spot[2]])),
         Source::Empire => near(&mut crate::shopempire::line_at().into_iter()),
@@ -531,7 +536,10 @@ unsafe fn step(h: &mut Hud) {
                     native = tell(h, line);
                 }
             }
-            Some((_, (true, _))) if near => remove(h),
+            // (Beside a buyer the prompt is on him, whatever is parked near: he
+            // comes by car, and the panel in the corner looked wrong, the
+            // owner, 2026-12-24.)
+            Some((src, (true, _))) if near && !matches!(src, Source::Alley) => remove(h),
             Some((src, (true, text))) => {
                 // Gone with its script, a load or the title's own clean-up.
                 if h.shown.as_ref().is_some_and(|s| object(image, s.action).is_none()) {

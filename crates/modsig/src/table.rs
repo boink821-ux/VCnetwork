@@ -51,6 +51,20 @@ pub static ENTRIES: &[Entry] = &[
     native("CLEAR_WEATHER_TYPE_PERSIST", 0x3e83470, "weather", 0xece1b51627a201a3),
     Entry { name: "WEATHER_TYPES", legacy: 0xab45e80, group: "weather", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     // The Kingfishers' airboat after a run for Pete (shopgrouper.rs). Optional.
+    // Whether a buyer of Silk Alley would stand on a road (shopalley.rs). Optional.
+    native("IS_POINT_ON_ROAD", 0x445ff20, "alley", 0x03ac94f6eda40b54),
+    // The guards' shooting (shopguards.rs). Optional.
+    native("SET_PED_SHOOT_RATE", 0x3cd84d0, "guard_fire", 0x66f8ad239eb25fdd),
+    native("SET_PED_COMBAT_RANGE", 0x3cd7d40, "guard_fire", 0x4dc1b684c39f98b8),
+    native("SET_PED_COMBAT_MOVEMENT", 0x3cd7cc0, "guard_fire", 0x65042fa8b2635eff),
+    native("IS_PED_SHOOTING", 0x4bd1930, "guard_fire", 0x32f80e5ecb9e97d7),
+    native("TASK_DRIVE_BY", 0x4bf9e30, "guard_fire", 0xd88c5e8ed0750f17),
+    // The hand-over there. Optional.
+    // (Its place in that build was never written down: the number is only a key.)
+    native("_IS_PED_INCAPACITATED", 0x4bd0032, "alley", 0x2bfdd4d201674f42),
+    native("REQUEST_ANIM_DICT", 0x4469de0, "alley", 0xcde06b4b579d5d52),
+    native("HAS_ANIM_DICT_LOADED", 0x4469400, "alley", 0xff64bf35d8009017),
+    native("PLAY_ENTITY_SCRIPTED_ANIM", 0x44c15b0, "alley", 0xb818030e885e113a),
     native("TASK_BOAT_MISSION", 0x44c44d0, "patrol", 0xed8319c0ea379fec),
     // SET_MISSION_FLAG's byte (hooks.rs `on_mission_flag`), only read.
     Entry { name: "ON_MISSION", legacy: 0x9e40e38, group: "mission_flag", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },

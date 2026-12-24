@@ -310,7 +310,7 @@ const MOVE_WORD: u32 = 0x74b3_1be3;
 /// garage_01, garage_02, garage_03 with the vehicle spots each is said to
 /// have, and slotid_vehicle_0..2.
 pub(crate) const GARAGES: [(u32, usize); 3] = [(0xb614_395b, 1), (0x87d5_5cde, 2), (0xfb90_4456, 3)];
-const VEHICLE_SLOTS: [u32; 3] = [0x2255_fa35, 0x1142_580e, joaat(b"slotid_vehicle_2")];
+pub(crate) const VEHICLE_SLOTS: [u32; 3] = [0x2255_fa35, 0x1142_580e, joaat(b"slotid_vehicle_2")];
 
 /// The title's name hash (Jenkins one-at-a-time, lower case).
 pub(crate) const fn joaat(name: &[u8]) -> u32 {
@@ -782,6 +782,10 @@ fn work(original: usize) {
         step(&"shopgrouper");
         // SAFETY: as above.
         unsafe { crate::shoprooms::grouper::tick(image, original) };
+        // Silk Alley (shopalley.rs).
+        step(&"shopalley");
+        // SAFETY: as above.
+        unsafe { crate::shoprooms::alley::tick(image, original) };
         // The Weather app (shopweather.rs).
         step(&"shopweather");
         // SAFETY: as above.

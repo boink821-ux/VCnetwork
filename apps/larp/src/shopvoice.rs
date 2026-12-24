@@ -10,7 +10,7 @@ pub(crate) fn pitch(key: u32, group: usize, name: &str) -> Option<&'static str> 
     let n = name.to_ascii_lowercase();
     // Homes, by their keys (shopentry's homes).
     let home = match key {
-        0x01c6_75fb => Some("A penthouse with a view of everything and a lift that sees nothing."),
+        0x01c6_75fb => Some("The top of the tower, a pool in the sky and a garage full of supercars."),
         0x16aa_abe0 => Some("The rate is weekly. The guest book is blank."),
         0x242f_09fb => Some("A sea view, thin walls and neighbours who have learned not to listen."),
         0x2bfc_1c7d => Some("Waterfront adjacent. The neighbours do not ask questions. Neither do we."),
@@ -51,6 +51,7 @@ pub(crate) fn pitch(key: u32, group: usize, name: &str) -> Option<&'static str> 
         "Northern Weed Grow" => Some("Agriculture, broadly speaking."),
         "June Warehouse" => Some("Storage and distribution. The inventory is not itemised."),
         "Farm Fix Lab" => Some("Chemistry, practised a long way from town."),
+        "Cottonmouth Meth Lab" => Some("A beat-up camper on the beach. You do the cooking yourself."),
         "Palmer Fishing Dock" => Some("Imports arrive by sea. Customs are not involved."),
         "Westline Warehouse" => Some("The night shift keeps its own books."),
         "Northwood Sawmill" => Some("On paper, the mill deals exclusively in timber."),

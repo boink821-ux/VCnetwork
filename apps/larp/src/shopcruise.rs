@@ -1857,7 +1857,7 @@ unsafe fn captain(image: usize, maker: super::Maker, w: &mut World, plate: [u64;
                 call(image + SET_COORDS_NO_OFFSET, &[e[0], e[1], q[0], q[1], 1, 1, 0, 0]);
                 call(image + SET_HEADING, &[e[0], e[1], f(h + CAPTAIN_TURN.to_radians())]);
             } else {
-                call(image + SET_HEADING, &[e[0], e[1], f((h.to_degrees() + CAPTAIN_TURN).rem_euclid(360.0))]);
+                call(image + SET_HEADING, &[e[0], e[1], f(h + CAPTAIN_TURN.to_radians())]);
             }
             w.captain.2 = true;
             tracing::info!("cruise: the captain at the helm, fixed {fixed}");
@@ -1867,7 +1867,7 @@ unsafe fn captain(image: usize, maker: super::Maker, w: &mut World, plate: [u64;
             let c = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
             let q = place([at[0], at[1], c[2]]);
             call(image + SET_COORDS_NO_OFFSET, &[e[0], e[1], q[0], q[1], 0, 0, 0, 0]);
-            call(image + SET_HEADING, &[e[0], e[1], f((h.to_degrees() + CAPTAIN_TURN).rem_euclid(360.0))]);
+            call(image + SET_HEADING, &[e[0], e[1], f(h + CAPTAIN_TURN.to_radians())]);
         }
         // (The boat's place, its heading in the third cell.)
         w.captain_last = Some([b[0], b[1], h]);
@@ -2344,7 +2344,7 @@ unsafe fn put(image: usize, me: [u64; 2], at: [f32; 3], heading: f32) {
         let q = place(at);
         call(image + REQUEST_COLLISION, &[q[0], q[1]]);
         call(image + SET_COORDS, &[me[0], me[1], q[0], q[1], 0, 0, 0, 0, 0]);
-        call(image + SET_HEADING, &[me[0], me[1], f(heading.rem_euclid(360.0))]);
+        call(image + SET_HEADING, &[me[0], me[1], f(heading.to_radians())]);
         crate::shophud::note_jump();
     }
 }

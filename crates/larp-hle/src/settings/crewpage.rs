@@ -180,6 +180,32 @@ mod tests {
         vec![c("Mandy", 0), c("Cal", 1)]
     }
 
+    /// `LARP_PHONE_PAGE_OUT=<folder>`, `LARP_CHAT_PHOTOS=<folder>`: Juan's texts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn juan_pages() {
+        let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) else { return };
+        let dir = std::env::var_os("LARP_CHAT_PHOTOS").map(std::path::PathBuf::from).unwrap_or_default();
+        let l = |who, text| chat::Line { who, text, sticker: Sticker::None };
+        let c = |name, file: &str, status, last, replies, unread| Contact { name, photo: Some(dir.join(format!("{file}.png"))), status, near: false, lines: vec![l(Who::Friend, last)], replies, unread, typing: false };
+        let drugs = || ["Weed", "Purple Dank", "Shrooms", "Pills", "Acid", "Molly", "Crystal", "Cocaine"].iter().enumerate().map(|(i, &n)| (i as u8, n)).collect::<Vec<_>>();
+        let mut v = vec![c("Pete", "pete", "Flies at night", "smooth. just like 82", vec![], 0), c("Mandy", "42470004", "Available", "always busy missing you", vec![], 0), c("Cal", "42470005", "Available", "bro i found a lizard", vec![], 0), c("Dunk", "dunk", "Available", "yo", vec![], 0), c("Vicki", "vicki", "Available", "kid is asleep. talk quiet", vec![], 0), c("Lucia", "lucia", "Mad at you", "dont text me", vec![], 0), c("Juan Gomez", "juan", "Cartel contact", "113g of crystal is there. check your stash", drugs(), 1)];
+        let show = |name: &str, b: Browser, v: &[Contact]| {
+            let raw: Vec<u8> = larp_gpu::phonescreen::draw(&draw(&b, v, None, None), 512, 1024).iter().flatten().copied().collect();
+            std::fs::write(out.join(format!("juan-{name}.raw")), raw).unwrap();
+        };
+        let at = |at, reply| Browser { open: true, at, list: 6, reply, ..Browser::default() };
+        show("1", at(At::List, 0), &v);
+        v[6].lines = vec![l(Who::Friend, "its juan. you need product you text me. nobody else"), l(Who::Friend, "what you need")];
+        show("2", at(At::Thread(6), 6), &v);
+        v[6].lines.extend([l(Who::Me, "Crystal"), l(Who::Friend, "i got that. how much you want")]);
+        v[6].replies = vec![(40, "Ounce, 28g: $2,128"), (41, "Quarter pound, 113g: $8,158"), (42, "Pound, 453g: $30,985"), (43, "Kilo, 1,000g: $64,600"), (50, "Something else")];
+        show("3", at(At::Thread(6), 1), &v);
+        v[6].lines.extend([l(Who::Me, "Quarter pound, 113g: $8,158"), l(Who::Friend, "good. its in your stash in 2 minutes"), l(Who::Friend, "anything else")]);
+        v[6].replies = drugs();
+        show("4", at(At::Thread(6), 0), &v);
+    }
+
     #[test]
     fn a_text_is_sent_from_the_thread_opened() {
         let v = friends();

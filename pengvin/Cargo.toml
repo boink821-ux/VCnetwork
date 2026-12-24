@@ -3,7 +3,7 @@
 # have the same names and source files as the ones in apps and crates.
 [workspace]
 resolver = "3"
-members = ["loader", "gpu", "hle", "phonemod", "casino"]
+members = ["loader", "gpu", "hle", "phonemod", "casino", "chapter1forever"]
 
 [workspace.package]
 version = "0.1.0"

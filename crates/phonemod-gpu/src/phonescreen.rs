@@ -17,7 +17,7 @@ pub use png::icon_rgba;
 mod pill;
 pub use pill::{alert, pill};
 pub use page::empire;
-pub use page::{Radio, Tile, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, panda_icon_png};
+pub use page::{Quit, Radio, Tile, Alley, AlleyLine, AlleyOrder, Help, Lesson, Topic, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, panda_icon_png};
 
 
 use std::sync::{Arc, Mutex, OnceLock};

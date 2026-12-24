@@ -305,6 +305,7 @@ pub(crate) fn install() {
                 parent = Some(e.key & !0xf);
             }
             let about = match crate::shopempire::OPS.get(op) {
+                Some(o) if op == crate::shopempire::LAB => format!("Get supplies, cook at the stove, then pick up the {} and take them to the buyer in Key Lento.", o.product),
                 Some(o) if !summary => format!(
                     "Load {} here and take them to the buyer in Key Lento.",
                     o.product
@@ -1094,7 +1095,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                     ("Stock".into(), op.stock, op.cap, format!("{}/{}  {}", op.stock, op.cap, money(op.value))),
                 ];
                 let product = crate::shopempire::OPS.get(index).map_or("units", |o| o.product);
-                l.lines = vec![format!("Makes {} {product} per in-game hour while supplies last.", (op.rate * 10.0).round() / 10.0)];
+                l.lines = vec![if index == crate::shopempire::LAB { "Nothing gets made here until you cook it at the stove.".to_owned() } else { format!("Makes {} {product} per in-game hour while supplies last.", (op.rate * 10.0).round() / 10.0) }];
             } else if !v.gate_open {
                 l.button = Some("For sale to business owners".into());
                 l.tag = Some("Locked".into());
@@ -1160,6 +1161,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
     let (lease, hidden) = crate::shoplease::live();
     live.retain(|l| !lease.iter().any(|x| x.0 == l.0));
     live.extend(lease);
+    crate::shoplease::dress(&mut live);
     menu::set_hidden_part("lease", hidden);
     // The upgrades: buttons on owned businesses' and operations' pages.
     let (ups, hidden) = crate::business::upgrades::live();

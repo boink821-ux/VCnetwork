@@ -1,3 +1,20 @@
+Chapter 1 Forever and VC Network
+=================================
+
+Chapter 1 Forever (mods/Chapter1Forever.dll, source in apps/chapter1forever) is a mod of its
+own. It uses crates/modsig, crates/phonemod-loader and
+crates/phonemod-hle/src/title.rs of PandaMart by Leering (MIT). The way it asks the
+game for an award follows flow.cpp of ViceHook by Ethan Aldrich (MIT). The names of
+the chapter tags come from gta6-save-editor by Ethan Aldrich (MIT). The names of the
+unlock flags and guns come from gta6-hash-database by NotHGM. It is under the
+GPL-3.0-or-later.
+
+ViceHook 0.31.0 (ViceHook.dll) is included unchanged from its official release,
+https://github.com/0x000NULL/vicehook. Its LICENSE and NOTICE.md are beside it.
+
+The licence files named below are in the licenses folder of the mod's zip and in
+the top folder of its source.
+
 VC Network: The Vice City Phone Overhaul (modified version of PandaMart v7)
 ==========================================================================
 
@@ -7,7 +24,7 @@ December 2026. Do not report its problems to the original authors.
 Original mod: PandaMart v7 by Leering, https://github.com/Leering/PandaMart
 Changed: the phone apps (VC Network, Shillow, Dock Tease, Crew, Weather, Bank,
 Radio, Wait, Casino), homes, boats, weather, Pete's runs, prices and pictures.
-Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs, shoplucia.rs,
+Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs,
 shopweather.rs, shopcost.rs, shopfence.rs
 and the phone pages that go with them.
 The furniture shop of the original (Pandakea) is not included.

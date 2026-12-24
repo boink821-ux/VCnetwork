@@ -594,7 +594,7 @@ unsafe fn open(image: usize, ped: [u64; 2], home: u32, pos: [f32; 3], now: u64) 
         // He turns his back to the wardrobe, to face the camera.
         if image + SET_ENTITY_HEADING != 0 && original.is_some() {
             let facing = (heading + 180.0).rem_euclid(360.0);
-            call(image + SET_ENTITY_HEADING, &[ped[0], ped[1], u64::from(facing.to_bits())]);
+            call(image + SET_ENTITY_HEADING, &[ped[0], ped[1], u64::from(facing.to_radians().to_bits())]);
         }
         controls::set_chooser(true);
         Some(Menu {

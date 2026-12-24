@@ -6,9 +6,20 @@ A phone network for GTA VI story mode on PC, for the unofficial [VODKA](https://
 
 > **This is a modified version of [PandaMart v7](https://github.com/Leering/PandaMart) by Leering.** It is not the original. Please don't report its problems to the original authors.
 
-**Status:** in development. The code here is version 1.3 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+**Status:** in development. The code here is version 1.4 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 **Made for VODKA only.** It hasn't been tested on LARP or other builds, where the phone pages may look different or not show up.
+
+## Chapter 1 Forever
+
+[![Chapter 1 Forever](docs/images/chapter1forever/banner.png)](apps/chapter1forever/README.md)
+
+A second mod in this repository, 1.0 beta. Stay in Chapter 1 at Jason's house with Lucia still in jail, and use banks, garages and phone apps the story normally keeps for later. It changes your save for good, so use a spare one. **[Read about it here](apps/chapter1forever/README.md).**
+
+## New in 1.4 beta
+
+- Silk Alley and Juan Gomez, a meth lab, a Help app, and save and quit from the phone.
+- Lucia no longer texts you or comes after you.
 
 ## New in 1.3 beta
 
@@ -22,7 +33,7 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What you can do
 
-- **Text people.** Mandy, Cal, Dunk and Vicki talk back, come hang out and fight beside you. Insult Lucia and she comes looking for you.
+- **Text people.** Mandy, Cal, Dunk and Vicki talk back, come hang out and fight beside you.
 - **Run drugs** for Pete through the swamp at night, with cops and airboats after you.
 - **Own drug businesses:** buy the place, keep it supplied and sell the goods at the Key Lento garage.
 - **Hire Merryweather**, from one watchman to a black ops team.

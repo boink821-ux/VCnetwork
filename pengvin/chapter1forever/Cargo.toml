@@ -1,0 +1,9 @@
+[package]
+name = "chapter1forever"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "../../apps/chapter1forever/src/lib.rs"

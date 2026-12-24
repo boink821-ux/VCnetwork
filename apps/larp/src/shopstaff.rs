@@ -249,7 +249,7 @@ unsafe fn sweep(image: usize, e: [u64; 2], p: &Post) {
         if step != sw.step {
             sw.step = step;
             sw.logged = 0;
-            call(image + SET_HEADING, &[e[0], e[1], f(p.at[3])]);
+            call(image + SET_HEADING, &[e[0], e[1], f(p.at[3].to_radians())]);
             call(image + SCENARIO_IN_PLACE, &[e[0], e[1], u64::from(joaat(&name)), 0, 1, 0, f(-1.0), 0]);
             tracing::info!("staff scen {step}: {name} ({:#010x}) asked of the {}; script entity table {:?}", joaat(&name), p.who, super::script_pool(image));
         }
@@ -320,12 +320,12 @@ pub(super) fn is_mod_actor(ped: [u64; 2]) -> bool {
     ped == [0; 2]
         || is_staff(ped)
         || super::guards::is_mod_actor(ped)
-        || super::lucia::is_mod_actor(ped)
         || super::islandcouriers::is_courier(ped)
         || super::islandsecurity::is_guard(ped)
         || super::yacht::is_mod_actor(ped)
         || super::cruise::is_mod_actor(ped)
         || super::grouper::is_mod_actor(ped)
+        || super::alley::is_mod_actor(ped)
 }
 
 /// A post's line was held: its service on the next maker tick.
@@ -432,7 +432,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
                 st.set_up = true;
                 st.set_at = now;
                 let e = st.entity;
-                call(image + SET_HEADING, &[e[0], e[1], f(p.at[3])]);
+                call(image + SET_HEADING, &[e[0], e[1], f(p.at[3].to_radians())]);
                 call(image + BLOCK_EVENTS, &[e[0], e[1], 1]);
                 call(image + KEEP_TASK, &[e[0], e[1], 1]);
                 call(image + FLEE_ATTRIBUTES, &[e[0], e[1], 0, 0]);

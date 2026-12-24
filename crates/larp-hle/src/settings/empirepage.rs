@@ -57,7 +57,7 @@ fn stand(o: &Op, v: &View) -> (String, Shown, [String; 3]) {
             [
                 tr_args("of {0} {1}", &[&o.cap.to_string(), &tr(o.product)]),
                 if o.supplies == 0 { tr("Out of supplies") } else { tr_args("{0} of {1} supplies", &[&o.supplies.to_string(), &o.supply_cap.to_string()]) },
-                if o.stock >= o.cap { tr("Full. Sell some.") } else { tr_args("Makes {0} an hour", &[&((o.rate * 10.).round() / 10.).to_string()]) },
+                if let Some(now) = &o.now { tr(now) } else if o.stock >= o.cap { tr("Full. Sell some.") } else { tr_args("Makes {0} an hour", &[&((o.rate * 10.).round() / 10.).to_string()]) },
             ],
         ),
     }
@@ -98,7 +98,7 @@ mod tests {
     use super::*;
 
     fn op(key: u32, stand: Stand) -> Op {
-        Op { key, name: "Sunrise RV Park Trailer", product: "pills", gang: "The Kingfishers", stand, price: 150_000, stock: 11, cap: 40, supplies: 24, supply_cap: 40, worth: 2_750, most: 10_000, rate: 8. }
+        Op { key, name: "Sunrise RV Park Trailer", product: "pills", gang: "The Kingfishers", stand, price: 150_000, stock: 11, cap: 40, supplies: 24, supply_cap: 40, worth: 2_750, most: 10_000, rate: 8., now: None }
     }
 
     #[test]

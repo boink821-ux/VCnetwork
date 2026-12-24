@@ -14,8 +14,17 @@ use super::text::{Font, Surface};
 #[path = "alarm.rs"]
 mod alarm;
 pub use alarm::Alarm;
+#[path = "quit.rs"]
+mod quit;
+pub use quit::Quit;
 #[path = "network.rs"]
 mod network;
+#[path = "alley.rs"]
+mod alley;
+pub use alley::{Alley, Line as AlleyLine, Order as AlleyOrder};
+#[path = "help.rs"]
+mod help;
+pub use help::{Help, Lesson, Topic};
 pub use network::{ACROSS, AppIcon, Network};
 #[path = "bank.rs"]
 mod bank;
@@ -114,6 +123,8 @@ pub struct Page {
     pub guest_selected: bool,
     /// The bed's alarm (alarm.rs).
     pub alarm: Option<Alarm>,
+    /// "Done for tonight?" (quit.rs).
+    pub quit: Option<Quit>,
     /// The network's own home, and Shillow (network.rs, shillow.rs).
     pub network: Option<Network>,
     pub shillow: Option<Shillow>,
@@ -121,6 +132,10 @@ pub struct Page {
     pub empire: Option<empire::Empire>,
     /// The Radio app (radio.rs).
     pub radio: Option<Radio>,
+    /// Silk Alley (alley.rs).
+    pub alley: Option<Alley>,
+    /// The Help app (help.rs).
+    pub help: Option<Help>,
     /// The Crew app's texts (chat.rs).
     pub chat: Option<Chat>,
     pub title: String,
@@ -770,6 +785,9 @@ impl Canvas {
         if let Some(view) = &page.alarm {
             return alarm::paint(self, view);
         }
+        if let Some(view) = &page.quit {
+            return quit::paint(self, view);
+        }
         if let Some(view) = &page.network {
             return network::paint(self, view);
         }
@@ -778,6 +796,12 @@ impl Canvas {
         }
         if let Some(view) = &page.radio {
             return radio::paint(self, view);
+        }
+        if let Some(view) = &page.alley {
+            return alley::paint(self, view);
+        }
+        if let Some(view) = &page.help {
+            return help::paint(self, view);
         }
         if let Some(view) = &page.empire {
             return empire::paint(self, view);
@@ -1390,6 +1414,11 @@ mod tests {
         };
         let apps = [(Shillow, "Shillow"), (Market, "Market"), (Dock, "Dock Tease"), (Homes, "Homes"), (Mine, "My Business"), (Business, "ZitBuySell"), (Underworld, "Underworld"), (Crew, "Crew"), (Weather, "Weather"), (Bank, "Bank"), (super::AppIcon::Radio, "Radio"), (Wait, "Wait"), (Casino, "Casino")];
         let l = |a: &str, b: &str, c: &str, d| (a.to_owned(), b.to_owned(), c.to_owned(), d);
+        for on in [false, true] {
+            let all = apps.iter().map(|x| (x.0, s(x.1))).chain([(Alley, s("Silk Alley")), (AppIcon::Help, s("Help"))]).collect();
+            let card = if on { ["Save and quit", "", "Save the game and close it"] } else { ["Shillow", "$181,300", "Buy property, rent it, sell it"] }.map(s);
+            show(if on { "quit-on" } else { "quit-off" }, Page { network: Some(Network { cash: s("$1,074,298"), apps: all, card, bar: Some((s("Save and quit"), on)), hints: [s("A  Open"), s("B  Close")], ..Network::default() }), ..Page::default() });
+        }
         show("bank", Page { bank: Some(super::Bank { balance: s("$148,350"), cash: s("$1,044,797"), acts: [(s("Move all to BuckMe"), s("$148,350")), (s("Move some"), s("\u{25c4}  $10,000  \u{25ba}")), (s("Deposit"), s("\u{25c4}  $10,000  \u{25ba}"))], chosen: 2, off: [false; 3], log: vec![l("Rent", "Today", "+$1,840", true), l("Drug sale", "Today", "+$96,000", true), l("Moved to BuckMe", "Yesterday", "-$25,000", false), l("Business takings", "Yesterday", "+$900", true), l("Sold: Sultan", "3 days ago", "+$16,500", true)], hints: [s("A  Move the money"), s("B  Back")], notice: None }), ..Page::default() });
         let crew = |chosen, thread, bubbles: Vec<super::Bubble>, replies: &[&'static str]| Page { chat: Some(super::Chat {
             rows: [("Mandy", "42470004", "With you", "nobody shoots at my man but me", 0), ("Cal", "42470005", "Available", "bro i found a lizard", 1), ("Lucia", "lucia", "Blocked", "ill take care of ur car", 0)].map(|(n, p, st, last, unread)| super::ChatRow { name: s(n), photo: std::env::var_os("LARP_CHAT_PHOTOS").map(|d| std::path::PathBuf::from(d).join(format!("{p}.png"))), status: s(st), near: n == "Mandy", last: s(last), unread }).into(),
@@ -1411,6 +1440,17 @@ mod tests {
         }), ..Page::default() });
         show("lawyer", Page { title: s("Grifter & Grifts"), back: true, back_to: Some(s("Underworld")), money: Some(s("$80,255")), rows: vec![Row { value: Some(s("$5,000")), ..Row::item(None, "Clear wanted level") }, Row { value: Some(s("$25,000")), ..Row::item(None, "Police look away") }, Row { face: Some(Lawyer), detail: Some(s("Grifter & Grifts Law Firm. They know the law, and which cops don't care for it. Paid by the job. The price goes up with every star.")), ..Row::of(RowKind::Note, None, "") }], chosen: Some(0), ..Page::default() });
         show("underworld", Page { title: s("Underworld"), back: true, rows: vec![Row { value: Some(s("9")), more: true, ..Row::item(None, "Empire") }, Row { value: Some(s("3")), more: true, face: Some(Lawyer), ..Row::item(None, "Grifter & Grifts") }], chosen: Some(1), ..Page::default() });
+        let topic = |(i, n, a): (super::AppIcon, &str, &str)| super::Topic { icon: i, name: n.into(), about: a.into() };
+        let topics: Vec<_> = [(super::AppIcon::Help, "Start here", "The basics, in one minute"), (Shillow, "Shillow", "Buy, rent out and sell property"), (Market, "Market", "Buy and sell vehicles"), (Dock, "Dock Tease", "Call your boat to the water"), (Homes, "Homes", "Homes and garages you own"), (Business, "Businesses", "Daily money from what you own"), (Underworld, "Underworld", "Drug businesses and the buyer"), (Crew, "Crew", "Friends and bodyguards"), (Weather, "Weather", "Change it, or let it change"), (Bank, "Bank", "Where your money goes"), (super::AppIcon::Radio, "Radio", "Music while you walk"), (Wait, "Wait", "Skip some hours"), (Casino, "Casino", "Slots, cards, horses")].map(topic).into();
+        let help = |chosen, open| Page { help: Some(super::Help { topics: topics.clone(), chosen, open, hints: [s("A  Open"), s("B  Back")] }), ..Page::default() };
+        let lesson = |icon, name: &str, about: &str, steps: &[&str], tip: &str, page| super::Lesson { icon, name: name.into(), about: about.into(), steps: steps.iter().map(|&x| x.into()).collect(), tip: tip.into(), page };
+        show("help-1", help(0, None));
+        show("help-2", help(0, Some(lesson(super::AppIcon::Help, "Start here", "The basics, in one minute", &["Everything you buy is paid from your Bank of Hialeah account.", "Start with a small business. It pays you every day by itself.", "Buy a home so you have a place to sleep and keep cars.", "Want faster money? Open Underworld."], "When you see \"Hold Y\" in the world, that's Y on a controller and F on a keyboard.", (0, 1)))));
+        show("help-3", help(6, Some(lesson(Underworld, "Meth lab", "Cook it yourself, sell it yourself", &["Buy the Cottonmouth Meth Lab, then fill its supplies on the phone.", "Go to the camper and hold Y at the stove. It takes a minute.", "Take a Stash Bag at the stove and pick up the crystal outside.", "Drive to the buyer in Key Lento and hold Y at the garage door."], "Smoke can bring the cops. Kill the stove in time and you keep half the batch.", (1, 4)))));
+        show("home-help", Page { network: Some(Network {
+            cash: s("$80,255"), apps: apps.iter().map(|(i, n)| (*i, String::from(*n))).chain([(super::AppIcon::Alley, s("Silk Alley")), (super::AppIcon::Help, s("Help"))]).collect(), chosen: 13, badges: vec![(13, 2)], card: [s("Help"), String::new(), s("How everything here works")],
+            change: None, hints: [s("A  Open"), s("B  Close")], notice: None, ..Network::default()
+        }), ..Page::default() });
         show("home", Page { network: Some(Network {
             cash: s("$80,255"), apps: apps.map(|(i, n)| (i, n.into())).into(), chosen: 0, card: [s("Shillow"), s("$181,300"), s("Buy property, rent it, sell it")],
             change: Some((s("+11.2%"), true)), hints: [s("A  Open"), s("B  Close")], notice: None, ..Network::default()
@@ -1526,7 +1566,7 @@ mod tests {
         let s = |t: &str| t.to_owned();
         let act = |n: &str, p: &str, off| Act { name: s(n), price: s(p), off };
         let page = |at: usize, name: &str, line: &str, stand, words: [&str; 3], acts: Vec<Act>, notice: Option<&str>| Page { empire: Some(Empire {
-            name: s(name), line: s(line), photo: Some(pic.join(format!("buildings/e3e000{}0.png", [0, 5, 6][at]))), stand, words: words.map(s), at: (at, 3), acts, chosen: 0, hints: [s("LB RB  Next place"), s("B  Back")], notice: notice.map(s) }), ..Page::default() };
+            name: s(name), line: s(line), photo: Some(pic.join(format!("buildings/e3e000{}0.png", [0, 5, 6, 7][at]))), stand, words: words.map(s), at: (at, 4), acts, chosen: 0, hints: [s("LB RB  Next place"), s("B  Back")], notice: notice.map(s) }), ..Page::default() };
         let map = || act("Set waypoint", "", false);
         let all = || vec![act("Fill supplies", "$960", false), act("Equipment", "$45,000", false), act("Staff", "$30,000", false), act("Upgrades", "0 of 3", false), map(), act("Security", "Bought", true)];
         for (n, p) in [
@@ -1534,6 +1574,9 @@ mod tests {
             ("empty", page(0, "Sunrise RV Park Trailer", "", Stand::Runs { stock: 0, cap: 40, supplies: 0, supply_cap: 40, worth: s("$0") }, ["of 40 pills", "Out of supplies", "Makes 8 an hour"], all(), Some("Not enough money. You are $960 short."))),
             ("lesson", page(0, "Sunrise RV Park Trailer", "The Kingfishers still run it", Stand::Lesson { left: 3, of: 8 }, ["more to go", "Teach them a lesson and they work for you.", ""], vec![act("Fill supplies", "$960", false), map()], None)),
             ("sale", page(1, "Westline Warehouse", "For sale", Stand::ForSale(s("$2,400,000")), ["Makes bottles of cannabis vape oil", "Up to 80, worth $160,000 at a buyer", ""], vec![act("Buy", "$2,400,000", false), map()], None)),
+            ("lab-sale", page(3, "Cottonmouth Meth Lab", "For sale", Stand::ForSale(s("$80,000")), ["Makes bags of crystal", "Up to 20, worth $30,000 at a buyer", ""], vec![act("Buy", "$80,000", false), map()], None)),
+            ("lab-cook", page(3, "Cottonmouth Meth Lab", "", Stand::Runs { stock: 0, cap: 20, supplies: 0, supply_cap: 20, worth: s("$0") }, ["of 20 bags of crystal", "Out of supplies", "Cooking 20, 40s left"], vec![act("Fill supplies", "$6,000", false), act("Equipment", "$24,000", false), act("Staff", "$16,000", false), act("Upgrades", "0 of 3", false), map(), act("Security", "$12,000", false)], None)),
+            ("lab-done", page(3, "Cottonmouth Meth Lab", "", Stand::Runs { stock: 20, cap: 20, supplies: 20, supply_cap: 20, worth: s("$30,000") }, ["of 20 bags of crystal", "20 of 20 supplies", "Ready to pick up"], vec![act("Fill supplies", "Full", true), act("Equipment", "$24,000", false), act("Staff", "$16,000", false), act("Upgrades", "0 of 3", false), map(), act("Security", "$12,000", false)], None)),
         ] {
             write_png(&out.join(format!("empire-{n}.png")), 512, 1024, &draw(&p, 512, 1024));
         }

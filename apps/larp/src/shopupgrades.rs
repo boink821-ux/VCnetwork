@@ -72,6 +72,7 @@ const OP_UPS: [(&str, [K; 3]); OPS.len()] = [
     ("Palmer Fishing Dock", [K::UP_DOCK_BULK, K::UP_DOCK_PREMIUM, K::UP_DOCK_STOCKROOM]),
     ("Westline Warehouse", [K::UP_WESTLINE_BULK, K::UP_WESTLINE_PREMIUM, K::UP_WESTLINE_STOCKROOM]),
     ("Northwood Sawmill", [K::UP_NORTHWOOD_BULK, K::UP_NORTHWOOD_PREMIUM, K::UP_NORTHWOOD_STOCKROOM]),
+    ("Cottonmouth Meth Lab", [K::UP_COTTON_BULK, K::UP_COTTON_PREMIUM, K::UP_COTTON_STOCKROOM]),
 ];
 
 const OP_NAMES: [&str; 3] = ["Bulk supplier", "Premium product", "Bigger stockroom"];
@@ -692,6 +693,7 @@ mod tests {
             ("Palmer Fishing Dock", 100_000, 264, 1_463, 125),
             ("Westline Warehouse", 120_000, 400, 2_200, 100),
             ("Northwood Sawmill", 150_000, 500, 2_750, 100),
+            ("Cottonmouth Meth Lab", 24_000, 240, 1_650, 25),
         ];
         assert_eq!(table.len(), OPS.len());
         for (k, (name, day, cost, unit, cap)) in table.into_iter().enumerate() {
@@ -704,6 +706,10 @@ mod tests {
             assert_eq!((op.supply_cap() as f32 * stock_scale_with(O_STOCKROOM)) as u32, cap, "{name}");
             // With staff (x 1.5) the stockroom gives x 1.875 (floored).
             assert_eq!((op.cap() as f32 * 1.5 * stock_scale_with(O_STOCKROOM)) as u32, (f64::from(op.cap()) * 1.875) as u32, "{name}");
+            // (The lab is cooked by hand, many loads a day: no such rule.)
+            if k == crate::shopempire::LAB {
+                continue;
+            }
             // Paybacks at one full load sold a day: about 15 days each.
             let prices = op_prices(k).unwrap();
             let gains = [
@@ -743,7 +749,7 @@ mod tests {
         assert_eq!(row_of(key_of(Row::Biz(0, Some(2)))), None);
         // Each business has a page row and two upgrades, each operation three.
         let sold = (0..OPS.len()).filter(|&i| crate::shopempire::listed(i)).count();
-        assert_eq!((sold, rows().len()), (3, crate::business::BUSINESSES.len() * 3 + sold * 4));
+        assert_eq!((sold, rows().len()), (4, crate::business::BUSINESSES.len() * 3 + sold * 4));
         // The operation pages are the empire's own rows.
         let empire: Vec<u32> = crate::shopempire::rows().iter().map(|e| e.key).collect();
         for i in 0..OPS.len() {

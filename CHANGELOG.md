@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4 beta
+
+### New
+- Silk Alley: order from Juan Gomez and sell to strangers in person.
+- The Cottonmouth Meth Lab, which you run yourself.
+- A Help app that explains every app.
+- Save and quit from the phone.
+- Chapter 1 Forever 1.0 beta, a separate mod in `apps/chapter1forever`.
+
+### Removed
+- Lucia no longer texts you or comes after you.
+
 ## 1.3 beta
 
 ### New

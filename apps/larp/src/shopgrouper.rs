@@ -968,7 +968,7 @@ pub(super) unsafe fn maker_tick(image: usize, maker: super::Maker, me: Entity, n
                 }
                 a.entity = e;
                 call(image + MISSION_ENTITY, &[e[0], e[1], 1, 1]);
-                call(image + SET_HEADING, &[e[0], e[1], u64::from(a.at[3].to_bits())]);
+                call(image + SET_HEADING, &[e[0], e[1], u64::from(a.at[3].to_radians().to_bits())]);
                 for (native, v) in [(BLOCK_EVENTS, 1u64), (KEEP_TASK, 1), (INVINCIBLE, 1)] {
                     call(image + native, &[e[0], e[1], v]);
                 }
@@ -1132,7 +1132,7 @@ unsafe fn sets_out(image: usize, maker: super::Maker, me: Entity, s: &mut State,
         LOOK.store(now + 1_000, std::sync::atomic::Ordering::Relaxed);
         // (The second comes from his side.)
         let turned = if s.patrol.is_empty() { 0.0 } else { 90.0 };
-        let facing = f32::from_bits(call(image + GET_HEADING, &me)[0] as u32) + turned;
+        let facing = f32::from_bits(call(image + GET_HEADING, &me)[0] as u32).to_degrees() + turned;
         let Some(at) = set_out(here, facing, |x, y| {
             let top = [20.0, 120.0].into_iter().find_map(|z| crate::shopphotos::water(image, x, y, z))?;
             let bed = ray(image, [x, y, top + 6.0], [x, y, top - 30.0], 1).map(|h| h.1[2]);

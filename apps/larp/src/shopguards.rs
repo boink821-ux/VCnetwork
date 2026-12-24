@@ -166,6 +166,15 @@ const REL_BETWEEN: Addr = Addr(0x4bd_b410);
 const COMBAT_ATTR: Addr = Addr(0x3cd_7a40);
 const COMBAT_ABILITY: Addr = Addr(0x3cd_79c0);
 const ACCURACY: Addr = Addr(0x4bd_78e0);
+/// SET_PED_SHOOT_RATE (ped 2, 0 to 1000), SET_PED_COMBAT_RANGE (ped 2, 2 far),
+/// SET_PED_COMBAT_MOVEMENT (ped 2, 2 goes at them), IS_PED_SHOOTING (ped 2) and
+/// TASK_DRIVE_BY (ped 2, ped 2, vehicle 2, place 2, range, how often of 100,
+/// bool, pattern).
+const SHOOT_RATE: Addr = Addr(0x3cd_84d0);
+const COMBAT_RANGE: Addr = Addr(0x3cd_7d40);
+const COMBAT_MOVEMENT: Addr = Addr(0x3cd_7cc0);
+const IS_SHOOTING: Addr = Addr(0x4bd_1930);
+const DRIVE_BY: Addr = Addr(0x4bf_9e30);
 /// SET_PED_CONFIG_FLAG (ped 2, flag number, on).
 const CONFIG_FLAG: Addr = Addr(0x4bd_8670);
 const FLEE_ATTRIBUTES: Addr = Addr(0x4bd_8d60);
@@ -287,7 +296,9 @@ pub(crate) const CAP: usize = HIRED + 4;
 
 #[path = "shopchat.rs"]
 mod chat;
-pub(super) use chat::{EPOCH, Rage, rage_due, rage_over};
+/// The game's clock, as the maker thread last read it: it stands still while
+/// the game is paused.
+static EPOCH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Wages for at most this many days at once (a clock jump, a long sleep).
 const MOST_DAYS: i64 = 7;
 
@@ -426,6 +437,10 @@ static SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// 0 nowhere, 1 a home, 2 his yacht, 3 the cruise ship, 4 a business's room
 /// (the club). Set by the maker tick, read by the summary's lines.
 static OFF_PLACE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(super) fn off_place_now() -> u8 {
+    OFF_PLACE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The place the guards stay out of now (OFF_PLACE's numbers): a home or a
 /// business entered through its door, aboard his yacht (on its deck, inside its box), aboard or below on
@@ -703,6 +718,19 @@ impl Wear {
 #[derive(Clone, Copy)]
 struct Body {
     here: Here,
+    /// Getting into the player's car: no fight keeps him from it, and nobody
+    /// tells him to fight till he sits.
+    boards: bool,
+    /// Rooms ms he last fired, was last put on to somebody for not firing,
+    /// and of the next line about it; the looks that saw him fire since.
+    fired_at: u64,
+    pushed_at: u64,
+    fire_line_at: u64,
+    fired: u32,
+    /// Shooting out of the player's car.
+    drives_by: bool,
+    /// Times he was found without a gun.
+    gunless: u32,
     ped: [u64; 2],
     task: usize,
     holder: [u64; 4],
@@ -786,6 +814,13 @@ impl Body {
             shot_at: 0,
             at: [0.0; 3],
             arrives: false,
+            boards: false,
+            fired_at: 0,
+            pushed_at: 0,
+            fire_line_at: 0,
+            fired: 0,
+            drives_by: false,
+            gunless: 0,
             told_at: 0,
             told: 0,
             told_clock: 0,
@@ -1649,7 +1684,8 @@ pub(super) unsafe fn out_of_sight(image: usize, pos: [f32; 3], slot: usize) -> O
 /// Distances and turns from the camera's own way, straight behind first.
 fn tries_round(slot: usize) -> impl Iterator<Item = (f32, f32)> {
     let first = [0.0, 25.0, -25.0, 45.0, -45.0, 12.0, -12.0][slot % 7];
-    [42.0f32, 55.0, 32.0, 70.0].into_iter().flat_map(move |far| [first, -first, 35.0, -35.0, 60.0, -60.0, 100.0, -100.0].map(|t| (far, 180.0 + t)))
+    // (Near first: 53 m off a Watchman was a minute on foot, 2026-12-23.)
+    [30.0f32, 38.0, 46.0, 60.0].into_iter().flat_map(move |far| [first, -first, 35.0, -35.0, 60.0, -60.0, 100.0, -100.0].map(|t| (far, 180.0 + t)))
 }
 
 /// Whether `at` is well outside what a camera turned to `yaw` shows.
@@ -1835,6 +1871,15 @@ unsafe fn configure(image: usize, me: [u64; 2], s: &mut State, i: usize, now: u6
         }
         call(image + COMBAT_ABILITY, &[p[0], p[1], tier.ability]);
         call(image + ACCURACY, &[p[0], p[1], tier.accuracy]);
+        // Left at the title's own they aimed and hardly fired (the owner,
+        // 2026-12-24).
+        if image + SHOOT_RATE != 0 {
+            call(image + SHOOT_RATE, &[p[0], p[1], 1000]);
+        }
+        if image + COMBAT_RANGE != 0 && image + COMBAT_MOVEMENT != 0 {
+            call(image + COMBAT_RANGE, &[p[0], p[1], 2]);
+            call(image + COMBAT_MOVEMENT, &[p[0], p[1], 2]);
+        }
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_WANTED, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NEVER_LEAVES_GROUP, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_BLAST_REACTION, 1]);
@@ -1957,12 +2002,12 @@ pub(super) unsafe fn maker_tick(image: usize, me: [u64; 2], rooms: &mut Rooms, n
         SETTLED.store(settled, std::sync::atomic::Ordering::Relaxed);
         let ok = crate::modsave::ready() && world >= 10_000 && player_ok && !in_home && away.is_none();
         let my_car = vehicle_of(image, me);
+        held_back(s, now, [(!crate::modsave::ready(), "the save is not read yet"), (world < 10_000, "the world just started"), (!player_ok, "the player is dead, faded out or switching"), (in_home, "he is indoors or at sea"), (away.is_some(), away.unwrap_or("")), (!settled, "he just jumped to a new place"), (my_car.is_some_and(|v| !free_seat(image, v)), "his vehicle has no free seat")]);
+        EPOCH.store(crate::shopclock::epoch(image), std::sync::atomic::Ordering::Relaxed);
         for i in 0..CAP {
             slot_step(image, me, pos, my_car, s, i, maker, ok, now);
         }
         assist(image, me, pos, s, now);
-        // (Nobody to be fought in his car, or where a second of her would be seen.)
-        super::lucia::step(image, maker, me, pos, ok, now);
         tests(image, me, pos, rooms, s, maker, now);
         if s.log_every != 0 && now >= s.log_at {
             s.log_at = now + s.log_every;
@@ -2031,6 +2076,44 @@ unsafe fn poll(image: usize, me: [u64; 2], s: &mut State, thread: u32, now: u64)
                 tracing::warn!("guards: guard {} not made: status {status} after {} ms (try {})", i + 1, now - b.since, s.bodies[i].fails);
             }
         }
+    }
+}
+
+/// Logs, once for each reason, why a hired guard is not in the world yet
+/// (2026-12-23: a Watchman came 41 s after he was hired, and no line said why).
+fn held_back(s: &mut State, now: u64, why: [(bool, &'static str); 7]) {
+    static LAST: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
+    // (One told to wait somewhere else is where he should be.)
+    let due: Vec<usize> = (0..CAP).filter(|&i| s.hired[i].is_some() && s.bodies[i].here == Here::No && !(s.waits(i) && s.bodies[i].wait_at.is_some())).collect();
+    let missing = !due.is_empty();
+    let retry = due.iter().any(|&i| now < s.bodies[i].retry_at);
+    let reason = match why.iter().find(|w| w.0) {
+        _ if !missing => "",
+        Some(w) => w.1,
+        None if retry => "a new try is due shortly",
+        None => "nothing",
+    };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != reason {
+        *last = reason;
+        if missing {
+            tracing::info!("guards: a hired guard is not here yet; holding him back: {reason}");
+        }
+        if reason == "his vehicle has no free seat" {
+            s.say("No free seat. Your guard comes when you get out.".to_owned());
+        }
+    }
+}
+
+/// Whether a passenger seat of vehicle `v` is free.
+///
+/// # Safety
+/// As `call`, with a live vehicle.
+unsafe fn free_seat(image: usize, v: [u64; 2]) -> bool {
+    // SAFETY: by contract.
+    unsafe {
+        let seats = (call(image + PASSENGERS, &[v[0], v[1]])[0] as i32).clamp(0, 15);
+        (0..seats).any(|k| yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64])))
     }
 }
 
@@ -2109,8 +2192,7 @@ unsafe fn slot_step(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u
                     return;
                 }
                 if let Some(v) = my_car {
-                    let seats = (call(image + PASSENGERS, &[v[0], v[1]])[0] as i32).clamp(0, 15);
-                    if !(0..seats).any(|k| yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64]))) {
+                    if !free_seat(image, v) {
                         return;
                     }
                 }
@@ -2412,7 +2494,8 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
         // On his way over: he runs to him, or to a seat of his car.
         if b.arrives {
             let rides = my_car.is_some() && vehicle_of(image, p) == my_car;
-            if d < 9.0 || rides || d > 170.0 || now > b.since + 60_000 {
+            // (In his car: near enough to be seen to as the others are, fight or no fight.)
+            if d < 9.0 || (my_car.is_some() && d < 28.0) || rides || d > 170.0 || now > b.since + 30_000 {
                 tracing::info!("guards: guard {} ({}) is there after {} s, {d:.0} m off", i + 1, TIERS[b.tier].name, (now - b.since) / 1000);
                 let bm = &mut s.bodies[i];
                 (bm.arrives, bm.group_check_at) = (false, 0);
@@ -2436,6 +2519,15 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                         }
                     }
                 }
+                // He hurries over as he does when left behind (the rate is
+                // set back below once he is in the group).
+                if image + MOVE_RATE != 0 && image + MOVE_RATE_CLEAR != 0 && vehicle_of(image, p).is_none() {
+                    let rate = hurry(d);
+                    if rate > 1.0 {
+                        call(image + MOVE_RATE, &[p[0], p[1], f(rate)]);
+                        s.bodies[i].hurries = true;
+                    }
+                }
                 return;
             }
         }
@@ -2454,6 +2546,17 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
         if b.arm_at == 0 && now >= b.group_check_at {
             let best = call(image + BEST_WEAPON, &[p[0], p[1], 0, 1])[0] as u32;
             if best == 0 || best == crate::shop::joaat(b"weapon_unarmed") {
+                // Given again to the same body it never took (Mandy, 12 times
+                // in two minutes, 2026-12-24): another comes in his place.
+                s.bodies[i].gunless += 1;
+                if s.bodies[i].gunless > 1 && now > b.since + 30_000 && d < 250.0 {
+                    let link = s.has("link");
+                    if retire(image, me, p, link) {
+                        tracing::info!("guards: guard {} takes no gun: made anew", i + 1);
+                        s.bodies[i] = Body { retry_at: now + 500, ..Body::none() };
+                        return;
+                    }
+                }
                 tracing::info!("guards: guard {} has no gun (best {best:08x}): armed again", i + 1);
                 arm(image, p, b.tier, 0);
                 arm(image, p, b.tier, 1);
@@ -2462,6 +2565,12 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                 }
                 (s.bodies[i].arm_at, s.bodies[i].armed_tries) = (now + 2500, 1);
             }
+        }
+        // Whether he fires: seen four times a second.
+        if image + IS_SHOOTING != 0 && yes(call(image + IS_SHOOTING, &[p[0], p[1]])) {
+            let bm = &mut s.bodies[i];
+            bm.fired_at = now;
+            bm.fired += 1;
         }
         // In a fight with empty hands: the best weapon he has is put in them
         // (once a second; the log tells what he fights with).
@@ -2558,16 +2667,43 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     }
                     bm.car_since = None;
                     bm.seat = None;
+                    if std::mem::take(&mut bm.boards) {
+                        call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                    }
                     return;
                 }
                 let since = *s.bodies[i].car_since.get_or_insert(now);
-                // The group's own boarding first.
-                if now < since + 3000 || yes(call(image + GETTING_IN, &[p[0], p[1]])) {
-                    return;
-                }
                 let taken: Vec<i32> = (0..CAP).filter(|&j| j != i).filter_map(|j| s.bodies[j].seat).collect();
                 let seats = (call(image + PASSENGERS, &[v[0], v[1]])[0] as i32).clamp(0, 15);
-                let Some(seat) = (0..seats).find(|&k| !taken.contains(&k) && yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64]))) else { return };
+                let Some(seat) = (0..seats).find(|&k| !taken.contains(&k) && yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64]))) else {
+                    if std::mem::take(&mut s.bodies[i].boards) {
+                        call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                    }
+                    return;
+                };
+                // In a shootout he went back to it each time he let go of it
+                // to get in, told so by `assist` (the owner, 2026-12-24).
+                s.bodies[i].boards = true;
+                if yes(call(image + GETTING_IN, &[p[0], p[1]])) {
+                    return;
+                }
+                let fights = yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0]));
+                if fights {
+                    call(image + BLOCK_EVENTS, &[p[0], p[1], 1]);
+                    if now + 3_500 >= b.enter_at {
+                        call(image + CLEAR_TASKS, &[p[0], p[1], 0, 0]);
+                        call(image + ENTER_VEHICLE, &[p[0], p[1], v[0], v[1], 10_000, seat as u64, f(3.0), 1]);
+                        tracing::info!("guards: guard {} breaks off the fight for seat {seat} of the player's car ({d:.0} m)", i + 1);
+                        let bm = &mut s.bodies[i];
+                        bm.enter_at = now + 6_000;
+                        bm.seat = Some(seat);
+                        return;
+                    }
+                }
+                // The group's own boarding first.
+                if now < since + 3000 {
+                    return;
+                }
                 let car_at = coords(image, v);
                 if now >= since + 15_000 || dist(at, car_at) > 30.0 {
                     call(image + INTO_VEHICLE, &[p[0], p[1], v[0], v[1], seat as u64]);
@@ -2586,6 +2722,11 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     let bm = &mut s.bodies[i];
                     bm.car_since = None;
                     bm.seat = None;
+                    if std::mem::take(&mut bm.boards) {
+                        // (Out again before he sat: back to it.)
+                        call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                        call(image + CLEAR_TASKS, &[p[0], p[1], 0, 0]);
+                    }
                 }
                 if his_car.is_some() {
                     if now >= b.leave_at {
@@ -2638,6 +2779,53 @@ unsafe fn dud(image: usize, s: &mut State, i: usize) -> bool {
     true
 }
 
+/// Guard `i` in a fight: one who has not fired for a while is put on to the
+/// nearest of them again; in the player's car he shoots out of it.
+///
+/// # Safety
+/// As `call`, on the maker thread.
+unsafe fn press(image: usize, my_car: Option<[u64; 2]>, s: &mut State, i: usize, attackers: &[([u64; 2], [f32; 3])], now: u64) {
+    let b = s.bodies[i];
+    if b.here != Here::Yes || b.down_until != 0 || b.boards || b.arm_at != 0 || image + IS_SHOOTING == 0 {
+        return;
+    }
+    // SAFETY: by contract, throughout.
+    unsafe {
+        let p = b.ped;
+        let at = coords(image, p);
+        let rides = my_car.is_some() && vehicle_of(image, p) == my_car;
+        let Some((target, tp)) = attackers.iter().min_by(|a, c| dist(a.1, at).total_cmp(&dist(c.1, at))).copied() else { return };
+        if now >= b.fire_line_at {
+            let bm = &mut s.bodies[i];
+            bm.fire_line_at = now + 8_000;
+            if b.fire_line_at != 0 {
+                tracing::info!("guards: guard {} in a fight{}: seen firing {} times, {} against the player, the nearest {:.0} m off", i + 1, if rides { " in the car" } else { "" }, std::mem::take(&mut bm.fired), attackers.len(), dist(tp, at));
+            }
+        }
+        if !rides {
+            s.bodies[i].drives_by = false;
+        }
+        if now < b.fired_at + 2_500 || now < b.pushed_at + 4_000 {
+            return;
+        }
+        if rides {
+            if image + DRIVE_BY == 0 || dist(tp, at) > 90.0 {
+                return;
+            }
+            let here = place([0.0; 3]);
+            let pattern = u64::from(crate::shop::joaat(b"firing_pattern_full_auto"));
+            call(image + DRIVE_BY, &[p[0], p[1], target[0], target[1], 0, 0, here[0], here[1], f(120.0), 100, 0, pattern]);
+            s.bodies[i].drives_by = true;
+        } else if dist(tp, at) < 60.0 && yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0])) {
+            call(image + COMBAT_PED, &[p[0], p[1], target[0], target[1], 0, 0, u64::from(u32::MAX), 0]);
+        } else {
+            return;
+        }
+        s.bodies[i].pushed_at = now;
+        tracing::info!("guards: guard {} had not fired: put on to one {:.0} m off{}", i + 1, dist(tp, at), if rides { ", out of the car" } else { "" });
+    }
+}
+
 pub(super) const IS_PLAYER: Addr = Addr(0x4bc_fb50);
 /// Anyone in combat with the player within 50 m is given to every guard not
 /// already fighting (once a second). As `call`, on the maker thread.
@@ -2649,7 +2837,9 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
     // SAFETY: by contract, throughout.
     unsafe {
         let ours: Vec<[u64; 2]> = s.bodies.iter().filter(|b| b.here == Here::Yes).map(|b| b.ped).collect();
-        let attackers: Vec<([u64; 2], [f32; 3])> = people_within(image, pos, 50.0)
+        // (From a car they are farther off.)
+        let my_car = vehicle_of(image, me);
+        let attackers: Vec<([u64; 2], [f32; 3])> = people_within(image, pos, if my_car.is_some() { 90.0 } else { 50.0 })
             .into_iter()
             .filter(|(h, _, _)| !ours.contains(h) && *h != me)
             // (Himself, when he has just been put somewhere else.)
@@ -2674,11 +2864,20 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
             }
         }
         if attackers.is_empty() {
+            for b in s.bodies.iter_mut().filter(|b| b.here == Here::Yes && b.drives_by) {
+                b.drives_by = false;
+                if vehicle_of(image, b.ped).is_some() {
+                    call(image + CLEAR_TASKS, &[b.ped[0], b.ped[1], 0, 0]);
+                }
+            }
             return;
         }
         for i in 0..CAP {
+            press(image, my_car, s, i, &attackers, now);
+        }
+        for i in 0..CAP {
             let b = s.bodies[i];
-            if b.here != Here::Yes || b.down_until != 0 {
+            if b.here != Here::Yes || b.down_until != 0 || b.boards || b.drives_by {
                 continue;
             }
             if yes(call(image + IN_COMBAT, &[b.ped[0], b.ped[1], 0, 0])) {

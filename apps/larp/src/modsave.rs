@@ -155,6 +155,7 @@ fn owners_lines() -> Vec<String> {
     lines.extend(crate::shoprooms::hangar::save_lines());
     lines.extend(crate::shoprooms::dock::save_lines());
     lines.extend(crate::shoprooms::grouper::save_lines());
+    lines.extend(crate::shoprooms::alley::save_lines());
     lines.extend(crate::shopchips::save_lines());
     lines.extend(crate::shopsale::save_lines());
     lines.extend(crate::shopshillow::save_lines());
@@ -525,6 +526,7 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     crate::shoprooms::hangar::restore(hangar);
     crate::shoprooms::dock::restore(if valid { &lines } else { &[] });
     crate::shoprooms::grouper::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::alley::restore(if valid { &lines } else { &[] });
     crate::shopchips::restore(if valid { &lines } else { &[] });
     crate::shopsale::restore(if valid { &lines } else { &[] });
     crate::shopshillow::restore(if valid { &lines } else { &[] });

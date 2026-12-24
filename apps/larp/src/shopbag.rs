@@ -40,6 +40,7 @@ pub(crate) const PRODUCT_ITEMS: [u32; crate::shopempire::OPS.len()] = [
     0xe60d_02f5, // Cocaine
     0xb090_43fb, // Cannabis Vape Oil
     0xd298_fd10, // Skimmed Brick of Cocaine
+    0x446b_2ffd, // Crystal
 ];
 /// The most of one kind a character carries [M run 122: definition +0x40].
 pub(crate) const CARRY_MOST: u32 = 99;

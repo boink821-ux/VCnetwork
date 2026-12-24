@@ -86,9 +86,9 @@ const TOP_SLOT: u32 = 0xa121_2100;
 /// joaat("currency_cash").
 pub(crate) const CASH: u32 = 0x7c40_7083;
 /// The bag test reads the original seven counts in this order.
-pub(crate) const BAG_ITEMS: [u32; 9] = [
+pub(crate) const BAG_ITEMS: [u32; 10] = [
     0x8f9d_8cfa, 0xe60d_02f5, 0xbefb_879f, 0xc406_8de5, 0xed5f_ee9f, STASH_BAG, BAG_HOLDER,
-    0xb090_43fb, 0xd298_fd10,
+    0xb090_43fb, 0xd298_fd10, 0x446b_2ffd,
 ];
 /// The "Stash Bag" a character carries drugs in, and the item it sits in
 /// [M run 129: the drugs' default placement is the character item's slot
@@ -1752,6 +1752,7 @@ fn from_bank(ask: Ask, who: &str) -> Option<&'static str> {
         "a business" => "Business bought",
         "an upgrade" => "Business upgrade",
         "the empire" => "Empire",
+        "the cartel" => "The Cartel",
         "a property" => "Shillow",
         "a home's fixture" => "Home upgrade",
         "a bribe" => "Bribe",

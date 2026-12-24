@@ -34,6 +34,8 @@ pub struct Op {
     pub most: i64,
     /// Made in an in-game hour.
     pub rate: f32,
+    /// Said in place of that where nothing runs by itself.
+    pub now: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

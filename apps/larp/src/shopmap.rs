@@ -154,6 +154,12 @@ impl Marker {
         Self { pin, name, status }
     }
 
+    /// Not his yet: a lawful business so is not on the map at all; its page in
+    /// the app sets a waypoint (the owner's word, 2026-12-24).
+    pub(crate) fn for_sale(&self) -> bool {
+        matches!(self.status, Status::ForSale | Status::Locked)
+    }
+
     fn same_pin(&self, other: &Self) -> bool {
         self.pin.key == other.pin.key && self.pin.at == other.pin.at && self.pin.sprite == other.pin.sprite && self.style() == other.style()
     }
@@ -161,7 +167,7 @@ impl Marker {
     fn style(&self) -> u32 {
         // The marked bay is a single explicit selection. The six possible
         // buyers shown while carrying a load are alternatives, not six goals.
-        if self.status == Status::Destination && (self.pin.key == crate::shoprooms::lot::LOT || pickup(self.pin.key) || crate::shoprooms::grouper::is_marker(self.pin.key)) {
+        if self.status == Status::Destination && (self.pin.key == crate::shoprooms::lot::LOT || pickup(self.pin.key) || crate::shoprooms::grouper::is_marker(self.pin.key) || crate::shoprooms::alley::is_marker(self.pin.key)) {
             OBJECTIVE_STYLE
         } else {
             PROPERTY_STYLE
@@ -563,6 +569,7 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
             wanted.extend(crate::business::wanted_blips());
             wanted.extend(crate::shopempire::wanted_blips());
             wanted.extend(crate::shoprooms::grouper::markers());
+            wanted.extend(crate::shoprooms::alley::markers());
             if let Some(pin) = crate::shoprooms::lot::marked_bay() {
                 if let Some(name) = crate::shoprooms::lot::marked_name() {
                     wanted.push(Marker::new(pin, &name, Status::Destination));
