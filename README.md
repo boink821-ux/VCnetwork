@@ -12,7 +12,7 @@ A phone network for GTA VI story mode on PC, for the unofficial [VODKA](https://
 
 ## New in 1.3 beta
 
-- A new look for the Market, homes, businesses and the furniture shop, with more on each screen.
+- A new look for the Market, homes and businesses, with more on each screen.
 - Everything you buy is paid from the Bank of Hialeah.
 - One buyer at Key Lento takes everything in your stash bag, the game's own loot included.
 - Business takings land in your bank by themselves.
