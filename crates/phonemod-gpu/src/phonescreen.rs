@@ -17,9 +17,8 @@ pub use png::icon_rgba;
 mod pill;
 pub use pill::{alert, pill};
 pub use page::empire;
-pub use page::{Radio, Tile, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, Showroom, panda_icon_png};
+pub use page::{Radio, Tile, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, panda_icon_png};
 
-static FURNITURE_PHOTOS: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/furniture_photos.rs"));
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

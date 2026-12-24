@@ -129,16 +129,16 @@ fn pack(group: &str) -> Option<&'static Pack> {
     PACKS.iter().find(|p| p.group == group)
 }
 
-/// Whether the app still sells `group`: with furniture off, only people (a
-/// housekeeper, a cook). A page with nothing left on it is not listed. What a
-/// home already has stays in it.
-fn sold(group: &str, furniture: bool) -> bool {
-    furniture || group == "staff" || group.starts_with("staff:")
+/// Whether the app still sells `group`: only people (a housekeeper, a cook).
+/// A page with nothing left on it is not listed. What a home already has
+/// stays in it.
+fn sold(group: &str) -> bool {
+    group == "staff" || group.starts_with("staff:")
 }
 
 /// The pack of `group` as `home` sells it (a garage's decor is its poster).
 fn pack_in(home: u32, group: &str) -> Option<&'static Pack> {
-    if !sold(group, cfg!(test) || crate::shopconfig::int(K::FURNITURE_EDITING) != 0) { return None; }
+    if !cfg!(test) && !sold(group) { return None; }
     if group.starts_with("workout:") && !gym_offer(home, group) { return None; }
     if group == "staff:butler" && !crate::shoprooms::staff::has_place(home, group) {
         return None;
@@ -265,11 +265,7 @@ fn blocked(home: u32, p: &Pack) -> Option<String> {
         return Some(format!("Buy the {} first", lower(pack(n).map_or(n, |x| x.name))));
     }
     if let Some(other) = crate::shoprooms::wall_taken_by(home, p.group) {
-        return Some(if cfg!(test) || crate::shopconfig::int(K::FURNITURE_EDITING) != 0 {
-            format!("Move or store the {other} first")
-        } else {
-            format!("The {other} is in its place")
-        });
+        return Some(format!("The {other} is in its place"));
     }
     None
 }
@@ -439,12 +435,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn with_furniture_off_only_staff_is_still_sold() {
+    fn only_staff_is_still_sold() {
         for p in &PACKS {
-            assert_eq!(sold(p.group, false), p.group.starts_with("staff"), "{}", p.group);
-            assert!(sold(p.group, true));
+            assert_eq!(sold(p.group), p.group.starts_with("staff"), "{}", p.group);
         }
-        assert!(!crate::shoprooms::fixture_groups_of(0x3bbf_01dd).iter().any(|g| *g != "staff" && sold(g, false)));
+        assert!(!crate::shoprooms::fixture_groups_of(0x3bbf_01dd).iter().any(|g| *g != "staff" && sold(g)));
     }
 
     #[test]
@@ -476,7 +471,7 @@ mod tests {
         assert_eq!(crate::shoprooms::wall_taken_by(home, t.group), Some("wardrobe"));
         set_fixture(home, "wardrobe", false);
         set_fixture(home, "workout:treadmill", true);
-        assert_eq!(blocked(home, w).as_deref(), Some("Move or store the treadmill first"));
+        assert_eq!(blocked(home, w).as_deref(), Some("The treadmill is in its place"));
         set_fixture(home, "workout:treadmill", false);
         // The other homes have a place for each.
         assert_eq!(crate::shoprooms::wall_taken_by(crate::shopentry::VICE_SEVEN_CONDO, w.group), None);

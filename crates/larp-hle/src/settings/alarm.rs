@@ -234,7 +234,7 @@ pub fn poll(now: u32) -> Outcome {
         }
     }
     if redraw {
-        phoneapp::refresh_pandakea();
+        phoneapp::refresh_alarm();
     }
     end.unwrap_or(Outcome::Waiting)
 }

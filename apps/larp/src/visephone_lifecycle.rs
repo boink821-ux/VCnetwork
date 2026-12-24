@@ -128,7 +128,7 @@ impl Control {
         api: &GameUi,
         sample: Option<Result<State, i32>>,
         screen: Screen,
-        ids: [Option<u32>; 2],
+        own: Option<u32>,
         event: Option<u32>,
         open: bool,
     ) -> Option<u32> {
@@ -164,7 +164,7 @@ impl Control {
         let home = screen == Screen::Home && s.stable();
         if let Some(lease) = self.lease {
             let same = lease.grid == s.generation() && s.owns(lease.id);
-            if same && home && open && ids.contains(&Some(lease.id)) {
+            if same && home && open && own == Some(lease.id) {
                 return None;
             }
             self.lease = None;
@@ -183,11 +183,10 @@ impl Control {
             return None;
         }
         let id = event?;
-        let app = match ids {
-            [Some(mart), kea] if id == mart && kea != Some(id) => super::PANDAMART,
-            [mart, Some(kea)] if id == kea && mart != Some(id) => super::PANDAKEA,
-            _ => return None,
-        };
+        if own != Some(id) {
+            return None;
+        }
+        let app = super::PANDAMART;
         if !api.set_owner(id, true, app) {
             return None;
         }
@@ -229,8 +228,7 @@ mod tests {
     use std::mem::offset_of;
 
     const MART: u32 = 0x4c41_5001;
-    const KEA: u32 = 0x4c41_5002;
-    const IDS: [Option<u32>; 2] = [Some(MART), Some(KEA)];
+    const IDS: Option<u32> = Some(MART);
 
     struct Host {
         s: State,
@@ -332,13 +330,13 @@ mod tests {
     fn each_app_owns_only_its_own_page_and_releases_on_exit() {
         let mut h = Host::new();
         let mut c = Control::default();
-        for (id, label) in [(MART, "PandaMart"), (KEA, "Pandakea")] {
+        for (id, label) in [(MART, "PandaMart")] {
             h.s.focused_tile_id = id;
             assert_eq!(h.tick(&mut c, None, false), None);
             assert!(h.writes.is_empty());
             assert_eq!(h.tick(&mut c, Some(id), false), Some(id));
             h.s.home_change_generation += 1;
-            assert_eq!(h.tick(&mut c, Some(KEA), true), None);
+            assert_eq!(h.tick(&mut c, Some(MART), true), None);
             assert!(!c.blocked);
             assert_eq!(h.tick(&mut c, None, false), None);
             assert_eq!(
@@ -363,7 +361,7 @@ mod tests {
         h.s.overlay_token = 0;
         h.s.native_overlay_busy = 0;
         h.race = true;
-        assert_eq!(h.tick(&mut c, Some(KEA), false), None);
+        assert_eq!(h.tick(&mut c, Some(MART), false), None);
         assert!(c.blocked && c.lease.is_none());
         assert_eq!(h.s.overlay_token, 999);
         assert_eq!(h.writes.len(), 1);
@@ -391,7 +389,7 @@ mod tests {
             }
             let api = h.table();
             assert_eq!(
-                c.sync(&api, api.snapshot(), screen, IDS, Some(KEA), true),
+                c.sync(&api, api.snapshot(), screen, IDS, Some(MART), true),
                 None
             );
             assert!(c.blocked && c.lease.is_none());
@@ -407,10 +405,10 @@ mod tests {
         let mut h = Host::new();
         let mut c = Control::default();
         h.s.home_fill_active = 1;
-        assert_eq!(h.tick(&mut c, Some(KEA), false), None);
+        assert_eq!(h.tick(&mut c, Some(MART), false), None);
         h.s.home_fill_active = 0;
         h.s.home_fill_generation += 1;
-        assert_eq!(h.tick(&mut c, Some(KEA), false), None);
+        assert_eq!(h.tick(&mut c, Some(MART), false), None);
         assert_eq!(h.tick(&mut c, Some(0), false), None);
         assert_eq!(h.tick(&mut c, Some(77), false), None);
         assert!(h.writes.is_empty());

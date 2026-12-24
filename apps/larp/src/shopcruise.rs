@@ -1404,9 +1404,6 @@ unsafe fn ship_tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
             if let Some(l) = &mut w.levels { l.at = levels::Stop::Top; }
             w.mode = Mode::Away;
             w.notice = Some(("You are on the Dalton Island jetties. Your cruise ship waits where you left her.".to_owned(), now + 7000));
-            if let Some(check) = &mut s.handoff {
-                check.mark(super::studio::AfterRun::Ship);
-            }
             tracing::info!("cruise: the player put ashore; the ship waits at ({:.1} {:.1})", b[0], b[1]);
             return;
         }

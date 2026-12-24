@@ -996,7 +996,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                 lines.push(format!("Garage spots: {spots}."));
                 lines.push(format!("Vehicles parked: {parked}."));
             }
-            menu::Live { edit_furniture: homes.contains(&e.key) && crate::shopconfig::int(crate::shopconfig::K::FURNITURE_EDITING) != 0, tag: Some("Owned".into()), lines, button: Some("Owned".into()), disabled: true, price: Some("Owned".into()), ..Default::default() }
+            menu::Live { tag: Some("Owned".into()), lines, button: Some("Owned".into()), disabled: true, price: Some("Owned".into()), ..Default::default() }
         } else {
             // (A yacht's text says how to have it brought: not twice, run 1091.)
             let mut lines = vec![if n > 1 { format!("You own {n} of these.") } else { "You own one of these.".to_owned() }];

@@ -22,7 +22,7 @@
 
 ### Removed
 - Night safe. If you bought any, the money goes back to your bank when you load your save.
-- Pets, and "Clear the road".
+- Pets, "Clear the road" and the furniture editor (it was off by default).
 
 ### Updating from 1.2
 - Deposit some cash in the Bank app before you go shopping, since purchases no longer use the cash on you.

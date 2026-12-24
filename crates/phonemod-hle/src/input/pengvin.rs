@@ -7,10 +7,9 @@ use std::time::Instant;
 
 use super::{GamepadState, give, note_walk};
 use crate::settings::menu::{self, Share};
-use crate::settings::shop::furniture;
 
 /// The keys (Windows key codes) that work the shop as the pad's buttons do.
-const KEYS: [(u8, u32); 20] = [
+const KEYS: [(u8, u32); 11] = [
     (0x26, menu::UP),
     (0x28, menu::DOWN),
     (0x25, menu::LEFT),
@@ -22,10 +21,6 @@ const KEYS: [(u8, u32); 20] = [
     (0x51, menu::PREV_PAGE), // Q
     (0x45, menu::NEXT_PAGE), // E
     (0x59, menu::SHOP_KEY),  // Y
-    (0x58, menu::EDIT_FURNITURE), // X
-    // Editor controls have no menu action. Track them for key releases.
-    (0x57, 0), (0x41, 0), (0x53, 0), (0x44, 0), // WASD
-    (0x09, 0), (0x11, 0), (0x43, 0), (0x46, 0), // Tab, Ctrl, C, F
 ];
 
 /// The slot of the pad in use: the last one something was pressed on.
@@ -48,48 +43,6 @@ fn actions(down: u32) -> u32 {
 /// this mod while another one has the input.
 fn held(down: u32, is_down: impl Fn(u8) -> bool) -> u32 {
     KEYS.iter().enumerate().filter(|(i, (vk, _))| down & 1 << i != 0 && is_down(*vk)).fold(0, |held, (i, _)| held | 1 << i)
-}
-
-// Only feed virtual buttons to the editor. Once capture ends, the physical
-// pad and title receive their normal inputs, even on a timeout.
-pub(super) fn editor_input(buttons: u32, stick: [f32; 2]) -> (u32, [f32; 2]) {
-    let down = DOWN.load(Ordering::Relaxed);
-    if down == 0 || !furniture::capturing() {
-        return (buttons, stick);
-    }
-    edit_keys(buttons, stick, down)
-}
-
-fn edit_keys(mut buttons: u32, mut stick: [f32; 2], down: u32) -> (u32, [f32; 2]) {
-    let mut movement = [0i8; 2];
-    for (i, &(vk, _)) in KEYS.iter().enumerate() {
-        if down & (1 << i) == 0 {
-            continue;
-        }
-        match vk {
-            0x57 => movement[1] += 1,
-            0x41 => movement[0] -= 1,
-            0x53 => movement[1] -= 1,
-            0x44 => movement[0] += 1,
-            0x26 => buttons |= super::UP,
-            0x28 => buttons |= super::DOWN,
-            0x25 => buttons |= super::LEFT,
-            0x27 => buttons |= super::RIGHT,
-            0x0d | 0x20 => buttons |= super::A,
-            0x08 | 0x1b => buttons |= super::B,
-            0x58 => buttons |= super::X,
-            0x46 | 0x59 => buttons |= super::Y,
-            0x09 => buttons |= super::LEFT_SHOULDER,
-            0x51 => buttons |= super::RIGHT_SHOULDER,
-            0x11 => buttons |= 0x1000, // LS
-            0x43 => buttons |= 0x2000, // RS
-            _ => {}
-        }
-    }
-    if movement != [0, 0] {
-        stick = movement.map(f32::from);
-    }
-    (buttons, stick)
 }
 
 /// The keys that stand for `buttons` in the title's own phone.
@@ -148,7 +101,7 @@ pub fn key(vk: u8, down: bool, repeats: u16) -> bool {
         return SEEN.fetch_and(!bit, Ordering::Relaxed) & bit == 0;
     }
     DOWN.fetch_or(bit, Ordering::Relaxed);
-    let taken = TAKEN.load(Ordering::Relaxed) || menu::phone_owns_keys() || furniture::capturing();
+    let taken = TAKEN.load(Ordering::Relaxed) || menu::phone_owns_keys();
     if !taken && repeats <= 1 {
         SEEN.fetch_or(bit, Ordering::Relaxed);
     }
@@ -174,15 +127,4 @@ fn the_menus_presses_have_a_key_each() {
     let keys: Vec<u8> = title_keys(super::RIGHT | super::A).collect();
     assert_eq!(keys, [0x27, 0x0d]);
     assert_eq!(title_keys(0).count(), 0);
-}
-
-#[test]
-fn keyboard_tracks_editor_prompts_without_generating_menu_input() {
-    let bit = |key| 1u32 << KEYS.iter().position(|&(vk, _)| vk == key).unwrap();
-    let movement = bit(0x57) | bit(0x44) | bit(0x09) | bit(0x11);
-    assert_eq!(actions(movement), 0);
-    assert_eq!(edit_keys(0, [0.0; 2], movement), (super::LEFT_SHOULDER | 0x1000, [1.0, 1.0]));
-    assert_eq!(edit_keys(super::A, [0.5, 0.0], bit(0x58)), (super::A | super::X, [0.5, 0.0]));
-    assert_eq!(actions(bit(0x58)), menu::EDIT_FURNITURE);
-    assert_eq!(title_keys(super::B).collect::<Vec<_>>(), [0x08]);
 }

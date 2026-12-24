@@ -10,7 +10,7 @@ Radio, Wait, Casino), homes, boats, weather, Pete's runs, prices and pictures.
 Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs, shoplucia.rs,
 shopweather.rs, shopcost.rs, shopfence.rs
 and the phone pages that go with them.
-The furniture photos of the original are not included.
+The furniture shop of the original (Pandakea) is not included.
 
 The coast places for Dock Tease come from "Open GTA 6 Map" by fbritoferreira
 (CC BY 4.0), changed into a list of points.
@@ -76,15 +76,6 @@ This package supplies mods/phonemod-v7.dll for stock VODKA.
 The combined work is covered by the GPL-3.0-or-later.
 The complete source, build scripts and shaders are in source.zip.
 Source commit e1732d800af3121e5af4ab465db593e51a57f15c.
-
-Rebuilding the Windows DLL with photos
-
-Extract PandaMart-v7-build-assets.zip separately. Set PANDAKEA_PHOTOS
-to the absolute path of its build-assets/pandakea directory before
-building. It supplies all 662 photos, 00.png through 661.png, and a
-manifest.csv with id,key,model,sha256. The app icon is included in
-source.zip at apps/larp/src/pandakea-icon.png. See README.txt for
-the Windows build instructions.
 
 Community contributions adapted for this version
 

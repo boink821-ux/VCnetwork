@@ -20,9 +20,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::{ALPHA, Band, Content, CELL_H, CELL_W, DUMP, GENERATION, PAD, Panel, Tone, WANT, dump_bmp, text_of};
 
-#[path = "../placement.rs"]
-mod placement;
-use super::EditorHud;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -285,8 +282,6 @@ fn window_thread() {
                 }
                 Some(p) => {
                     let game = game_rect(hwnd);
-                    let editor = matches!(p, Content::Editor(_));
-                    let width = game.as_ref().map(placement::width).unwrap_or(360);
                     // One line alone: in the look of the game's own prompts.
                     let line = match &p {
                         Content::Panel(panel) if panel.rows.len() == 1 && panel.rows[0].spans.len() == 1 => Some(panel.rows[0].spans[0].text.as_str()),
@@ -294,14 +289,13 @@ fn window_thread() {
                     };
                     let high = game.as_ref().map_or(1080, |g| g.bottom - g.top);
                     let alert = matches!(p, Content::Alert(..));
-                    let resized = editor && last.as_ref().is_some_and(|r| r.0 != width) || (line.is_some() || alert) && high != lines_for;
+                    let resized = (line.is_some() || alert) && high != lines_for;
                     lines_for = high;
                     if changed || generation != drawn || last.is_none() || resized {
                         let r = match &p {
                             Content::Alert(title, line) => larp_gpu::phonescreen::alert(title, line, high),
                             Content::Panel(_) if line.is_some() => larp_gpu::phonescreen::pill(line.unwrap_or_default(), high),
                             Content::Panel(panel) => render(panel),
-                            Content::Editor(hud) => placement::render(hud, width),
                         };
                         if let Some(folder) = &dump {
                             dumped += 1;
@@ -309,16 +303,12 @@ fn window_thread() {
                             match &p {
                                 Content::Alert(title, line) => tracing::info!("overlay: alert {dumped}: {title} | {line}"),
                                 Content::Panel(panel) => tracing::info!("overlay: panel {dumped}: {}", text_of(panel)),
-                                Content::Editor(hud) => tracing::info!("overlay: panel {dumped}: {} | {} | {:?}", hud.title, hud.detail, hud.prompts),
                             }
                         }
                         last = Some(r);
                     }
                     if let (Some((w, h, px)), Some(game)) = (&last, game) {
-                        let (x,y) = if editor {
-                            let margin = (width / 10).max(8);
-                            ((game.right - w - margin).max(game.left), (game.bottom - h - margin).max(game.top))
-                        } else if alert {
+                        let (x, y) = if alert {
                             ((game.left + game.right - w) / 2, game.top + high / 22)
                         } else if line.is_some() {
                             // Bottom right, where the game keeps its button hints.

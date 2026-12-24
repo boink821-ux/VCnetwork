@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::settings::menu::{self, Share};
-use crate::settings::shop::{WalkControls, furniture, pad_walk};
+use crate::settings::shop::{WalkControls, pad_walk};
 
 #[cfg(windows)]
 mod gameinput;
@@ -33,7 +33,6 @@ pub use larp_loader::pengvin::Pad as GamepadState;
 
 const A: u32 = 0x4;
 const B: u32 = 0x8;
-const X: u32 = 0x10;
 const Y: u32 = 0x20;
 const UP: u32 = 0x40;
 const DOWN: u32 = 0x80;
@@ -53,35 +52,6 @@ pub struct GamepadState {
     left_y: f32,
     right_x: f32,
     right_y: f32,
-}
-
-trait EditorCamera {
-    fn editor_camera(&mut self, buttons: u32);
-}
-
-impl EditorCamera for GamepadState {
-    fn editor_camera(&mut self, buttons: u32) {
-        // The editor owns every axis except the original camera stick.
-        self.buttons = buttons;
-        self.left_trigger = 0.0;
-        self.right_trigger = 0.0;
-        self.left_x = 0.0;
-        self.left_y = 0.0;
-    }
-}
-
-#[test]
-fn editing_keeps_the_camera_and_suppresses_character_controls() {
-    let mut pad = GamepadState {
-        buttons: A | X | Y | UP, left_trigger: 0.75, right_trigger: 1.0,
-        left_x: 0.25, left_y: -0.5, right_x: 0.6, right_y: -0.7,
-    };
-    pad.editor_camera(0);
-    assert_eq!(pad.buttons, 0);
-    assert_eq!([pad.left_x, pad.left_y, pad.left_trigger, pad.right_trigger], [0.0; 4]);
-    assert_eq!([pad.right_x, pad.right_y], [0.6, -0.7]);
-    pad.editor_camera(B);
-    assert_eq!(pad.buttons, B);
 }
 
 static READS: AtomicU64 = AtomicU64::new(0);
@@ -192,7 +162,6 @@ fn give(s: &mut GamepadState, stamp: u64, keys: u32) -> Share {
         (RIGHT, menu::RIGHT),
         (A, menu::CONFIRM),
         (B, menu::BACK),
-        (X, menu::EDIT_FURNITURE),
         (LEFT_SHOULDER, menu::PREV_PAGE),
         (RIGHT_SHOULDER, menu::NEXT_PAGE),
         (Y, menu::SHOP_KEY),
@@ -202,19 +171,6 @@ fn give(s: &mut GamepadState, stamp: u64, keys: u32) -> Share {
         }
     }
     let anything = keys != 0 || b != 0 || [s.left_x, s.left_y, s.right_x, s.right_y].iter().any(|v| v.abs() > 0.3) || s.left_trigger > 0.1 || s.right_trigger > 0.1;
-    let editor = (b, [s.left_x, s.left_y]);
-    #[cfg(target_os = "linux")]
-    let editor = pengvin::editor_input(editor.0, editor.1);
-    if let Some(buttons) = furniture::poll(editor.0, editor.1, Some(stamp)) {
-        s.editor_camera(buttons);
-        // Test calls can still ring while the editor owns the pad.
-        if let Some(clock) = TEST_CALL_CLOCK.get() {
-            s.buttons = test_call_input(s.buttons, clock(), stamp);
-        }
-        CHANGED.fetch_add(1, Ordering::Relaxed);
-        note_walk(Some((stamp, WalkControls::default())));
-        return Share::Nothing;
-    }
     let share = menu::input(held, anything, stamp, [s.left_x, s.left_y]);
     match share {
         Share::All => {}

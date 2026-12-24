@@ -106,12 +106,6 @@ pub(crate) mod doors;
 
 /// The stretch goals' feasibility tests (vehicles, peds, attaching; off
 /// unless LARP_STRETCH is set).
-#[path = "shopfurnitureplan.rs"]
-pub(crate) mod furnitureplan;
-#[path = "shopstudio.rs"]
-mod studio;
-#[path = "shopfurniture.rs"]
-mod furniture;
 #[path = "shopislandclear.rs"]
 pub(crate) mod islandclear;
 #[path = "shopislandcouriers.rs"]
@@ -2281,14 +2275,11 @@ struct Prop {
     extra: Option<u32>,
     /// The extras' channel (0 the stash pile, 1 a switchable fixture).
     channel: u8,
-    // Match movable props by their saved group/part, even during a preview.
-    furniture: Option<(u32, u8)>,
-    preview: bool,
 }
 
 impl Prop {
     fn new(model: u64, at: [f32; 3], heading: f32, nosnap: bool, room: Option<usize>, until: u64, now: u64) -> Self {
-        Prop { model, at, heading, task: 0, holder: [0; 4], since: now, entity: [0; 2], state: PropState::Asked, room, until, thread: 0, tries: 0, nosnap, tilt: 0.0, extra: None, channel: 0, furniture: None, preview: false }
+        Prop { model, at, heading, task: 0, holder: [0; 4], since: now, entity: [0; 2], state: PropState::Asked, room, until, thread: 0, tries: 0, nosnap, tilt: 0.0, extra: None, channel: 0 }
     }
 }
 
@@ -2444,8 +2435,7 @@ pub(crate) fn fixture_groups_of(home: u32) -> Vec<&'static str> {
     FIXTURE_GROUPS.iter().enumerate().skip(1).filter(|(b, g)| props.iter().any(|x| x.0 == home && x.1.installed && usize::from(x.1.bit) == *b) || staff::has_place(home, g)).map(|(_, g)| *g).collect()
 }
 
-/// Only the upgrade carries an interaction. Buying another copy of its
-/// model from Pandakea must not add a second prompt.
+/// Where the upgrade stands that carries the interaction.
 fn fixture_pose(home: u32, name: &str, model: &str) -> Option<([f32; 3], f32)> {
     let _ = table();
     let bit = group_bit(name)?;
@@ -2453,7 +2443,7 @@ fn fixture_pose(home: u32, name: &str, model: &str) -> Option<([f32; 3], f32)> {
     let prop = FIXTURE_PROPS.lock().unwrap_or_else(|e| e.into_inner()).iter()
         .find(|(key, group, prop)| *key == home && group.installed && group.bit == bit && prop.model == model)
         .map(|(_, _, prop)| *prop)?;
-    furniture::fixture_pose(home, prop)
+    Some((prop.at, prop.heading))
 }
 
 pub(crate) fn wardrobe_at(home: u32) -> Option<([f32; 3], f32)> {
@@ -2467,7 +2457,7 @@ pub(crate) fn wall_taken_by(home: u32, group: &str) -> Option<&'static str> {
     const CLEAR: f32 = 1.9;
     if home != crate::shopentry::KEY_LENTO_BEACH { return None; }
     match group {
-        "wardrobe" => (has_fixture(home, "workout:treadmill") && furniture::treadmill_within(home, WALL, CLEAR)).then_some("treadmill"),
+        "wardrobe" => has_fixture(home, "workout:treadmill").then_some("treadmill"),
         "workout:treadmill" => (has_fixture(home, "wardrobe") && wardrobe_at(home)
             .is_some_and(|(p, _)| (p[0] - WALL[0]).hypot(p[1] - WALL[1]) <= CLEAR)).then_some("wardrobe"),
         _ => None,
@@ -2628,7 +2618,7 @@ pub(crate) fn fixture_restore(lines: &[String]) {
 /// The extras of the home the player is in, and of the sites he is near,
 /// against the props made for them: missing ones asked, unwanted ones sent
 /// away.
-fn sync_extras(image: usize, s: &mut Rooms, me: [u64; 2], pos: [f32; 3], now: u64) {
+fn sync_extras(image: usize, s: &mut Rooms, pos: [f32; 3], now: u64) {
     let home = crate::shopentry::inside_home();
     // A site's prop the game took (a pickup of the empire's pile: the game
     // deletes it) is gone: asked again if it is still wanted. Twice a second.
@@ -2662,21 +2652,17 @@ fn sync_extras(image: usize, s: &mut Rooms, me: [u64; 2], pos: [f32; 3], now: u6
     active.extend(near.iter().copied().filter(|k| Some(*k) != home));
     // An unsupported gym prop still exposes the game's interact prompt,
     // which can leave the script waiting for a map entity indefinitely.
-    let mut want: Vec<(u32, Extra, u8)> = EXTRAS.lock().unwrap_or_else(|e| e.into_inner()).iter()
+    let want: Vec<(u32, Extra, u8)> = EXTRAS.lock().unwrap_or_else(|e| e.into_inner()).iter()
         .filter(|x| active.contains(&x.0))
         .flat_map(|x| x.2.iter().map(move |e| (x.0, *e, x.1)))
         .filter(|(_, e, channel)| *channel != 1 || gym_ready() || !gym_piece(e.model))
         .collect();
-    // The editor owns the movable subset, including each preview. The rest
-    // of the room (including the vault and all floors) keeps its normal diff.
-    // SAFETY: called only from step on the game's live script thread.
-    unsafe { furniture::sync(image, me, s, pos, now, home, &mut want) };
     // A failed island piece stays failed until the next visit. Do not submit
     // it every frame and starve the remaining structure of creation slots.
     let live = |p: &Prop| (matches!(p.state, PropState::Asked | PropState::Making | PropState::Made | PropState::Late)
         || (p.state == PropState::Failed && p.extra.is_some_and(islandclear::installation))) && p.until > now;
     let mut gone = 0;
-    for p in s.props.iter_mut().filter(|p| p.extra.is_some() && p.furniture.is_none()) {
+    for p in s.props.iter_mut().filter(|p| p.extra.is_some()) {
         if live(p) && !want.iter().any(|(k, w, _)| p.extra == Some(*k) && w.model == p.model && w.at == p.at) {
             p.until = now;
             gone += 1;
@@ -2684,7 +2670,7 @@ fn sync_extras(image: usize, s: &mut Rooms, me: [u64; 2], pos: [f32; 3], now: u6
     }
     let mut added = 0;
     for (k, w, channel) in &want {
-        if !s.props.iter().any(|p| p.furniture.is_none() && p.extra == Some(*k) && live(p) && p.model == w.model && p.at == w.at) {
+        if !s.props.iter().any(|p| p.extra == Some(*k) && live(p) && p.model == w.model && p.at == w.at) {
             let mut p = Prop::new(w.model, w.at, w.heading, w.nosnap, None, u64::MAX, now);
             p.extra = Some(*k);
             p.channel = *channel;
@@ -2740,8 +2726,6 @@ struct Rooms {
     maker: Option<Maker>,
     palmer: palmer::Dock,
     island: islandclear::Clearing,
-    editor: furniture::Editor,
-    handoff: Option<studio::Handoff>,
     next_scan: u64,
     props: Vec<Prop>,
     moving_weight: Option<gymmotion::Lift>,
@@ -2868,7 +2852,6 @@ struct Alone {
 /// time. Before a gap, and after the last one, the game's camera and the
 /// player are back.
 struct Shots {
-    studio: bool,
     /// Label, camera (place, fov), target, the player's place, start (world ms).
     list: Vec<(String, [f32; 4], [f32; 3], Option<[f32; 4]>, u64)>,
     each: u64,
@@ -3194,7 +3177,6 @@ pub(crate) fn tick(image: usize, handler: usize) {
     unsafe { stretch::rig_frame(image, now, false) };
     // The hands animate faster than the 100 ms room scan.
     // SAFETY: the same live script callback as the ship rig.
-    unsafe { furniture::frame(image, now) };
     unsafe { gymmotion::frame(image, now) };
     unsafe { islandcouriers::frame(image, now) };
     // The lot test's walk (shoplottest.rs; nothing without LARP_LOT_TEST).
@@ -3210,8 +3192,6 @@ pub(crate) fn tick(image: usize, handler: usize) {
             maker: None,
             palmer: palmer::Dock::default(),
             island: islandclear::Clearing::default(),
-            editor: furniture::Editor::default(),
-            handoff: studio::Handoff::requested(),
             next_scan: 0,
             props: Vec::new(),
             moving_weight: None,
@@ -3312,12 +3292,11 @@ pub(crate) fn tick(image: usize, handler: usize) {
         // SAFETY: on the hook's script thread inside a native call; the
         // natives are this build's and take these cells.
         let busy_thread = unsafe { step(image, handler, s, now) };
-        // Resume normal scans immediately when a preview needs a maker
-        // thread. Editor-only ticks must never postpone the next room scan.
+        // Go on at once while a prop needs a maker thread.
         if busy_thread {
             s.next_scan = 0;
         }
-        NEXT_MS.store(next_tick(now, s.next_scan, s.editor.active()), Ordering::Relaxed);
+        NEXT_MS.store(s.next_scan, Ordering::Relaxed);
     }
     drop(guard);
     BUSY.store(false, Ordering::Release);
@@ -3467,7 +3446,6 @@ fn alone_switch() -> Option<Alone> {
 }
 
 fn shots_switch() -> Option<Shots> {
-    if let Some(shots) = studio::schedule() { return Some(shots); }
     let v = switch("LARP_ROOMS_SHOTS")?;
     let mut parts = v.split('|');
     let head = parts.next()?;
@@ -3492,7 +3470,7 @@ fn shots_switch() -> Option<Shots> {
             list.push((label.trim().to_owned(), [c[0], c[1], c[2], c.get(3).copied().unwrap_or(55.0)], [t[0], t[1], t[2]], player, at_ms));
         }
     }
-    (!list.is_empty()).then_some(Shots { list, each, next: 0, asked: false, off_at: None, studio: false })
+    (!list.is_empty()).then_some(Shots { list, each, next: 0, asked: false, off_at: None })
 }
 
 /// The script camera at `from` pointed at `at`, drawn (made once, on the
@@ -3873,11 +3851,6 @@ unsafe fn shots(image: usize, me: [u64; 2], s: &mut Rooms, world: u64) {
                     call(image + SET_ENTITY_VISIBLE, &[me[0], me[1], 0]);
                 }
             }
-            let (cam, at) = if s.shots.as_ref().is_some_and(|sh| sh.studio) {
-                studio::loaded_view(image, s, &label).unwrap_or((cam, at))
-            } else {
-                (cam, at)
-            };
             let ok = cam_point(image, s, [cam[0], cam[1], cam[2]], at, cam[3]);
             tracing::info!("rooms shots {k} {label}: camera {ok} at ({:.2} {:.2} {:.2}) fov {:.0} pointed at ({:.2} {:.2} {:.2}); player {player:?}", cam[0], cam[1], cam[2], cam[3], at[0], at[1], at[2]);
             if let Some(sh) = s.shots.as_mut() {
@@ -3888,9 +3861,6 @@ unsafe fn shots(image: usize, me: [u64; 2], s: &mut Rooms, world: u64) {
             let pos = unplace(&call(image + GET_ENTITY_COORDS, &[me[0], me[1], 1]));
             let made = s.props.iter().filter(|p| p.state == PropState::Made && p.room.is_none()).count();
             tracing::info!("rooms shots {k} {label}: frame; player at ({:.2} {:.2} {:.2}); {text}; {made} test props in the world, object pool {:?}, script entity table {:?}", pos[0], pos[1], pos[2], object_pool(image), script_pool(image));
-            if s.shots.as_ref().is_some_and(|sh| sh.studio) {
-                studio::report(image, s, &label);
-            }
             shot(&format!("shots {k} {label}"));
             // A gap before the next one, or the end: the game's camera and
             // the player back 0.6 s on.
@@ -3920,16 +3890,10 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
         if me[0] == 0 && me[1] == 0 {
             s.next_scan = now + 100;
             *GYM.lock().unwrap_or_else(|e| e.into_inner()) = Gym::default();
-            s.editor.close();
             return false;
         }
         let me = [me[0], me[1]];
         WORLD.store(true, Ordering::Relaxed);
-        if now < s.next_scan && s.editor.active() {
-            let pos = unplace(&call(image + GET_ENTITY_COORDS, &[me[0], me[1], 1]));
-            furniture::refresh(image, me, s, pos, now, crate::shopentry::inside_home());
-            return needs_maker(s, now);
-        }
         s.next_scan = now + 100;
         let thread = call(image + THREAD_ID, &[])[0] as u32;
         if !s.threads_at.is_empty() {
@@ -4790,7 +4754,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
             tracing::info!("rooms save: status {}", call(image + SAVE_STATUS, &[0])[0] as i64);
         }
         rooms(image, me, pos, s, now);
-        sync_extras(image, s, me, pos, now);
+        sync_extras(image, s, pos, now);
         // Tests on the maker thread (the script camera must be its own).
         if s.maker.is_some_and(|m| m.thread == thread) {
             if let Some(world) = larp_hle::settings::shop::world_ms() {
@@ -4815,7 +4779,6 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                 cruise::tick(image, me, s, now);
                 staff::tick(image, me, s, now);
                 fitness::tick(image, me, now);
-                if s.handoff.is_some() { studio::check_handoff(image, me, s, pos, world); }
                 crate::shophome::fades(image, now);
                 bed_camera(image, s);
                 cruise::tests(world);
@@ -4870,7 +4833,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
         // The door waits on this visit even when an unrelated site has
         // exhausted the maker's budget. Hide-only rooms are ready at once.
         if let Some(i) = s.room {
-            let ready = visit_furnished(&s.props, i, s.table[i].home, u64::from(s.cycles), now);
+            let ready = visit_furnished(&s.props, i, u64::from(s.cycles));
             READY_ROOM.store(if ready { i as u64 + 1 } else { 0 }, Ordering::Relaxed);
         }
 
@@ -4881,7 +4844,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
             NEXT_GYM.store(now + 100, Ordering::Relaxed);
             let mut pieces = Vec::new();
             for p in &s.props {
-                if p.state != PropState::Made || p.entity == [0; 2] || gone(p, s.room, now) || p.preview || !gym_piece(p.model) {
+                if p.state != PropState::Made || p.entity == [0; 2] || gone(p, s.room, now) || !gym_piece(p.model) {
                     continue;
                 }
                 if call(image + DOES_ENTITY_EXIST, &p.entity)[0] & 0xff != 0
@@ -4896,10 +4859,6 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
         }
         pending
     }
-}
-
-fn next_tick(now: u64, scan: u64, editing: bool) -> u64 {
-    if editing { (now + 16).min(scan) } else { scan }
 }
 
 fn needs_maker(s: &Rooms, now: u64) -> bool {
@@ -4918,16 +4877,12 @@ fn gone(p: &Prop, room: Option<usize>, now: u64) -> bool {
     }
 }
 
-/// Static props use a visit number. Editable pieces, including purchased
-/// groups, use a home key and expiry instead. Late tasks are polled in the
+/// Whether every prop of this visit is there. Late ones are polled in the
 /// background and must not hold a door open indefinitely.
-fn visit_furnished(props: &[Prop], room: usize, home: Option<u32>, visit: u64, now: u64) -> bool {
+fn visit_furnished(props: &[Prop], room: usize, visit: u64) -> bool {
     !props.iter().any(|p| {
         matches!(p.state, PropState::Asked | PropState::Making)
-            && match p.room {
-                Some(i) => i == room && p.until == visit,
-                None => p.furniture.is_some() && home.is_some() && p.extra == home && p.until > now,
-            }
+            && p.room == Some(room) && p.until == visit
     })
 }
 
@@ -5118,7 +5073,6 @@ unsafe fn rooms(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut Rooms, now: u
                     s.refused
                 );
                 for &(model, at, heading, nosnap) in &r.props {
-                    if furniture::base_kind(r, model, at).is_some() { continue; }
                     if s.cycles == 1 {
                         let obj = call(image + IS_MODEL_AN_OBJECT, &[model])[0] & 0xff;
                         let cd = call(image + IS_MODEL_IN_CDIMAGE, &[model])[0] & 0xff;
@@ -5807,54 +5761,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn editing_never_delays_room_scans_or_the_maker_thread() {
-        assert_eq!(next_tick(100, 200, false), 200);
-        assert_eq!(next_tick(100, 200, true), 116);
-        assert_eq!(next_tick(196, 200, true), 200);
-        assert_eq!(next_tick(196, 0, true), 0);
-        assert_eq!(next_tick(196, 0, false), 0);
-    }
-
-    #[test]
-    fn entry_waits_for_all_parts_of_the_current_homes_furniture() {
-        let home = Some(crate::shopentry::EAST_GRACE);
-        let ready = |props: &[Prop]| visit_furnished(props, 2, home, 7, 500);
-        let mut parts = Vec::new();
-        for part in 0..2 {
-            let mut p = Prop::new(1, [0.; 3], 0., true, None, u64::MAX, 0);
-            p.extra = home;
-            p.furniture = Some((0x10009, part));
-            parts.push(p);
-        }
-        assert!(!ready(&parts));
-        parts[0].state = PropState::Made;
-        parts[1].state = PropState::Making;
-        assert!(!ready(&parts));
-        for state in [PropState::Late, PropState::Failed, PropState::Deleted, PropState::Made] {
-            parts[1].state = state;
-            assert!(ready(&parts));
-        }
-    }
-
-    #[test]
-    fn hide_only_room_ignores_other_sites_expired_edits_and_earlier_visits() {
-        let home = Some(crate::shopentry::EAST_GRACE);
-        let ready = |props: &[Prop]| visit_furnished(props, 2, home, 7, 500);
+    fn entry_waits_for_every_prop_of_this_visit_only() {
+        let ready = |props: &[Prop]| visit_furnished(props, 2, 7);
         assert!(ready(&[]));
         let mut p = Prop::new(1, [0.; 3], 0., true, None, u64::MAX, 0);
-        p.extra = home; // A non-furniture extra, such as a cash pile.
-        assert!(ready(std::slice::from_ref(&p)));
-        p.furniture = Some((0x10002, 0));
-        p.extra = Some(crate::shopentry::BELVILLE);
-        assert!(ready(std::slice::from_ref(&p)));
-        p.extra = home;
-        p.until = 500;
+        p.extra = Some(crate::shopentry::EAST_GRACE); // A fixture or a cash pile.
         let mut props = vec![p, Prop::new(2, [0.; 3], 0., false, Some(2), 6, 0)];
         assert!(ready(&props));
         props[1].until = 7;
         assert!(!ready(&props));
-        props[1].state = PropState::Made;
-        assert!(ready(&props));
+        for state in [PropState::Late, PropState::Failed, PropState::Deleted, PropState::Made] {
+            props[1].state = state;
+            assert!(ready(&props));
+        }
     }
 
     #[test]

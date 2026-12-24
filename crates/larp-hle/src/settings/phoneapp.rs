@@ -34,8 +34,6 @@ mod crewpage;
 mod waitpage;
 #[path = "radiopage.rs"]
 mod radiopage;
-#[path = "pandakea.rs"]
-mod pandakea;
 
 use std::time::{Duration, Instant};
 
@@ -204,7 +202,6 @@ struct App {
     /// The cursor on the network's apps, and the one open (NET).
     hub_at: usize,
     net: usize,
-    pandakea: Option<pandakea::Browser>,
     /// Another mod's app is the one open (guest.rs).
     guest: bool,
     /// The bed's alarm is the one open (alarm.rs).
@@ -377,7 +374,6 @@ fn acquisition_price() -> Option<u64> {
 enum Target {
     Item,
     Link,
-    Furniture,
 }
 
 /// A price or a state in the app's words. The tokens stay English inside
@@ -493,23 +489,17 @@ fn actions(item: u32) -> Vec<Action> {
         let value = (!matches!(price.as_str(), "Owned" | "Price at checkout" | "Free" | "No charge") && !label.contains(price.as_str())).then_some(price);
         v.push(Action { key, label, value, enabled: true, target: Target::Item, detail: text(key) });
     }
-    append_page_actions(&mut v, item, shop::live(item));
+    append_page_actions(&mut v, shop::live(item));
     if empirepage::is_op(item) {
         v.extend(empirepage::owed());
     }
     v
 }
 
-fn append_page_actions(v: &mut Vec<Action>, item: u32, page: shop::Live) {
+fn append_page_actions(v: &mut Vec<Action>, page: shop::Live) {
     v.extend(page.links.into_iter().map(|(key, label)| Action {
         key, label, value: None, enabled: true, target: Target::Link, detail: None,
     }));
-    if page.edit_furniture {
-        v.push(Action {
-            key: item, label: "Edit furniture".into(), value: None,
-            enabled: true, target: Target::Furniture, detail: None,
-        });
-    }
 }
 
 /// A short description below the tab's groups.
@@ -571,16 +561,12 @@ fn commas(text: &str) -> String {
 
 /// Opens the app on its first page.
 pub(super) fn open() {
-    open_app(None);
-}
-
-pub(super) fn open_pandakea() {
-    open_app(Some(pandakea::Browser::default()));
+    start_app(false);
 }
 
 /// Another mod's app, from its own tile.
 fn open_guest() {
-    start_app(None, true);
+    start_app(true);
 }
 
 /// The bed's alarm, on the home screen just come out.
@@ -592,7 +578,6 @@ pub(super) fn open_alarm() {
         if shop::vise_blocked() || a.open {
             return false;
         }
-        a.pandakea = None;
         a.guest = false;
         a.alarm = true;
         a.open = true;
@@ -616,17 +601,11 @@ pub(super) fn show_guest(picture: Vec<[u8; 4]>) -> bool {
     true
 }
 
-fn open_app(browser: Option<pandakea::Browser>) {
-    start_app(browser, false);
-}
-
-fn start_app(browser: Option<pandakea::Browser>, guest: bool) {
-    let showroom = browser.is_some();
+fn start_app(guest: bool) {
     let opened = with(|a| {
         if shop::vise_blocked() {
             return false;
         }
-        a.pandakea = browser;
         a.guest = guest;
         a.alarm = false;
         shop::alarm::set_on(false);
@@ -665,8 +644,6 @@ fn start_app(browser: Option<pandakea::Browser>, guest: bool) {
     }
     if guest {
         return;
-    } else if showroom {
-        tracing::info!("Pandakea: opened");
     } else {
         *AT.lock().unwrap_or_else(|e| e.into_inner()) = groups(Sort::Name).first().map_or(String::new(), |g| g.name.clone());
         tracing::info!("phone shop: opened on the phone's screen");
@@ -687,11 +664,6 @@ pub(super) fn close() {
         shop::guest::set_open(false);
         shop::alarm::set_on(false);
         if std::mem::take(&mut a.alarm) | std::mem::take(&mut a.guest) {
-            a.open = false;
-            return false;
-        }
-        if a.pandakea.take().is_some() {
-            tracing::info!("Pandakea: closed");
             a.open = false;
             return false;
         }
@@ -1023,7 +995,6 @@ pub(super) fn interrupt() {
         shop::alarm::set_on(false);
         a.guest = false;
         a.alarm = false;
-        a.pandakea = None;
         a.acquisition = None;
         std::mem::take(&mut a.open)
     });
@@ -1050,7 +1021,6 @@ pub(crate) fn screen_changed() {
             a.guest = false;
             a.alarm = false;
             a.open = false;
-            a.pandakea = None;
             a.acquisition = None;
         });
         tracing::info!("phone shop: closed (the phone shows {s:?})");
@@ -1143,24 +1113,12 @@ mod navigation_tests {
     use super::*;
 
     #[test]
-    fn layout_editor_is_an_explicit_non_purchase_action_on_the_owned_page() {
+    fn a_link_is_an_action_of_its_own_on_an_owned_page() {
         let mut buttons = Vec::new();
-        append_page_actions(&mut buttons, 7, shop::Live::default());
+        append_page_actions(&mut buttons, shop::Live::default());
         assert!(buttons.is_empty());
-        let page = shop::Live {
-            disabled: true,
-            edit_furniture: true,
-            links: vec![(9, "View listing".to_owned())],
-            ..Default::default()
-        };
-        append_page_actions(&mut buttons, 7, page);
-        assert_eq!(buttons.len(), 2);
-        assert!(buttons[0].target == Target::Link);
-        let edit = &buttons[1];
-        assert!(edit.enabled && edit.target == Target::Furniture);
-        assert_eq!(edit.key, 7);
-        assert_eq!(edit.label, "Edit furniture");
-        assert!(edit.value.is_none());
+        append_page_actions(&mut buttons, shop::Live { disabled: true, links: vec![(9, "View listing".to_owned())], ..Default::default() });
+        assert!(buttons.len() == 1 && buttons[0].target == Target::Link);
     }
 
     fn offer(app: &mut App, held: u32, quote: Option<u64>) -> u32 {
@@ -1365,11 +1323,6 @@ fn open_empire(a: &mut App, group: usize) {
 }
 
 fn act_on(act: u32) {
-    let action = with(|a| a.pandakea.as_mut().map(|browser| browser.act(act, &shop::furniture::store())));
-    if let Some(action) = action {
-        if !shop::vise_blocked() && action.execute() { close(); }
-        return;
-    }
     let groups = groups(with(|a| a.sort));
     let mut close_now = false;
     let mut open_casino = false;
@@ -1500,11 +1453,6 @@ fn act_on(act: u32) {
                     a.notice = None;
                 } else if act & (UP | DOWN) != 0 && !live.is_empty() {
                     a.item_at = moved(a.item_at, live.len(), act & (UP | DOWN));
-                } else if act & CONFIRM != 0 && live.get(a.item_at).is_some_and(|x| x.target == Target::Furniture) {
-                    if act & BACK == 0 {
-                        shop::furniture::request(a.item);
-                        close_now = true;
-                    }
                 } else if act & CONFIRM != 0 && live.get(a.item_at).is_some_and(|x| x.target == Target::Link || (x.key != a.item && opens(x.key))) {
                     // A link only opens the other listing, even if it has no child buttons.
                     let to = live[a.item_at].key;
@@ -1562,7 +1510,7 @@ fn act_on(act: u32) {
 /// A page change waits for the input's next poll ([`poll`]).
 static DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub(crate) fn refresh_pandakea() {
+pub(crate) fn refresh_alarm() {
     DIRTY.store(true, std::sync::atomic::Ordering::Release);
 }
 
@@ -1573,9 +1521,6 @@ pub(crate) fn refresh() {
     let changed = with(|a| {
         if a.guest || a.alarm {
             return false;
-        }
-        if a.pandakea.is_some() {
-            return a.open;
         }
         if a.open && number != a.status_seen && !text.is_empty() {
             a.status_seen = number;
@@ -1604,18 +1549,6 @@ fn redraw() {
     }
     if with(|a| a.open && a.alarm) {
         publish(Page { alarm: Some(shop::alarm::page()), ..Page::default() });
-        return;
-    }
-    if with(|a| a.open && a.pandakea.is_some()) {
-        let store = shop::furniture::store();
-        let cash = Some(money(shop::bank::balance().max(0) as u64));
-        let page = with(|a| a.pandakea.as_mut().map(|browser| browser.page(&store, cash)));
-        if let Some(page) = page {
-            if let Some(row) = page.chosen.and_then(|i| page.rows.get(i)) {
-                *AT.lock().unwrap_or_else(|e| e.into_inner()) = row.label.clone();
-            }
-            publish(page);
-        }
         return;
     }
     let groups = groups(with(|a| a.sort));
@@ -1789,7 +1722,7 @@ fn redraw() {
                 // again at the top: the price once.)
                 // (Nor when the item's own button is there: "Buy  $6,000,000",
                 // "Get it free". Run 1091 showed the price twice.)
-                let on_button = all.iter().any(|x| x.enabled && x.target != Target::Furniture && (x.key == a.item || x.label.contains(price.as_str())));
+                let on_button = all.iter().any(|x| x.enabled && (x.key == a.item || x.label.contains(price.as_str())));
                 // (An owned item whose text already says it is his has no
                 // "Yours" row as well.)
                 let says_owned = price.starts_with("Owned") && (about.contains(" is yours") || about.contains("You own"));
@@ -1899,7 +1832,7 @@ fn publish(page: Page) {
         let matches = if page.home_icon {
             !a.open && on_home()
         } else {
-            a.open && a.guest == page.raw.is_some() && (a.alarm || a.wait.open) == page.alarm.is_some() && a.pandakea.is_some() == page.showroom.is_some()
+            a.open && a.guest == page.raw.is_some() && (a.alarm || a.wait.open) == page.alarm.is_some()
         };
         if matches && !shop::vise_blocked() {
             screen::show(page);

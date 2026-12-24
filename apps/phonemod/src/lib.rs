@@ -17,8 +17,6 @@ mod business;
 mod modaddr;
 #[path = "../../larp/src/modsave.rs"]
 mod modsave;
-#[path = "../../larp/src/shoplayout.rs"]
-mod shoplayout;
 #[path = "../../larp/src/shop.rs"]
 mod shop;
 #[path = "../../larp/src/shopbag.rs"]

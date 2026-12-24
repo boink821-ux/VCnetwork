@@ -461,9 +461,6 @@ fn menu_actions(pad: PadState, keys: &[KeyState]) -> u32 {
     if pad.buttons & Y != 0 {
         held |= menu::SHOP_KEY;
     }
-    if pad.buttons & X != 0 || keys.iter().any(|k| k.virtual_key == b'X') {
-        held |= menu::EDIT_FURNITURE;
-    }
     held
 }
 
@@ -485,13 +482,7 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
     let held = menu_actions(pad, &keys);
     let anything = !keys.is_empty() || pad.pressed();
     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
-    // Let mnk::sample translate keyboard and mouse before the editor takes
-    // its share of this poll. Keep the camera unlocked during editing.
-    let share = if menu::shop::furniture::capturing() {
-        menu::Share::All
-    } else {
-        menu::input_with_keys(held, anything, &raw_vks)
-    };
+    let share = menu::input_with_keys(held, anything, &raw_vks);
     let taken = matches!(share, menu::Share::Nothing | menu::Share::Pad(_));
     keys.retain(|key| key.virtual_key != 0x76);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
@@ -1732,15 +1723,7 @@ impl State {
         }
         let typed = self.taps.poll(typed, retain_taps, now);
         let pad = with_keys(pad, &typed);
-        let editor = crate::settings::shop::furniture::poll(pad.buttons, [pad.left_x, pad.left_y], None);
-        let (pad, keys) = match editor {
-            Some(buttons) => (
-                PadState { buttons, right_x: pad.right_x, right_y: pad.right_y, ..PadState::default() },
-                Vec::new(),
-            ),
-            None => (pad, keys),
-        };
-        let controls = if holding || f10_open() || editor.is_some() {
+        let controls = if holding || f10_open() {
             Default::default()
         } else {
             crate::settings::shop::pad_walk([pad.left_x, pad.left_y], pad.buttons, [pad.left_trigger, pad.right_trigger])

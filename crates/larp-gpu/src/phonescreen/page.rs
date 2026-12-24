@@ -11,8 +11,6 @@ use std::path::PathBuf;
 
 use super::text::{Font, Surface};
 
-#[path = "pandakea.rs"]
-mod pandakea;
 #[path = "alarm.rs"]
 mod alarm;
 pub use alarm::Alarm;
@@ -33,14 +31,6 @@ pub use bank::Bank;
 #[path = "shillow.rs"]
 mod shillow;
 pub use shillow::{Holding, Listing, Shillow, Sketch, Tone, View as ShillowView};
-
-/// The ids select illustrations without using translated names or prices.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Showroom {
-    Departments(Vec<u16>),
-    Products(Vec<u16>),
-    Item(u16),
-}
 
 /// Another mod's app: its name under the grid and its round icon, square
 /// RGBA rows of side `side`.
@@ -122,7 +112,6 @@ pub struct Page {
     pub guest_icon: Option<std::sync::Arc<GuestIcon>>,
     pub guest_slot: Option<u8>,
     pub guest_selected: bool,
-    pub showroom: Option<Showroom>,
     /// The bed's alarm (alarm.rs).
     pub alarm: Option<Alarm>,
     /// The network's own home, and Shillow (network.rs, shillow.rs).
@@ -778,9 +767,6 @@ impl Canvas {
 
     fn paint(&mut self, page: &Page) {
         let (w, h) = (self.w, self.h);
-        if let Some(view) = &page.showroom {
-            return pandakea::paint(self, page, view);
-        }
         if let Some(view) = &page.alarm {
             return alarm::paint(self, view);
         }
@@ -1255,15 +1241,15 @@ mod tests {
     use super::*;
 
     /// Writes RGBA pixels as an RGB PNG (for looking at a page by eye).
-    pub(super) fn write_png(path: &std::path::Path, w: u32, h: u32, px: &[[u8; 4]]) {
+    fn write_png(path: &std::path::Path, w: u32, h: u32, px: &[[u8; 4]]) {
         std::fs::write(path, super::super::png::encode(w, h, px, false)).unwrap();
     }
 
     #[test]
     fn browsing_past_four_hundred_photos_keeps_recent_visible_sizes() {
         let mut cache = PhotoCache::default();
-        let key = |id| (Source::Furniture(id), 105, 61);
-        let large = (Source::Furniture(0), 480, 270);
+        let key = |id| (PathBuf::from(format!("{id}")), 105, 61);
+        let large = (PathBuf::from("0"), 480, 270);
         let visible = std::sync::Arc::new(super::super::png::Image { width: 1, height: 1, pixels: vec![[0; 3]] });
         cache.put(key(0), Some(visible.clone()));
         for id in 1..400 { cache.put(key(id), None); }
@@ -1748,17 +1734,11 @@ mod tests {
 
 /// The picture at `path` read and scaled to cover `w` x `h` (centred),
 /// kept for the next drawing (lists draw the same thumbnails again).
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Source {
-    File(PathBuf),
-    Furniture(u16),
-}
-
 fn scaled(path: &std::path::Path, w: u32, h: u32) -> Option<std::sync::Arc<super::png::Image>> {
-    scaled_photo(Source::File(path.to_owned()), w, h)
+    scaled_photo(path.to_owned(), w, h)
 }
 
-type PhotoKey = (Source, u32, u32);
+type PhotoKey = (PathBuf, u32, u32);
 type Photo = std::sync::Arc<super::png::Image>;
 
 #[derive(Default)]
@@ -1791,16 +1771,13 @@ impl PhotoCache {
     }
 }
 
-fn scaled_photo(source: Source, w: u32, h: u32) -> Option<Photo> {
+fn scaled_photo(path: PathBuf, w: u32, h: u32) -> Option<Photo> {
     static CACHE: std::sync::LazyLock<std::sync::Mutex<PhotoCache>> = std::sync::LazyLock::new(Default::default);
-    let key = (source, w, h);
+    let key = (path, w, h);
     if let Some(hit) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return hit;
     }
-    let image = match &key.0 {
-        Source::File(path) => std::fs::read(path).ok().and_then(|bytes| super::png::decode(&bytes).ok()),
-        Source::Furniture(id) => super::FURNITURE_PHOTOS.get(*id as usize).and_then(|png| super::png::decode(png).ok()),
-    };
+    let image = std::fs::read(&key.0).ok().and_then(|bytes| super::png::decode(&bytes).ok());
     let made = image.map(|img| {
         // Cover: the larger scale, centred; each target pixel the average
         // of the source pixels it covers (area), so thumbnails stay sharp

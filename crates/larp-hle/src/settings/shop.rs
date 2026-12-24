@@ -71,7 +71,7 @@ pub(crate) fn note_walk(sample: WalkControls) {
 /// Left stick, sprint, and whether aiming, firing or using the weapon wheel
 /// should leave the player's facing under the game's control.
 pub fn walk_controls() -> ([f32; 2], bool, bool) {
-    if screen() != Screen::Away || phone_page_open() || furniture::capturing() {
+    if screen() != Screen::Away || phone_page_open() {
         return WalkControls::default();
     }
     unpack_walk(WALK.load(Ordering::Relaxed), walk_ms())
@@ -238,8 +238,6 @@ pub struct Live {
     pub price: Option<String>,
     /// Other listings to open from this page, without submitting a purchase.
     pub links: Vec<(u32, String)>,
-    /// Offer the layout editor on this owned home's page.
-    pub edit_furniture: bool,
 }
 
 static LIVE: Mutex<Vec<(u32, Live)>> = Mutex::new(Vec::new());
@@ -693,31 +691,18 @@ pub fn vise_lifecycle(enabled: bool, blocked: bool) {
     super::menu::hint();
 }
 
-// Pandakea only exists on a hosted grid. Do not claim another legacy slot.
-static PANDAKEA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-pub fn set_pandakea_app(id: Option<u32>) {
-    PANDAKEA.store(id.unwrap_or(0), Ordering::Release);
-}
-
-fn hosted_target(id: u32, mart: Option<u32>, kea: u32) -> Option<bool> {
-    if id == 0 || id == u32::MAX || (mart == Some(id) && kea == id) {
-        None
-    } else if kea == id {
-        Some(true)
-    } else {
-        (mart == Some(id)).then_some(false)
-    }
+/// Whether a launch VISE reports is of our own tile.
+fn hosted_target(id: u32, mart: Option<u32>) -> bool {
+    id != 0 && id != u32::MAX && mart == Some(id)
 }
 
 #[test]
-fn hosted_apps_ignore_foreign_suspended_and_ambiguous_launches() {
-    assert_eq!(hosted_target(21, Some(21), 22), Some(false));
-    assert_eq!(hosted_target(22, Some(21), 22), Some(true));
-    assert_eq!(hosted_target(22, None, 22), Some(true));
+fn hosted_apps_ignore_foreign_and_suspended_launches() {
+    assert!(hosted_target(21, Some(21)));
     for id in [0, 20, u32::MAX] {
-        assert_eq!(hosted_target(id, Some(u32::MAX), 0), None);
+        assert!(!hosted_target(id, Some(u32::MAX)));
     }
-    assert_eq!(hosted_target(21, Some(21), 21), None);
+    assert!(!hosted_target(21, None));
 }
 
 /// Only a launch reported by VISE for this registration opens the shop.
@@ -727,10 +712,8 @@ pub fn launch_vise_app(id: u32) {
     if vise_blocked() || screen() != Screen::Home || !phoneapp::usable() || phone_page_open() {
         return;
     }
-    match hosted_target(id, vise_app(), PANDAKEA.load(Ordering::Acquire)) {
-        Some(true) => phoneapp::open_pandakea(),
-        Some(false) if !catalog().is_empty() => phoneapp::open(),
-        _ => {}
+    if hosted_target(id, vise_app()) && !catalog().is_empty() {
+        phoneapp::open();
     }
 }
 
@@ -816,5 +799,3 @@ pub mod alarm;
 #[path = "wait.rs"]
 pub mod wait;
 
-#[path = "furniture.rs"]
-pub mod furniture;

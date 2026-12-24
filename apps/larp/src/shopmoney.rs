@@ -1753,7 +1753,6 @@ fn from_bank(ask: Ask, who: &str) -> Option<&'static str> {
         "an upgrade" => "Business upgrade",
         "the empire" => "Empire",
         "a property" => "Shillow",
-        "home furniture" => "Pandakea",
         "a home's fixture" => "Home upgrade",
         "a bribe" => "Bribe",
         "Merryweather" | "a Merryweather contract" => "Merryweather",
@@ -2188,7 +2187,7 @@ mod payment_tests {
 
     #[test]
     fn purchases_come_out_of_the_bank_and_cash_moves_do_not() {
-        for who in ["a shop purchase", "a business", "an upgrade", "the empire", "a property", "home furniture", "a home's fixture", "a bribe", "Merryweather",
+        for who in ["a shop purchase", "a business", "an upgrade", "the empire", "a property", "a home's fixture", "a bribe", "Merryweather",
             "a Merryweather contract", "a boat's handling", "a boat's pickup", "a yacht's crew or deck", "the cruise ship", "the parking lot"] {
             assert!(from_bank(Ask::Charge(5), who).is_some_and(|l| l != "Purchase"), "{who}");
         }

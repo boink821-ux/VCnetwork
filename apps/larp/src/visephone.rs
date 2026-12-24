@@ -39,13 +39,6 @@ const PANDAMART: App = App {
     picture: c"pandamart_phone_icon",
     png: larp_gpu::phonescreen::panda_icon_png,
 };
-const PANDAKEA: App = App {
-    name: c"pandakea.phone",
-    label: c"Pandakea",
-    icon: c"pandakea-icon.png",
-    picture: c"pandakea_phone_icon",
-    png: || include_bytes!("pandakea-icon.png"),
-};
 
 type Add = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u64, *mut u32) -> i32;
 type Remove = unsafe extern "C" fn(*mut c_void, u32) -> i32;
@@ -480,12 +473,9 @@ impl Session {
     }
 }
 
-// Both apps share a single core lookup. Registration, picture lifetime,
-// retry delays and pending launch events belong to each app separately.
 #[derive(Default)]
 struct Apps {
     mart: Session,
-    kea: Session,
     control: lifecycle::Control,
     #[cfg(target_os = "linux")]
     observed: Screen,
@@ -495,11 +485,7 @@ struct Apps {
 
 impl Apps {
     fn screen(&self, observed: Screen) -> Screen {
-        if self.mart.id.is_some() {
-            self.mart.screen(observed)
-        } else {
-            self.kea.screen(observed)
-        }
+        self.mart.screen(observed)
     }
 
     fn pump(
@@ -523,37 +509,22 @@ impl Apps {
             .as_ref()
             .map(|s| s.as_ref().is_ok_and(lifecycle::State::registered));
         let mut launch = None;
-        // Poll both ids even after a launch so a second event can't
-        // resurface on closing the first page.
-        for (session, app) in [(&mut self.mart, PANDAMART), (&mut self.kea, PANDAKEA)] {
-            // Pandakea sells furniture to place: no app while that is off.
-            if app.name == PANDAKEA.name && !cfg!(test)
-                && crate::shopconfig::int(crate::shopconfig::K::FURNITURE_EDITING) == 0
-            {
-                session.next = now + 60_000;
-                continue;
-            }
-            session.observe_core(api, ticks);
-            if now >= session.next {
-                let opened =
-                    session.pump_with_icon(api, app, now, ready, observed, home, || prepare(app));
-                launch = launch.or(opened);
-            }
+        self.mart.observe_core(api, ticks);
+        if now >= self.mart.next {
+            launch = self.mart.pump_with_icon(api, PANDAMART, now, ready, observed, home, || prepare(PANDAMART));
         }
         let screen = self.screen(observed);
-        let ids = [self.mart.id, self.kea.id];
+        let id = self.mart.id;
         let active = (sample.is_some() || self.control.enabled) && menu::phone_page_open();
-        self.control.sync(api, sample, screen, ids, launch, active)
+        self.control.sync(api, sample, screen, id, launch, active)
     }
 
     fn suspend(&mut self, now: u64) {
         let blocked = self.control.enabled;
         self.control.reset();
         self.control.blocked = blocked;
-        for session in [&mut self.mart, &mut self.kea] {
-            session.suspend();
-            session.next = now + 1_000;
-        }
+        self.mart.suspend();
+        self.mart.next = now + 1_000;
     }
 }
 
@@ -567,7 +538,6 @@ pub(super) fn enable(observer: bool) {
         };
         Mutex::new(Apps {
             mart: session(),
-            kea: session(),
             ..Apps::default()
         })
     });
@@ -601,12 +571,12 @@ pub(super) fn host_tick(now: u64) {
     let (screen, launch) = poll_apps(&mut apps, now, observed);
     apps.pending = launch.or(apps.pending).filter(|&id| {
         screen == Screen::Home && !apps.control.blocked
-            && [apps.mart.id, apps.kea.id].contains(&Some(id))
+            && apps.mart.id == Some(id)
     });
 }
 
 fn poll_apps(apps: &mut Apps, now: u64, observed: Screen) -> (Screen, Option<u32>) {
-    if now < apps.mart.next.min(apps.kea.next) {
+    if now < apps.mart.next {
         return (apps.screen(observed), None);
     }
     let launch = with_api(|api, ticks, module| {
@@ -620,10 +590,8 @@ fn poll_apps(apps: &mut Apps, now: u64, observed: Screen) -> (Screen, Option<u32
         apps.suspend(now);
     }
     menu::set_vise_app(apps.mart.display_id(), apps.mart.picture.is_some());
-    // No legacy Pandakea grid fill, so never publish the suspension marker.
-    menu::set_pandakea_app(apps.kea.id);
     menu::vise_lifecycle(
-        apps.control.enabled && (apps.mart.id.is_some() || apps.kea.id.is_some()),
+        apps.control.enabled && apps.mart.id.is_some(),
         apps.control.blocked,
     );
     (apps.screen(observed), launch.flatten())
@@ -634,8 +602,6 @@ mod tests {
     use super::*;
 
     const ID: u32 = 0x4c41_5003;
-    const KEA_ID: u32 = ID + 1;
-    const KEA_PICTURE: u64 = 0x3456_789a_bcde_f099;
     const PICTURE: u64 = 0x3456_789a_bcde_f012;
 
     #[derive(Default)]
@@ -645,7 +611,6 @@ mod tests {
         add_status: i32,
         adds: usize,
         icon: u64,
-        kea_icon: u64,
         missing: Option<u32>,
         picture_status: i32,
         loads: usize,
@@ -673,9 +638,6 @@ mod tests {
         let app_id = if name == c"pandamart.phone" && label == c"PandaMart" {
             h.icon = icon;
             h.replacement.unwrap_or(ID)
-        } else if name == c"pandakea.phone" && label == c"Pandakea" {
-            h.kea_icon = icon;
-            KEA_ID
         } else {
             return NOT_FOUND;
         };
@@ -700,8 +662,6 @@ mod tests {
         let name = unsafe { CStr::from_ptr(name) };
         let picture = if path == c"pandamart-icon.png" && name == c"pandamart_phone_icon" {
             PICTURE
-        } else if path == c"pandakea-icon.png" && name == c"pandakea_phone_icon" {
-            KEA_PICTURE
         } else {
             return NOT_FOUND;
         };
@@ -794,81 +754,6 @@ mod tests {
     }
 
     #[test]
-    fn two_queued_tiles_get_separate_pictures_and_poll_their_own_launches() {
-        let mut h = Host {
-            add_status: UNAVAILABLE,
-            ..Host::default()
-        };
-        let mut apps = Apps::default();
-        let api = pictures(&mut h);
-        let prepare = |_: App| Ok(());
-        assert_eq!(apps.pump(&api, 100, 0, true, Screen::Away, prepare), None);
-        assert_eq!((h.loads, h.adds), (2, 2));
-        assert_eq!((h.icon, h.kea_icon), (PICTURE, KEA_PICTURE));
-        assert_eq!((apps.mart.id, apps.kea.id), (Some(ID), Some(KEA_ID)));
-        h.home = true;
-        for (tick, event) in [(1, KEA_ID), (2, ID), (3, 0), (4, KEA_ID)] {
-            h.result = event;
-            assert_eq!(
-                apps.pump(&api, 100 + tick, 20 * tick, true, Screen::Home, prepare),
-                (event != 0).then_some(event)
-            );
-        }
-        // Removing one id leaves the other picture and launches intact.
-        h.missing = Some(KEA_ID);
-        h.result = ID;
-        assert_eq!(
-            apps.pump(&api, 105, 100, true, Screen::Home, prepare),
-            Some(ID)
-        );
-        assert_eq!((apps.mart.id, apps.kea.id), (Some(ID), None));
-        assert_eq!(
-            (h.released, apps.mart.picture),
-            (KEA_PICTURE, Some(PICTURE))
-        );
-        h.result = ID;
-        assert_eq!(
-            apps.pump(&api, 106, 120, true, Screen::Home, prepare),
-            Some(ID)
-        );
-        assert_eq!(h.adds, 2);
-        apps.pump(&api, 107, 140, false, Screen::Away, prepare);
-        assert_eq!((h.removed, h.released), (ID, PICTURE));
-    }
-
-    #[test]
-    fn missing_pandakea_icon_does_not_lose_the_mart_picture_or_replay_closed_events() {
-        let mut h = Host::default();
-        let api = pictures(&mut h);
-        let mut apps = Apps::default();
-        let prepare = |app: App| {
-            if app.name == PANDAKEA.name {
-                Err(io::ErrorKind::PermissionDenied.into())
-            } else {
-                Ok(())
-            }
-        };
-        h.result = KEA_ID;
-        assert_eq!(apps.pump(&api, 100, 0, true, Screen::Away, prepare), None);
-        assert_eq!((h.icon, h.kea_icon), (PICTURE, STOCK_ICON));
-        assert_eq!((h.adds, h.loads), (2, 1));
-        h.home = true;
-        assert_eq!(apps.pump(&api, 101, 20, true, Screen::Home, prepare), None);
-        h.result = KEA_ID;
-        assert_eq!(
-            apps.pump(&api, 102, 40, true, Screen::Home, prepare),
-            Some(KEA_ID)
-        );
-        apps.suspend(40);
-        assert_eq!((apps.mart.id, apps.kea.id), (None, None));
-        assert_eq!((apps.mart.picture, apps.kea.picture), (None, None));
-        h.result = KEA_ID;
-        h.polled = 0;
-        assert_eq!(apps.pump(&api, 1, 1040, true, Screen::Home, prepare), None);
-        assert_eq!((h.polled, h.removed, h.released), (0, 0, 0));
-    }
-
-    #[test]
     fn native_icon_kept_until_queued_tile_is_removed() {
         let mut h = Host {
             add_status: UNAVAILABLE,
@@ -940,19 +825,13 @@ mod tests {
         use std::fs;
         let dir = std::env::temp_dir().join(format!("pandamart-icon-test-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        for app in [PANDAMART, PANDAKEA] {
-            stage_icon(&dir, app).unwrap();
-            stage_icon(&dir, app).unwrap();
-        }
-        let kea = dir.join("scripts/pandakea-icon.png");
-        assert_eq!(fs::read(&kea).unwrap(), (PANDAKEA.png)());
+        stage_icon(&dir, PANDAMART).unwrap();
+        stage_icon(&dir, PANDAMART).unwrap();
         let path = dir.join("scripts").join("pandamart-icon.png");
         let mut changed = fs::read(&path).unwrap();
         changed[0] ^= 1;
         fs::write(&path, &changed).unwrap();
         assert!(stage_icon(&dir, PANDAMART).is_err());
-        stage_icon(&dir, PANDAKEA).unwrap();
-        fs::remove_file(kea).unwrap();
         assert_eq!(fs::read(&path).unwrap(), changed);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir.join("scripts")).unwrap();

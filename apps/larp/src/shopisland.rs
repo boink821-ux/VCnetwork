@@ -140,8 +140,7 @@ fn buttons(ready: bool, owned: bool, has_pad: bool) -> (Live, Option<Live>) {
 }
 
 fn rows(ready: bool, gym_ready: bool, owned: impl Fn(u32) -> bool, out: &mut Vec<(u32, Live)>) -> Vec<u32> {
-    let (mut deed, marker) = buttons(ready, owned(KEY), owned(HELIPAD));
-    deed.edit_furniture = crate::shopconfig::int(K::FURNITURE_EDITING) != 0 && ready && owned(KEY) && (owned(MANSION) || owned(GYM));
+    let (deed, marker) = buttons(ready, owned(KEY), owned(HELIPAD));
     out.push((KEY, deed));
     let Some(button) = marker else {
         let mut hidden = vec![MARK];

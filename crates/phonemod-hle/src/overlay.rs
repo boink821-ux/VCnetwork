@@ -63,14 +63,11 @@ pub struct Panel {
     pub rows: Vec<Row>,
 }
 
-use crate::settings::shop::furniture::EditorHud;
-
 #[derive(Clone)]
 enum Content {
     /// An emergency alert: heading and line.
     Alert(String, String),
     Panel(Panel),
-    Editor(EditorHud),
 }
 
 static WANT: Mutex<Option<Content>> = Mutex::new(None);
@@ -85,17 +82,6 @@ pub fn dump_to(folder: std::path::PathBuf) {
 /// `panel` is shown from now on (the window thread draws it within 30 ms).
 pub fn show(panel: Panel) {
     *WANT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Content::Panel(panel));
-    GENERATION.fetch_add(1, Ordering::Release);
-    start();
-}
-
-pub(crate) fn show_editor(hud: EditorHud) {
-    let mut want = WANT.lock().unwrap_or_else(|e| e.into_inner());
-    if matches!(want.as_ref(), Some(Content::Editor(old)) if old == &hud) {
-        return;
-    }
-    *want = Some(Content::Editor(hud));
-    drop(want);
     GENERATION.fetch_add(1, Ordering::Release);
     start();
 }
@@ -126,25 +112,8 @@ const ALPHA: u32 = 0xe0;
 pub fn current() -> Option<Panel> {
     match &*WANT.lock().unwrap_or_else(|e| e.into_inner()) {
         Some(Content::Panel(p)) => Some(p.clone()),
-        #[cfg(target_os = "linux")]
-        Some(Content::Editor(hud)) => Some(editor_panel(hud)),
         _ => None,
     }
-}
-
-// PengVIn uses the same live editor state as the Windows placement window.
-#[cfg(target_os = "linux")]
-fn editor_panel(hud: &EditorHud) -> Panel {
-    let row = |band, tone, text| Row { band, spans: vec![Span { column: 0, text, tone }] };
-    let mut rows = vec![
-        row(Band::Title, Tone::Heading, hud.title.clone()),
-        row(Band::Plain, if hud.valid { Tone::Value } else { Tone::Later }, hud.detail.clone()),
-    ];
-    for &(pad, key, action) in hud.prompts {
-        rows.push(row(Band::Plain, Tone::Text, format!("{pad} / {key}   {action}")));
-    }
-    let width = rows.iter().map(|r| r.spans[0].text.chars().count()).max().unwrap_or(0);
-    Panel { columns: width.clamp(24, 72) as u16, rows }
 }
 
 /// A change counter: a new value means a new panel.

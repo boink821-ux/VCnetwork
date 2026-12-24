@@ -54,7 +54,6 @@ pub(crate) fn title_key() -> Option<u32> {
     }
 }
 use crate::overlay::{self, Band, Panel, Row, Span, Tone};
-pub(super) use crate::overlay as furniture_overlay;
 
 pub const UP: u32 = 1;
 pub const DOWN: u32 = 2;
@@ -66,7 +65,6 @@ pub const PREV_PAGE: u32 = 0x40;
 pub const NEXT_PAGE: u32 = 0x80;
 /// Opens the shop page while the phone shows its vehicle app.
 pub const SHOP_KEY: u32 = 0x200;
-pub const EDIT_FURNITURE: u32 = 0x400;
 /// How long Y is held at a "Hold Y" line to act there (larp's DOOR_HOLD).
 const DOOR_HOLD: Duration = Duration::from_millis(600);
 /// A shorter press at such a line is given to the title on release, this long.
@@ -252,11 +250,6 @@ pub fn hint() {
         m.yield_phone();
     }
     if m.panel.is_none() {
-        if shop::furniture::capturing() {
-            m.swallow = false;
-            m.closing = 0;
-            m.phone_reads = PhoneReads::default();
-        }
         PHONE_KEYS.store(m.phone_reads.captured, std::sync::atomic::Ordering::Release);
         show_hint(&m);
     }
@@ -270,14 +263,6 @@ fn vise_grid(home: bool, registration: Option<u32>) -> bool {
 }
 
 fn show_hint(m: &Menu) {
-    if let Some(hud) = shop::furniture::hud() {
-        overlay::show_editor(hud);
-        return;
-    }
-    if let Some(panel) = shop::furniture::panel() {
-        overlay::show(panel);
-        return;
-    }
     if let Some((title, line)) = shop::weather::alert() {
         overlay::show_alert(title, line);
         return;
@@ -389,9 +374,9 @@ fn dispatch(m: &mut Menu, held: u32, anything: bool) -> Share {
             if shop::vise_managed() {
                 // A stick still off centre must not keep the grid captured.
                 m.swallow = false;
-                m.closing = if shop::furniture::capturing() { 0 } else { held & (BACK | CONFIRM) };
+                m.closing = held & (BACK | CONFIRM);
             } else {
-                m.swallow = !shop::furniture::capturing();
+                m.swallow = true;
             }
             show_hint(m);
         }
@@ -491,15 +476,6 @@ fn act_on(m: &mut Menu, act: u32) {
     let list = shop::listed();
     let n = list.len() + FIRST_ITEM;
     m.at = m.at.min(n - 1);
-    if act & EDIT_FURNITURE != 0
-        && let Some(&e) = m.at.checked_sub(FIRST_ITEM).and_then(|i| list.get(i))
-        && shop::live(e.key).edit_furniture
-    {
-        shop::furniture::request(e.key);
-        m.dismiss();
-        show_hint(m);
-        return;
-    }
     if m.sure {
         m.sure = false;
         if act & CONFIRM != 0
@@ -535,10 +511,6 @@ fn row(band: Band, spans: Vec<Span>) -> Row {
     Row { band, spans }
 }
 
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
-    wrap_columns(text, width)
-}
-
 fn show_shop(m: &Menu) {
     let list = shop::listed();
     let at = m.at.min(list.len() + FIRST_ITEM - 1);
@@ -560,8 +532,6 @@ fn show_shop(m: &Menu) {
         let mut spans = vec![span(LABEL_AT, label, if selected { Tone::Heading } else { Tone::Text })];
         if selected && m.sure {
             spans.push(span(VALUE_AT, tr("A again buys it"), Tone::Value));
-        } else if selected && shop::live(e.key).edit_furniture {
-            spans.push(span(VALUE_AT, format!("X   {}", tr("Edit furniture")), Tone::Value));
         }
         rows.push(row(band, spans));
     }

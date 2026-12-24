@@ -146,7 +146,6 @@ fn owners_lines() -> Vec<String> {
     lines.extend(crate::shopstash::save_lines());
     lines.extend(crate::shopentry::save_deed());
     lines.extend(crate::shoprooms::fixture_save_lines());
-    lines.extend(crate::shoplayout::save_lines());
     lines.extend(crate::shoprooms::yacht::save_lines());
     lines.extend(crate::shoprooms::cruise::save_lines());
     lines.extend(crate::shoprooms::guards::save_lines());
@@ -516,9 +515,6 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     crate::shopentry::restore_deed(&lines);
     crate::shoplease::restore(&lines);
     crate::shopweather::restore(&lines);
-    // Replace all homes before the room fixtures are rebuilt. Older slots
-    // have no layout records and start with the original furnishings.
-    crate::shoplayout::restore(if valid { &lines } else { &[] });
     crate::shoprooms::fixture_restore(&lines);
     crate::shoprooms::yacht::restore(&lines);
     crate::shoprooms::cruise::restore(&lines);
@@ -556,7 +552,7 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     // Compare sets of owner records. The account sample is kept separately.
     // ("s amount 0", written by builds before 4756bef, is what no stash line
     // restores: left out on both sides.)
-    let tags = ["b ", "e ", "s ", "h ", "f ", "layout ", "furniture ", "g ", "u ", "y ", "c ", "t ", "l ", "a ", "chips ", "sold ", "shillow ", "bank ", "dock ", "chat "];
+    let tags = ["b ", "e ", "s ", "h ", "f ", "g ", "u ", "y ", "c ", "t ", "l ", "a ", "chips ", "sold ", "shillow ", "bank ", "dock ", "chat "];
     let read: Vec<String> = lines.iter()
         .filter(|l| tags.iter().any(|t| l.starts_with(t)))
         .map(|l| strip(l)).filter(|l| l != "s amount 0").collect();

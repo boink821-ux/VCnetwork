@@ -2,7 +2,6 @@
 //! Y north. The public entrance faces south. All fixtures require fixed
 //! origins, including the steps sunk into the sand.
 
-use super::super::furnitureplan;
 
 type Piece = (&'static str, [f32; 3], f32);
 
@@ -114,9 +113,34 @@ pub(super) fn layout(interior: bool) -> Vec<Piece> {
     glazing(&mut out, 0.0, false, -8..-2);
     glazing(&mut out, -2.0 * PANE, true, 2..6);
 
-    out.extend(furnitureplan::pieces(furnitureplan::DEFAULTS));
+    out.extend(FURNISHED.iter().copied());
     out
 }
+
+/// The mansion's furniture: model, place from the finished floor, heading.
+const FURNISHED: &[(&str, [f32; 3], f32)] = &[
+    ("prop_am_bed_king_02a", [-6.2, 6.65, 0.0], 0.0),
+    ("prop_am_table_side_02a", [-8.05, 6.22, 0.0], 0.0),
+    ("prop_am_light_table_01a", [-8.05, 6.22, 0.755], 0.0),
+    ("prop_am_table_side_02a", [-4.35, 6.22, 0.0], 0.0),
+    ("prop_am_light_table_01a", [-4.35, 6.22, 0.755], 0.0),
+    ("mint_rug_03b", [-6.2, 2.39, 0.01], 0.0),
+    ("prop_am_sofa_01a_3s", [-6.1, -0.67, 0.0], 0.0),
+    ("prop_am_sofa_01a_3s", [-6.1, -6.63, 0.0], 180.0),
+    ("prop_am_table_coffee_01a", [-6.1, -2.38, 0.0], 0.0),
+    ("mint_yacht_seat_01a", [6.1, -1.05, 0.0], 0.0),
+    ("mint_yacht_coffee_table_01d", [6.1, -2.63, 0.0], 0.0),
+    ("veg_pot_plantmix_lrg_01", [3.55, -6.27, 0.0093], 0.0),
+    ("veg_pot_plantmix_lrg_01", [-3.44, -6.27, 0.0093], 0.0),
+    ("mint_yacht_seat_01a", [5.65, 6.1, 0.0], 0.0),
+    ("mint_yacht_seat_01a", [8.69, 3.48, 0.0], 270.0),
+    ("mint_yacht_coffee_table_01c", [7.03, 3.88, 0.0], 0.0),
+    ("veg_pot_plantmix_lrg_01", [3.72, 3.95, 0.0093], 90.0),
+    ("mint_yacht_sunbed_01a", [-12.48, 1.22, 0.0], 0.0),
+    ("mint_yacht_coffee_table_01d", [-12.48, 2.59, 0.0], 0.0),
+    ("mint_yacht_sunbed_01a", [-12.48, 3.96, 0.0], 0.0),
+    ("prefab_am_garden_hottub_01a", [12.47, 2.42, 0.0], 0.0),
+];
 
 #[cfg(test)]
 mod tests {
