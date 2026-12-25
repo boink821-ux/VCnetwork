@@ -8,7 +8,7 @@ A phone network for GTA VI story mode on PC, for the unofficial [VODKA](https://
 
 **Status:** in development. The code here is version 1.3 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
-**Made for VODKA only.** It hasn't been tested on LARP or other builds, where the phone pages may look different or not show up.
+**Made and tested on VODKA.** Support for LarpMoreBetter is new in 1.4.1, so please report any problems. See [Install](#install).
 
 ## New in 1.3 beta
 
@@ -40,18 +40,52 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
-This repository is the source code. To play, you need the built mod (`phonemod-v7.dll`, `casino.dll`, `pandamart.ini` and the `catalog` folder).
+This repository is the source code. To play, download the mod's zip.
+
+### What you need
+
+- Your own copy of the game, build 1.0.2.1 (1794606036). Offline story mode only.
+- [VODKA](https://github.com/skuza-oss/vodka) or [LarpMoreBetter](https://github.com/larp-more-better/larp-more-better). LarpMoreBetter needs VC Network 1.4.1 or newer.
+- You **don't** need VISE or ViceHook.
+
+The only thing you install is the `mods` folder. The `Credits and source` folder is just licences and source code. Nothing in the zip replaces your game or port files.
+
+### VODKA
 
 1. Close the game and back up your saves.
-2. Turn on native mods in VODKA.
-3. Take any other PandaMart DLL out of the `mods` folder.
-4. Copy the mod's `mods` folder into the folder that holds `vodka.exe`.
-5. Enable `phonemod-v7.dll` and `casino.dll` in VODKA's Mods tab.
-6. Start story mode, open the phone and choose **VC Network**.
+2. If you have an older PandaMart or phonemod file in your `mods` folder, take it out.
+3. Copy the `mods` folder from the zip into the folder that has `vodka.exe` in it. Let Windows merge the folders if it asks.
+4. Open the VODKA launcher and turn on native mods. In the Mods tab, turn on `phonemod-v7.dll` and `casino.dll`.
+5. Start the game and load your story save.
+6. Open your phone and pick **VC Network**.
 
-Offline story mode only. Made for game build 1794606036. You need your own copy of the game.
+### LarpMoreBetter
 
-Prices and switches are in `mods/pandamart.ini`.
+1. Close the game and back up your saves.
+2. If you have an older PandaMart or phonemod file in your `mods` folder, take it out.
+3. Copy the `mods` folder from the zip into the folder that has `larp-launcher.exe` in it. Don't put it in the `bin` folder.
+4. Press Play. Mods load by themselves.
+5. Load your story save, open your phone and pick **VC Network**.
+
+### Updating
+
+Copy the new files over the old ones. Skip `pandamart.ini` if you want to keep your own prices and settings.
+
+### VC Network not showing up?
+
+- Make sure `phonemod-v7.dll` is right inside `mods`, not in `mods\mods`.
+- Keep only one phonemod file in there.
+- Check that your game build is 1.0.2.1.
+- On LarpMoreBetter you need VC Network 1.4.1 or newer.
+- Still nothing? Send `phonemod.log` with your report and say which port you use. It's in your `mods` folder or your port's data folder.
+
+### Settings
+
+Prices and switches are in `mods/pandamart.ini`. Close the game before you edit it.
+
+### Uninstall
+
+Take `phonemod-v7.dll`, `casino.dll`, `pandamart.ini` and the `catalog` folder out of `mods`.
 
 ## Build
 
