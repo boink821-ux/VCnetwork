@@ -1,3 +1,20 @@
+Chapter 1 Forever and VC Network
+=================================
+
+Chapter 1 Forever (mods/Chapter1Forever.dll, source in apps/chapter1forever) is a mod of its
+own. It uses crates/modsig, crates/phonemod-loader and
+crates/phonemod-hle/src/title.rs of PandaMart by Leering (MIT). The way it asks the
+game for an award follows flow.cpp of ViceHook by Ethan Aldrich (MIT). The names of
+the chapter tags come from gta6-save-editor by Ethan Aldrich (MIT). The names of the
+unlock flags and guns come from gta6-hash-database by NotHGM. It is under the
+GPL-3.0-or-later.
+
+ViceHook 0.31.0 (ViceHook.dll) is included unchanged from its official release,
+https://github.com/0x000NULL/vicehook. Its LICENSE and NOTICE.md are beside it.
+
+The licence files named below are in the licenses folder of the mod's zip and in
+the top folder of its source.
+
 VC Network: The Vice City Phone Overhaul (modified version of PandaMart v7)
 ==========================================================================
 
@@ -5,14 +22,16 @@ This is NOT the original PandaMart. It is a modified version, changed in
 December 2026. Do not report its problems to the original authors.
 
 Original mod: PandaMart v7 by Leering, https://github.com/Leering/PandaMart
-Changed: the phone apps (VC Network, Shillow, Dock Tease, Crew, Weather, Bank,
-Radio, Wait, Casino), homes, boats, weather, Pete's runs, prices and pictures.
-Added: apps/casino, apps/larp/src/shopdock.rs, shopgrouper.rs, shoplucia.rs,
-shopweather.rs, shopcost.rs, shopfence.rs
+Changed: the phone apps (VC Network, Shillow, Market, Garage, Homes & Storage,
+ZitBuySell, Underworld, Messages, Weather & Time, Bank, Help, Casino), homes,
+boats, aircraft, weather, jobs, prices and pictures.
+Added: apps/casino, crates/bcpack, apps/larp/src/shopdock.rs, shopgrouper.rs,
+shopweather.rs, shopcost.rs, shopfence.rs, shopalley.rs, shopraid.rs,
+shopbrian.rs, shopcontacts.rs, shopsurplus.rs, shopdepot.rs, vehiclenames.tsv
 and the phone pages that go with them.
 The furniture shop of the original (Pandakea) is not included.
 
-The coast places for Dock Tease come from "Open GTA 6 Map" by fbritoferreira
+The coast places for boats come from "Open GTA 6 Map" by fbritoferreira
 (CC BY 4.0), changed into a list of points.
 
 The whole work is under the GPL-3.0-or-later (LICENSE-GPL-3.0.txt). Its
@@ -98,6 +117,18 @@ Credits
   VISE, by letilav0 (MIT licence, Copyright (c) 2026 letilav0):
       https://github.com/letilav0/VISE
       apps/larp/src/phonegrid.rs is re-derived from it.
+
+  bcpack-rs, by Ahmet Dedeler (MIT or Apache-2.0): https://github.com/Ahmet-Dedeler/bcpack-rs
+      crates/bcpack is its library alone, changed to use zlib-rs. It reads the
+      contact pictures from the player's own game. Its notices are in
+      licenses/bcpack (Microsoft silicon-rans, bcdec and others).
+  zlib-rs, by the Trifecta Tech Foundation (Zlib): https://github.com/trifectatechfoundation/zlib-rs
+  ViceHook, by Ethan Aldrich (MIT): https://github.com/0x000NULL/vicehook
+      How a driver is sent somewhere in shopdepot.rs follows its nav.lua and its
+      page on driving styles.
+  VISE, by letilav0 (MIT): the names in vehiclenames.tsv.
+  Open All Interiors, by AvixWinner (GPL-3.0): how a closed interior is opened.
+  vicemoji, by Dogukan Urker (Apache-2.0): the names of the contact pictures.
 
 PandaMart does not contain or distribute any game files. You need your own
 copy of the game.

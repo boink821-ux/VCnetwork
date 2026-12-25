@@ -154,7 +154,9 @@ fn owners_lines() -> Vec<String> {
     lines.extend(crate::shoprooms::lot::save_lines());
     lines.extend(crate::shoprooms::hangar::save_lines());
     lines.extend(crate::shoprooms::dock::save_lines());
+    lines.extend(crate::shoprooms::depot::save_lines());
     lines.extend(crate::shoprooms::grouper::save_lines());
+    lines.extend(crate::shoprooms::alley::save_lines());
     lines.extend(crate::shopchips::save_lines());
     lines.extend(crate::shopsale::save_lines());
     lines.extend(crate::shopshillow::save_lines());
@@ -524,7 +526,9 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     crate::shoprooms::lot::restore(&lines, destination, lot.as_deref());
     crate::shoprooms::hangar::restore(hangar);
     crate::shoprooms::dock::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::depot::restore(if valid { &lines } else { &[] });
     crate::shoprooms::grouper::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::alley::restore(if valid { &lines } else { &[] });
     crate::shopchips::restore(if valid { &lines } else { &[] });
     crate::shopsale::restore(if valid { &lines } else { &[] });
     crate::shopshillow::restore(if valid { &lines } else { &[] });
@@ -546,6 +550,7 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     }
     // (A load ends the police's look-away: it is not saved.)
     crate::shoprooms::bribes::reset();
+    crate::shop::surplus::reset();
     crate::shophome::reset_lie();
     // What the owners hold now, as they would write it (a check against the
     // lines taken: the same but for comments and line order).

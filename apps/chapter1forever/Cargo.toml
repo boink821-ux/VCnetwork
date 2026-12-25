@@ -1,0 +1,26 @@
+[package]
+name = "chapter1forever"
+description = "Chapter 1 Forever: tells the game's scripts that later chapters' unlocks are on, while the story stays where it is. A mod of its own."
+version = "1.0.0-beta"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+modsig = { path = "../../crates/modsig" }
+larp_loader = { path = "../../crates/phonemod-loader", package = "phonemod-loader" }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

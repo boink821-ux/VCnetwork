@@ -5,8 +5,9 @@
 //! In larp these run before any title code. A mods-folder DLL may install
 //! them while the title runs, so every write is made with the process's
 //! other threads suspended and none of them inside the bytes changed.
-//! Displaced instructions are copied as they are: a function whose first
-//! instructions branch or address relative to RIP is refused, as is one
+//! A function that starts with another mod's jump is chained: ours runs, then
+//! theirs. Displaced instructions are copied as they are: any other function
+//! whose first instructions branch or address relative to RIP is refused, as is one
 //! with a branch back into the displaced bytes.
 //!
 //! On Linux the mod's host places them (linux.rs), before the title starts.
@@ -173,6 +174,28 @@ unsafe fn displaced_len(target: usize, end: usize) -> Result<usize, DetourError>
     Ok(len)
 }
 
+/// Where a function that starts with a jump goes: a detour someone placed
+/// before us. LarpMoreBetter puts one on PLAYER_PED_ID before it loads mods
+/// (apps/larp spawn_spot.rs), and refusing it kept the whole mod off there.
+///
+/// # Safety
+/// As [`detour_found`].
+#[cfg(any(windows, test))]
+unsafe fn jumps_to(target: usize) -> Option<usize> {
+    // SAFETY: by contract the first bytes are code.
+    let b = unsafe { std::slice::from_raw_parts(target as *const u8, 6) };
+    let to = match b {
+        [0xe9, a, b, c, d, _] => (target + 5).wrapping_add_signed(i32::from_le_bytes([*a, *b, *c, *d]) as isize),
+        [0xff, 0x25, a, b, c, d] => {
+            let at = (target + 6).wrapping_add_signed(i32::from_le_bytes([*a, *b, *c, *d]) as isize);
+            // SAFETY: the operand of a jump that runs whenever the function does.
+            unsafe { (at as *const usize).read_unaligned() }
+        }
+        _ => return None,
+    };
+    (to >= 0x1_0000 && to >> 47 == 0).then_some(to)
+}
+
 /// Detours the function at `target` to `hook`; `original` gets a callable
 /// copy of the function's start (the trampoline). `end` bounds the
 /// instructions displaced (larp's meaning); a branch back into them from
@@ -183,8 +206,15 @@ unsafe fn displaced_len(target: usize, end: usize) -> Result<usize, DetourError>
 /// 1 KB; `hook` has its signature.
 #[cfg(windows)]
 pub unsafe fn detour_found(target: usize, end: usize, hook: usize, original: &AtomicUsize) -> Result<(), DetourError> {
+    // Behind someone else's detour: ours goes first and calls theirs, which
+    // calls the function. Only the jump's five bytes are written.
     // SAFETY: by contract.
-    let len = unsafe { displaced_len(target, end) }?;
+    let theirs = unsafe { jumps_to(target) };
+    let len = match theirs {
+        Some(_) => 5,
+        // SAFETY: by contract.
+        None => unsafe { displaced_len(target, end) }?,
+    };
     let stub = stub_near(target)?;
     // The stub: [jmp [rip+0]; hook] then the trampoline [displaced bytes; jmp [rip+0]; target+len].
     let mut code = [0xccu8; STUB];
@@ -199,7 +229,7 @@ pub unsafe fn detour_found(target: usize, end: usize, hook: usize, original: &At
     code[back + 6..back + 14].copy_from_slice(&((target + len) as u64).to_le_bytes());
     // SAFETY: the stub is ours, fresh, writable and executable.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), stub as *mut u8, STUB) };
-    original.store(stub + tramp, Ordering::Release);
+    original.store(theirs.unwrap_or(stub + tramp), Ordering::Release);
     let rel = (stub as i64 - (target as i64 + 5)) as i32;
     let mut jump = [0x90u8; 5];
     jump[0] = 0xe9;
@@ -386,6 +416,59 @@ mod tests {
         let code = [0xeb, 0x10, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90];
         let i = unsafe { decode(code.as_ptr() as usize, code.len()) };
         assert!(is_branch(&i[0]));
+    }
+
+    /// LarpMoreBetter's PLAYER_PED_ID as mods find it: its jump, then traps
+    /// over the rest of the seven bytes it moved.
+    #[test]
+    fn a_detour_already_there_is_followed() {
+        let mut code = [0x56u8, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x90, 0x90];
+        let at = code.as_ptr() as usize;
+        assert_eq!(unsafe { jumps_to(at) }, None);
+        code[0] = 0xe9;
+        code[1..5].copy_from_slice(&(-0x1000i32).to_le_bytes());
+        code[5..7].fill(0xcc);
+        assert_eq!(unsafe { jumps_to(at) }, Some(at + 5 - 0x1000));
+        assert_eq!(unsafe { displaced_len(at, at + 0x10) }, Err(DetourError::OtherCode(at)));
+        code[..6].copy_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
+        code[6..14].copy_from_slice(&0x1_4450_4480u64.to_le_bytes());
+        assert_eq!(unsafe { jumps_to(at) }, Some(0x1_4450_4480));
+    }
+
+    /// Three mods on one function, each placed on top of the last.
+    #[cfg(windows)]
+    #[test]
+    fn detours_on_one_function_all_run() {
+        static FIRST: AtomicUsize = AtomicUsize::new(0);
+        static SECOND: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn first(a: u64) -> u64 {
+            let f: extern "C" fn(u64) -> u64 = unsafe { std::mem::transmute(FIRST.load(Ordering::Acquire)) };
+            f(a) + 1000
+        }
+        extern "C" fn second(a: u64) -> u64 {
+            let f: extern "C" fn(u64) -> u64 = unsafe { std::mem::transmute(SECOND.load(Ordering::Acquire)) };
+            f(a) + 20_000
+        }
+        // push rsi; push rdi; push rbx; sub rsp, 0x30 (the native's own
+        // start); mov rax, rcx; add rax, 7; add rsp, 0x30; pop x3; ret.
+        const CODE: [u8; 22] = [
+            0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xc8, 0x48, 0x83, 0xc0, 0x07, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0x5f, 0x5e, 0xc3,
+        ];
+        // SAFETY: a page of our own, larger than the 1 KB that is decoded.
+        unsafe {
+            let at = VirtualAlloc(std::ptr::null(), PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) as usize;
+            assert_ne!(at, 0);
+            std::ptr::write_bytes(at as *mut u8, 0xcc, 0x1000);
+            std::ptr::copy_nonoverlapping(CODE.as_ptr(), at as *mut u8, CODE.len());
+            let f: extern "C" fn(u64) -> u64 = std::mem::transmute(at);
+            assert_eq!(f(5), 12);
+            detour_found(at, at + 0x30, first as *const () as usize, &FIRST).unwrap();
+            // As larp's writer leaves the last moved instruction.
+            std::ptr::write_bytes((at + 5) as *mut u8, 0xcc, 2);
+            assert_eq!(f(5), 1012);
+            detour_found(at, at + 0x30, second as *const () as usize, &SECOND).unwrap();
+            assert_eq!(f(5), 21_012);
+        }
     }
 
     #[cfg(windows)]

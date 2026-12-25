@@ -67,6 +67,13 @@ fn unit(id: u32) -> i64 {
     PRICES.iter().find(|r| r.0 == id).map_or(OTHER, |r| r.2)
 }
 
+/// What he gets for one: never less than the phone says for what his own
+/// operations make. (The list alone paid $500 for the vape oil the phone puts
+/// at $2,000 and Premium product did nothing, 2026-12-23.)
+fn pays(id: u32) -> i64 {
+    unit(id).max(crate::shopempire::fetches(id).unwrap_or(0))
+}
+
 fn name(id: u32) -> String {
     PRICES.iter().find(|r| r.0 == id).map_or_else(|| format!("{id:08x}"), |r| r.1.to_owned())
 }
@@ -129,7 +136,7 @@ pub(crate) unsafe fn worth(image: usize, inventory: u32) -> Option<i64> {
     // SAFETY: by contract.
     unsafe {
         let loot = loot_of(image, inventory, &worn(image, inventory));
-        let v: i64 = loot.iter().map(|l| l.count * unit(l.id)).sum();
+        let v: i64 = loot.iter().map(|l| l.count * pays(l.id)).sum();
         (v > 0).then_some(v)
     }
 }
@@ -149,7 +156,7 @@ pub(crate) unsafe fn tell(image: usize, inventory: u32, now: u64) {
     let text = unsafe {
         let bags = worn(image, inventory);
         let loot = loot_of(image, inventory, &bags);
-        let total: i64 = loot.iter().map(|l| l.count * unit(l.id)).sum();
+        let total: i64 = loot.iter().map(|l| l.count * pays(l.id)).sum();
         format!(
             "bags on him {:08x?}; in them [{}]; worth ${total}",
             bags.iter().map(|b| b.id).collect::<Vec<_>>(),
@@ -244,7 +251,7 @@ pub(crate) unsafe fn start(image: usize, me: [u64; 2], inventory: u32) -> Result
     unsafe {
         let bags = worn(image, inventory);
         let left = loot_of(image, inventory, &bags);
-        let worth: i64 = left.iter().map(|l| l.count * unit(l.id)).sum();
+        let worth: i64 = left.iter().map(|l| l.count * pays(l.id)).sum();
         if worth <= 0 {
             return Err("There is nothing in your bag.".into());
         }
@@ -284,7 +291,7 @@ pub(crate) unsafe fn tick(image: usize) {
             let gone = (what.count - still).max(0);
             let bag = what.slot == WORN_SLOT;
             if !bag {
-                d.paid += gone * unit(what.id);
+                d.paid += gone * pays(what.id);
             }
             tracing::info!("fence: #{}: {} {:08x}: {gone} of {} taken (state {end:x?})", d.id, if bag { "the bag".to_owned() } else { name(what.id) }, what.id, what.count);
         }

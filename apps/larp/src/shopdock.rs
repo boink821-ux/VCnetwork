@@ -171,6 +171,7 @@ struct Out {
     /// What is still to be done to a dive boat's parts, and when.
     fit: (u8, u64),
     parts: lottest::copy::Fitting,
+    kept: crate::shop::registration::Kept,
 }
 
 struct State {
@@ -243,7 +244,7 @@ pub(crate) fn check(key: u32) -> Result<(), &'static str> {
     if !modsave::ready() {
         Err("Wait for your save to load.")
     } else if contains(key) {
-        Err("You already own this boat. Dock Tease has it.")
+        Err("You already own this boat. It's in the Garage app.")
     } else {
         Ok(())
     }
@@ -340,7 +341,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                     menu::status_args("{0} sold for {1}.", &[&name(key), &money(price.into())]);
                 }
             }
-            Some(_) => menu::status("Dock Tease does not have that boat."),
+            Some(_) => menu::status("That boat is not yours any more."),
             None => {}
         }
         fee_step(image, inventory, &mut s);
@@ -628,7 +629,7 @@ pub(super) unsafe fn maker_tick(image: usize, native: usize, me: Entity, now: u6
                 }
                 remove(image, o.entity);
                 tracing::info!("dock: {:08x} fetched from ({:.0} {:.0})", o.key, at[0], at[1]);
-                menu::status_args("{0} is in storage. Call it again any time in Dock Tease.", &[&name(o.key)]);
+                menu::status_args("{0} is in storage. Call it again any time from the Garage app.", &[&name(o.key)]);
                 false
             });
         }
@@ -636,6 +637,7 @@ pub(super) unsafe fn maker_tick(image: usize, native: usize, me: Entity, now: u6
             let e = o.entity;
             o.at = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
             let at_wheel = driver(image, e) == me;
+            o.kept.watch(image, e, o.key, now);
             if o.fit.0 != 0 && now >= o.fit.1 {
                 fit(image, o, now);
             }
@@ -880,7 +882,7 @@ unsafe fn advance(image: usize, native: usize, me: Entity, here: [f32; 2], now: 
                 }
                 let at = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
                 tracing::info!("dock: {:08x} put in the water at {at:.1?} (water {top:.2}), {} out", job.key, out.len() + 1);
-                out.push(Out { key: job.key, entity: e, at, since: crate::shop::now_ms(), boarded: false, held: true, left: None, fetch: false, parts: Default::default(), fit: if dives(job.key) { (1, now + 500) } else { (0, 0) } });
+                out.push(Out { key: job.key, entity: e, at, since: crate::shop::now_ms(), boarded: false, held: true, left: None, fetch: false, parts: Default::default(), kept: Default::default(), fit: if dives(job.key) { (1, now + 500) } else { (0, 0) } });
                 return Ok(true);
             }
         }
@@ -951,7 +953,7 @@ mod tests {
 
     #[test]
     fn a_load_ends_what_was_under_way() {
-        let mut s = State { generation: 1, owned: vec![7], job: None, out: vec![Out { key: 7, entity: [1, 2], at: [0.0; 3], since: 0, boarded: false, held: true, left: None, fetch: false, parts: Default::default(), fit: (0, 0) }], away: vec![[3, 4]], next: 0, page: 0, pickup: None };
+        let mut s = State { generation: 1, owned: vec![7], job: None, out: vec![Out { key: 7, entity: [1, 2], at: [0.0; 3], since: 0, boarded: false, held: true, left: None, fetch: false, parts: Default::default(), kept: Default::default(), fit: (0, 0) }], away: vec![[3, 4]], next: 0, page: 0, pickup: None };
         s.sync(1);
         assert_eq!((s.out.len(), said(&s, 7), said(&s, 8)), (1, "In the water", "At the dock"));
         s.pickup = Some((7, None));

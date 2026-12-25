@@ -1,6 +1,5 @@
 [package]
 name = "phonemod-gpu"
-build = "../../crates/phonemod-gpu/build.rs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

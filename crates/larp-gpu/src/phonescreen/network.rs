@@ -4,7 +4,7 @@
 use super::{Canvas, SANS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppIcon { Shillow, Market, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, Radio, WxDynamic, WxHaarp, Wait, Merryweather }
+pub enum AppIcon { Shillow, Market, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, WxDynamic, WxHaarp, Wait, Help, Alley, Quit, Garage }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Network {
@@ -22,6 +22,8 @@ pub struct Network {
     pub notice: Option<String>,
     /// A red count on an app: its place, how many.
     pub badges: Vec<(usize, u32)>,
+    /// A bar under the card, and whether it is the chosen one (no app is then).
+    pub bar: Option<(String, bool)>,
 }
 
 pub(super) const PINK: u32 = 0xff6f8f;
@@ -135,6 +137,7 @@ pub(super) fn picture(icon: AppIcon) -> Option<&'static [u8]> {
             AppIcon::Shillow => include_bytes!("icons/shillow.png"),
             AppIcon::Market => include_bytes!("icons/market.png"),
             AppIcon::Homes => include_bytes!("icons/homes.png"),
+            AppIcon::Garage => include_bytes!("icons/garage.png"),
             AppIcon::Mine => include_bytes!("icons/mine.png"),
             AppIcon::Business => include_bytes!("icons/business.png"),
             AppIcon::Underworld => include_bytes!("icons/underworld.png"),
@@ -150,12 +153,13 @@ pub(super) fn picture(icon: AppIcon) -> Option<&'static [u8]> {
             AppIcon::EmLaugh => include_bytes!("icons/em_laugh.png"),
             AppIcon::EmBeer => include_bytes!("icons/em_beer.png"),
             AppIcon::Bank => include_bytes!("icons/bank.png"),
-            AppIcon::Radio => include_bytes!("icons/radio.png"),
             AppIcon::Lawyer => include_bytes!("icons/lawyer.png"),
             AppIcon::WxNormal => include_bytes!("icons/wx_normal.png"),
             AppIcon::WxHaarp => include_bytes!("icons/wx_haarp.png"),
+            AppIcon::Quit => include_bytes!("icons/quit.png"),
             AppIcon::Wait => include_bytes!("icons/wait.png"),
-            AppIcon::Merryweather => include_bytes!("icons/merryweather.png"),
+            AppIcon::Help => include_bytes!("icons/help.png"),
+            AppIcon::Alley => include_bytes!("icons/alley.png"),
             AppIcon::WxDynamic => include_bytes!("icons/wx_dynamic.png"),
             AppIcon::WxSunny => include_bytes!("icons/wx_sunny.png"),
             AppIcon::WxClear => include_bytes!("icons/wx_clear.png"),
@@ -173,7 +177,7 @@ pub(super) fn picture(icon: AppIcon) -> Option<&'static [u8]> {
 #[test]
 fn every_app_has_its_picture() {
     use AppIcon::*;
-    for icon in [Shillow, Market, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, Radio, WxDynamic, WxHaarp, Wait, Merryweather] {
+    for icon in [Shillow, Market, Garage, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, WxDynamic, WxHaarp, Wait, Help, Alley, Quit] {
         let p = picture(icon).unwrap_or_else(|| panic!("{icon:?}"));
         // A clear corner, a full middle.
         assert_eq!((p.len(), p[3], p[(SIDE / 2 * SIDE + SIDE / 2) * 4 + 3]), (SIDE * SIDE * 4, 0, 255));
@@ -211,7 +215,7 @@ pub(super) fn paint(c: &mut Canvas, n: &Network) {
         // (A fifth row: all of them lower.)
         let (step, less) = if n.apps.len() > 4 * ACROSS { (77., 17.) } else { (95., 0.) };
         let (x, y) = (12. + (i % ACROSS) as f32 * 100., 76. + (i / ACROSS) as f32 * step);
-        if i == n.chosen {
+        if i == n.chosen && !n.bar.as_ref().is_some_and(|b| b.1) {
             c.block(x, y, 96., 92. - less, 15., PINK);
             c.block(x + 2.5, y + 2.5, 91., 87. - less, 12.5, PANEL);
         }
@@ -225,7 +229,7 @@ pub(super) fn paint(c: &mut Canvas, n: &Network) {
         }
     }
     // (Under the fifth row.)
-    let y = if n.apps.len() > 4 * ACROSS { 474. } else { 466. };
+    let y = if n.apps.len() > 4 * ACROSS { if n.bar.is_some() { 470. } else { 474. } } else { 466. };
     c.block(16., y, 288., 62., 13., PANEL);
     c.print(29., y + 10., 170., 16., 700, WHITE, &n.card[0], 0);
     c.print(291., y + 10., 110., 16., 700, WHITE, &n.card[1], 2);
@@ -233,6 +237,16 @@ pub(super) fn paint(c: &mut Canvas, n: &Network) {
     c.print(29., y + 34., room, 13.5, 600, SOFT, &n.card[2], 0);
     if let Some((line, good)) = &n.change {
         c.print(291., y + 34., 70., 13.5, 600, if *good { 0x7cc0ff } else { 0xffa566 }, line, 2);
+    }
+    if let Some((name, on)) = &n.bar {
+        if *on {
+            c.block(16., 543., 288., 44., 14., PINK);
+        }
+        c.block(18.5, 545.5, 283., 39., 12., PANEL);
+        if let Some(p) = picture(AppIcon::Quit) {
+            c.icon(p, 97., 552.5, 25.);
+        }
+        c.print(131., 555., 165., 15., 700, WHITE, name, 0);
     }
     c.print(18., 600., 130., 13., 600, SOFT, &n.hints[0], 0);
     c.print(302., 600., 130., 13., 600, SOFT, &n.hints[1], 2);

@@ -143,14 +143,22 @@ mod gymmotion;
 mod air;
 #[path = "shophangar.rs"]
 pub(crate) mod hangar;
+/// The armoured cars the game has no item for (shopdepot.rs).
+#[path = "shopdepot.rs"]
+pub(crate) mod depot;
 /// Dock Tease: his boats, put in the nearest water (shopdock.rs).
 #[path = "shopdock.rs"]
 pub(crate) mod dock;
 /// Pete's runs: bales off the coast, sold to Skeeter (shopgrouper.rs).
 #[path = "shopgrouper.rs"]
 pub(crate) mod grouper;
-#[path = "shoplucia.rs"]
-mod lucia;
+/// Silk Alley: drugs from the cartel, sold in person (shopalley.rs).
+#[path = "shopalley.rs"]
+pub(crate) mod alley;
+
+/// The men who rob the acid lab (shopraid.rs).
+#[path = "shopraid.rs"]
+pub(crate) mod raid;
 
 /// Bribes: the wanted level cleared, the police look away (shopbribes.rs).
 #[path = "shopbribes.rs"]
@@ -1779,7 +1787,10 @@ pub(crate) unsafe fn entity_handle(image: usize, entry: usize) -> [u64; 2] {
 /// The commonest object model of the last NEAR list (for the TRY).
 static NEAR_MODEL: AtomicU64 = AtomicU64::new(0);
 
-fn near(image: usize, at: [f32; 3], radius: f32, why: &str) {
+pub(crate) fn near(image: usize, at: [f32; 3], radius: f32, why: &str) {
+    if POOLS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        census(image);
+    }
     near_pool(image, at, radius, why, false);
 }
 
@@ -1986,7 +1997,8 @@ unsafe fn put(image: usize, me: [u64; 2], to: [f32; 4]) {
     unsafe {
         call(image + REQUEST_COLLISION_AT_COORD, &[p[0], p[1]]);
         call(image + SET_ENTITY_COORDS, &[me[0], me[1], p[0], p[1], 0, 0, 0, 0, 0]);
-        call(image + SET_ENTITY_HEADING, &[me[0], me[1], u64::from(to[3].to_bits())]);
+        // (The native takes radians, the tables are in degrees.)
+        call(image + SET_ENTITY_HEADING, &[me[0], me[1], u64::from(to[3].to_radians().to_bits())]);
     }
 }
 
@@ -1994,7 +2006,7 @@ unsafe fn put(image: usize, me: [u64; 2], to: [f32; 4]) {
 ///
 /// # Safety
 /// As `call`.
-unsafe fn ray(image: usize, a: [f32; 3], b: [f32; 3], flags: u64) -> Option<(f32, [f32; 3])> {
+pub(crate) unsafe fn ray(image: usize, a: [f32; 3], b: [f32; 3], flags: u64) -> Option<(f32, [f32; 3])> {
     let (pa, pb) = (place(a), place(b));
     // SAFETY: by contract; buffers of 32 bytes for each out pointer.
     unsafe {
@@ -4793,7 +4805,10 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                     dock::maker_tick(image, native, me, now);
                 }
                 if let Some(maker) = s.maker {
+                    depot::maker_tick(image, maker, me, now);
                     grouper::maker_tick(image, maker, me, now);
+                    alley::maker_tick(image, maker, me, now);
+                    raid::maker_tick(image, maker, me, now);
                 }
             }
             let asked: Vec<Extra> = std::mem::take(&mut *TEST_PROPS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -5368,6 +5383,8 @@ fn interior_sites() -> &'static [InteriorSite] {
                 "Palmer Fishing Dock" => [-5359.35, -3130.31, 4.18],
                 "Westline Warehouse" => [-4400.04, -250.93, 13.12],
                 "Northwood Sawmill" => [-4010.36, 6860.60, 100.83],
+                "Cottonmouth Meth Lab" => [-3840.40, -4955.20, 3.39],
+                "Acid Lab" => [-2947.50, -6376.90, 3.30],
                 _ => continue,
             };
             sites.push(InteriorSite { site: Site::Operation(i), at, radius: 23. });

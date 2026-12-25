@@ -57,7 +57,7 @@ fn stand(o: &Op, v: &View) -> (String, Shown, [String; 3]) {
             [
                 tr_args("of {0} {1}", &[&o.cap.to_string(), &tr(o.product)]),
                 if o.supplies == 0 { tr("Out of supplies") } else { tr_args("{0} of {1} supplies", &[&o.supplies.to_string(), &o.supply_cap.to_string()]) },
-                if o.stock >= o.cap { tr("Full. Sell some.") } else { tr_args("Makes {0} an hour", &[&((o.rate * 10.).round() / 10.).to_string()]) },
+                if let Some(now) = &o.now { tr(now) } else if o.stock >= o.cap { tr("Full. Sell some.") } else { tr_args("Makes {0} an hour", &[&((o.rate * 10.).round() / 10.).to_string()]) },
             ],
         ),
     }
@@ -69,7 +69,12 @@ pub(super) fn page(key: u32, all: &[Action], at: usize, notice: Option<String>) 
     let v = empire::view();
     let i = v.ops.iter().position(|o| o.key == key)?;
     let o = &v.ops[i];
-    let (line, shown, words) = stand(o, &v);
+    let (mut line, shown, words) = stand(o, &v);
+    // (To rent: a box of its own, as a notice's; rented: under the name.)
+    let mut notice = notice;
+    if let Some(note) = &o.note {
+        if matches!(o.stand, Stand::Theirs(_)) { notice = notice.or_else(|| Some(tr(note))) } else { line = tr(note) }
+    }
     let act = |x: &Action| Act { name: tr(&x.label), price: x.value.as_deref().filter(|p| *p != "-").map(price_word).unwrap_or_default(), off: !x.enabled };
     let mut acts: Vec<Act> = all.iter().filter(|x| x.enabled).map(act).collect();
     let can = acts.len();
@@ -98,7 +103,29 @@ mod tests {
     use super::*;
 
     fn op(key: u32, stand: Stand) -> Op {
-        Op { key, name: "Sunrise RV Park Trailer", product: "pills", gang: "The Kingfishers", stand, price: 150_000, stock: 11, cap: 40, supplies: 24, supply_cap: 40, worth: 2_750, most: 10_000, rate: 8. }
+        Op { key, name: "Sunrise RV Park Trailer", product: "pills", gang: "The Kingfishers", stand, price: 150_000, stock: 11, cap: 40, supplies: 24, supply_cap: 40, worth: 2_750, most: 10_000, rate: 8., now: None, note: None }
+    }
+
+    /// `LARP_PHONE_PAGE_OUT=<folder>`: the acid lab to rent, and rented.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_place_to_rent_says_so() {
+        let lab = |stand, note: &str| Op { name: "Acid Lab", product: "sheets of acid", price: 100_000, stock: 12, cap: 20, supplies: 8, supply_cap: 20, worth: 12_000, most: 20_000, rate: 10., note: Some(note.into()), ..op(77, stand) };
+        let act = |label: &str, value: &str| Action { key: 77, label: label.into(), value: Some(value.into()), enabled: true, target: Target::Item, detail: None };
+        for (n, o, acts) in [
+            ("sale", lab(Stand::Theirs(true), "Or rent it from Brian, $5,000 a day"), vec![act("Buy", "$100,000"), act("Rent from Brian", "$5,000 a day")]),
+            ("rented", lab(Stand::Runs, "Rented from Brian, $5,000 a day"), vec![act("Buy it", "$100,000"), act("Fill supplies", "$2,400"), act("Give it back to Brian", "No charge")]),
+        ] {
+            let for_sale = matches!(o.stand, Stand::Theirs(_));
+            empire::publish(View { ops: vec![o], ..View::default() });
+            let p = page(77, &acts, 0, None).unwrap();
+            let e = p.empire.as_ref().unwrap();
+            assert!(if for_sale { e.notice.as_ref().is_some_and(|n| n.contains("Brian")) } else { e.notice.is_none() && e.line.contains("Brian") });
+            if let Some(out) = std::env::var_os("LARP_PHONE_PAGE_OUT").map(std::path::PathBuf::from) {
+                let raw: Vec<u8> = larp_gpu::phonescreen::draw(&p, 512, 1024).iter().flatten().copied().collect();
+                std::fs::write(out.join(format!("lab-{n}.raw")), raw).unwrap();
+            }
+        }
     }
 
     #[test]

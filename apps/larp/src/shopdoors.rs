@@ -7,6 +7,42 @@ use crate::shopentry::{BELVILLE, KEYS_TRAILER, KEY_LENTO_BEACH, KEY_LENTO_HOUSE,
 const DOOR_TABLE: Addr = Addr(0x7c2_2880);
 const REQUEST_DOOR_FLAGS: Addr = Addr(0x3cd_5ff0);
 const SET_DOOR_OPEN_RATIO: Addr = Addr(0x3cd_6e50);
+// What else opens a door, and the story's mark on a place, as Open All
+// Interiors by AvixWinner (GPL-3.0) has found them.
+const SET_DOOR_LOCK_STATE: Addr = Addr(0x3cd_6e00);
+const SET_DOOR_ACCESS_TYPE: Addr = Addr(0x3cd_6cb0);
+const IS_UNAVAILABLE: Addr = Addr(0x3cd_4b80);
+const SET_UNAVAILABLE: Addr = Addr(0x3cd_8aa0);
+/// The access type the title's scripts give an open door.
+const ACCESS_OPEN: u32 = 0xb2b8_414b;
+/// The acid lab's shop: Moonstone Boutique, Art & Alice.
+const SHOPS: [u32; 2] = [0xf5c6_217f, 0xc7c4_81cd];
+
+/// The story shuts the shop once its mission is done: takes that mark off
+/// while he may go in and is anywhere near.
+///
+/// # Safety
+/// On the shop's script thread, as for shop::call.
+pub(crate) unsafe fn open_shop(image: usize, now: u64, pos: [f32; 3]) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if (pos[0] + 2947.5).hypot(pos[1] + 6376.9) > 120.0 || now < NEXT.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    NEXT.store(now + 5_000, std::sync::atomic::Ordering::Relaxed);
+    let (is, set) = (image + IS_UNAVAILABLE, image + SET_UNAVAILABLE);
+    if is == 0 || set == 0 {
+        return;
+    }
+    for shop in SHOPS {
+        // SAFETY: by contract; the place's hash, and off.
+        unsafe {
+            if call(is, &[u64::from(shop)])[0] & 0xff != 0 {
+                call(set, &[u64::from(shop), 0]);
+                tracing::info!("shop doors: the story's mark on {shop:08x} taken off, still there {}", call(is, &[u64::from(shop)])[0] & 0xff);
+            }
+        }
+    }
+}
 /// Bayside Apartment. Its front door has not been seen yet: until one was
 /// unlocked there, the line at the street stays as the other way in.
 pub(crate) const BAYSIDE: u32 = 0x242f_09fb;
@@ -29,14 +65,53 @@ pub(crate) fn terrace([x, y, z]: [f32; 3]) -> bool {
 // asked to break in. Their door models were never surveyed: take every
 // registered door hung inside the house instead (lowest and highest corner,
 // from the rooms' measured extents). These are unlocked, never driven open.
-const HOUSES: [(u32, [f32; 3], [f32; 3]); 4] = [
+const HOUSES: [(u32, [f32; 3], [f32; 3]); 5] = [
     // Apt. 201: the whole flat, upstairs in a building that is open below.
     (BAYSIDE, [-480.0, 1228.5, 6.3], [-466.0, 1246.0, 9.9]),
     // Close around it: other trailers stand in the same yard.
     (KEYS_TRAILER, [-2687.5, -6055.2, 2.2], [-2674.8, -6048.4, 5.7]),
     (KEY_LENTO_HOUSE, [-2358.0, -5575.0, 2.7], [-2340.5, -5558.5, 6.0]),
     (KEY_LENTO_BEACH, [-2331.0, -5535.0, 4.9], [-2312.0, -5516.5, 8.5]),
+    // The acid lab: the Moonstone Boutique and the room behind it. (Wide: its corners are still to be measured, by the
+    // survey this writes to the log.)
+    (ACID_LAB, [-2958.0, -6388.0, 2.0], [-2937.0, -6365.0, 7.0]),
 ];
+
+/// The keypad's door: any near the lab's bench. Where it hangs while it is
+/// locked, and whether he has entered the code since he came.
+static KEYPAD: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+static CODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const BENCH: [f32; 2] = [-2950.66, -6365.53];
+const KEYPAD_NEAR: f32 = 4.5;
+
+fn behind_the_keypad(at: [f32; 3]) -> bool {
+    (at[0] - BENCH[0]).hypot(at[1] - BENCH[1]) < KEYPAD_NEAR
+}
+
+/// The keypad's door, while it is locked.
+pub(crate) fn keypad() -> Option<[f32; 3]> {
+    *KEYPAD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Forgets it once he is away from the shop.
+pub(crate) fn keypad_far(pos: [f32; 3]) {
+    if (pos[0] - BENCH[0]).hypot(pos[1] - BENCH[1]) > 40.0 {
+        *KEYPAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        CODE.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn enter_code() {
+    CODE.store(true, std::sync::atomic::Ordering::Relaxed);
+    tracing::info!("shop doors: the acid lab's code entered");
+}
+
+fn hangs_at(image: usize, handle: u32) -> Option<(u64, [f32; 3])> {
+    panel(&pool_from(OBJECT_POOL.0, read_u64(image + OBJECT_POOL)? as usize)?, handle)
+}
+
+/// The acid lab's key (shopempire's; no home and no way of ours).
+pub(crate) const ACID_LAB: u32 = 0xe3e0_0080;
 
 pub(crate) fn whole_house(key: u32) -> bool {
     HOUSES.iter().any(|h| h.0 == key)
@@ -89,7 +164,7 @@ fn matches_panel(key: u32, model: u64, at: [f32; 3]) -> bool {
     match key {
         PENTHOUSE => SLIDERS.contains(&model) && (-26.0..=13.0).contains(&at[0]) && (-926.0..=-901.0).contains(&at[1]) && (182.5..=186.5).contains(&at[2]),
         BELVILLE | STAR_POINT => PANELS.iter().any(|&(k, m, p, _)| key == k && model == m && (0..3).all(|i| (at[i] - p[i]).abs() <= 0.20)),
-        BAYSIDE | KEYS_TRAILER | KEY_LENTO_HOUSE | KEY_LENTO_BEACH => house_at(at, 0.0, 0.0) == Some(key),
+        BAYSIDE | KEYS_TRAILER | KEY_LENTO_HOUSE | KEY_LENTO_BEACH | ACID_LAB => house_at(at, 0.0, 0.0) == Some(key),
         _ => false,
     }
 }
@@ -249,6 +324,8 @@ pub(crate) struct Access {
     found: usize,
     changed: Vec<Door>,
     refused: Vec<Door>,
+    /// The acid lab's that stay shut: how many of the other ways were tried.
+    ways: Vec<(Door, u8)>,
     seen: Vec<Door>,
     opening: Vec<Approach>,
     surveyed: bool,
@@ -300,12 +377,37 @@ impl Access {
         }
         self.changed.retain(|door| doors.contains(door));
         self.refused.retain(|door| doors.contains(door));
+        self.ways.retain(|w| doors.contains(&w.0));
         self.seen.retain(|door| doors.contains(door));
         self.opening.retain(|o| doors.contains(&o.door));
+        if key == ACID_LAB {
+            // (Written again below, while it is locked and he is here.)
+            *KEYPAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if restore {
+                CODE.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         for door in doors {
             let first = !self.seen.contains(&door);
             if first {
                 self.seen.push(door);
+            }
+            if key == ACID_LAB && let Some((model, at)) = hangs_at(image, door.handle) {
+                let inner = behind_the_keypad(at);
+                if first {
+                    tracing::info!("shop doors: {key:08x} id {:#018x} model {model:#018x} hangs at ({:.2} {:.2} {:.2}), the keypad's {inner}", door.id, at[0], at[1], at[2]);
+                }
+                if inner && !restore && !CODE.load(std::sync::atomic::Ordering::Relaxed) {
+                    if door.status().is_some_and(|s| s.flags & 1 != 0) {
+                        // (The lab has two: the one from the shop and one to the outside. The nearer.)
+                        let far = |p: [f32; 3]| (p[0] - pos[0]).hypot(p[1] - pos[1]);
+                        let mut k = KEYPAD.lock().unwrap_or_else(|e| e.into_inner());
+                        if k.is_none_or(|was| far(at) < far(was)) {
+                            *k = Some(at);
+                        }
+                    }
+                    continue;
+                }
             }
             let Some(status) = door.status() else {
                 if first {
@@ -364,6 +466,23 @@ impl Access {
             if request == 0 {
                 continue;
             }
+            // The first way did nothing: the two others, one at a time.
+            if !restore && key == ACID_LAB && self.refused.contains(&door) {
+                let tried = self.ways.iter().find(|w| w.0 == door).map_or(0, |w| w.1);
+                if flags & 1 == 0 || tried >= 2 {
+                    continue;
+                }
+                let way = image + if tried == 0 { SET_DOOR_LOCK_STATE } else { SET_DOOR_ACCESS_TYPE };
+                if way != 0 {
+                    // SAFETY: a live door of the registry, by its own id.
+                    unsafe { call(way, &[door.id, if tried == 0 { 0 } else { u64::from(ACCESS_OPEN) }]) };
+                }
+                self.ways.retain(|w| w.0 != door);
+                self.ways.push((door, tried + 1));
+                tracing::info!("shop doors: {key:08x} id {:#018x} way {} flags {flags:#x} -> {:#x?}", door.id, tried + 2, door.status().map(|s| s.flags));
+                self.next = now + 400;
+                return;
+            }
             if restore {
                 if !self.changed.contains(&door) || flags & 1 != 0 || status.broken() {
                     continue;
@@ -411,6 +530,16 @@ mod tests {
         // The floor below and the one above keep their locks.
         assert!(!matches_panel(BAYSIDE, 1, [-474.0, 1231.0, 3.4]) && !matches_panel(BAYSIDE, 1, [-474.0, 1231.0, 10.9]));
         assert_eq!(nearby([-440.0, 1231.9, 4.3]), None);
+    }
+
+    #[test]
+    fn the_acid_labs_doors_are_the_shops_and_nobody_elses() {
+        let front = [-2950.0, -6374.4, 3.63];
+        assert_eq!((nearby(front), whole_house(ACID_LAB)), (Some(ACID_LAB), true));
+        assert!(matches_panel(ACID_LAB, 1, front) && !matches_panel(KEYS_TRAILER, 1, front));
+        // Wonder Whale, across the way.
+        assert!(nearby([-2936.9, -6408.3, 4.4]).is_none());
+        assert!(behind_the_keypad([-2952.0, -6368.0, 2.1]) && !behind_the_keypad(front));
     }
 
     #[test]

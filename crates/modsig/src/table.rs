@@ -41,6 +41,7 @@ pub static ENTRIES: &[Entry] = &[
     Entry { name: "ITEM_DEFS", legacy: 0xabb75a0, group: "buckme_limit", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     Entry { name: "ITEM_DEFS_READY", legacy: 0xabb6920, group: "buckme_limit", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     // The Weather app (shopweather.rs). Optional; the list only read.
+    native("_HAS_TAG", 0x3ccf7c0, "entry", 0xd0d3fdb70a5fee95),
     native("GET_CURR_WEATHER_STATE", 0x3e889d0, "weather", 0xcbd0eb0df539864d),
     native("_TASK_KNOCKED_OUT_SET_DURATION", 0x44c6fb0, "guards", 0x1e908484004adf5c),
     native("TASK_KNOCKED_OUT", 0x44c7010, "guards", 0xf5b6a5d706fbd80f),
@@ -51,6 +52,20 @@ pub static ENTRIES: &[Entry] = &[
     native("CLEAR_WEATHER_TYPE_PERSIST", 0x3e83470, "weather", 0xece1b51627a201a3),
     Entry { name: "WEATHER_TYPES", legacy: 0xab45e80, group: "weather", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     // The Kingfishers' airboat after a run for Pete (shopgrouper.rs). Optional.
+    // Whether a buyer of Silk Alley would stand on a road (shopalley.rs). Optional.
+    native("IS_POINT_ON_ROAD", 0x445ff20, "alley", 0x03ac94f6eda40b54),
+    // The guards' shooting (shopguards.rs). Optional.
+    native("SET_PED_SHOOT_RATE", 0x3cd84d0, "guard_fire", 0x66f8ad239eb25fdd),
+    native("SET_PED_COMBAT_RANGE", 0x3cd7d40, "guard_fire", 0x4dc1b684c39f98b8),
+    native("SET_PED_COMBAT_MOVEMENT", 0x3cd7cc0, "guard_fire", 0x65042fa8b2635eff),
+    native("IS_PED_SHOOTING", 0x4bd1930, "guard_fire", 0x32f80e5ecb9e97d7),
+    native("TASK_DRIVE_BY", 0x4bf9e30, "guard_fire", 0xd88c5e8ed0750f17),
+    // The hand-over there. Optional.
+    // (Its place in that build was never written down: the number is only a key.)
+    native("_IS_PED_INCAPACITATED", 0x4bd0032, "alley", 0x2bfdd4d201674f42),
+    native("REQUEST_ANIM_DICT", 0x4469de0, "alley", 0xcde06b4b579d5d52),
+    native("HAS_ANIM_DICT_LOADED", 0x4469400, "alley", 0xff64bf35d8009017),
+    native("PLAY_ENTITY_SCRIPTED_ANIM", 0x44c15b0, "alley", 0xb818030e885e113a),
     native("TASK_BOAT_MISSION", 0x44c44d0, "patrol", 0xed8319c0ea379fec),
     // SET_MISSION_FLAG's byte (hooks.rs `on_mission_flag`), only read.
     Entry { name: "ON_MISSION", legacy: 0x9e40e38, group: "mission_flag", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
@@ -138,6 +153,10 @@ pub static ENTRIES: &[Entry] = &[
     native("_REQUEST_DOOR_FLAGS", 0x3cd5ff0, "home_doors", 0x395269f19e3f424e),
     native("_REVOKE_SCREEN_FADE_OUT", 0x3cd6350, "home", 0x4ceedcc24aa10604),
     native("_SET_DOOR_OPEN_RATIO", 0x3cd6e50, "home_doors", 0xd86113579ec79365),
+    native("_SET_DOOR_LOCK_STATE", 0x3cd6e00, "home_doors", 0x1de879fd25af2169),
+    native("_SET_DOOR_ACCESS_TYPE", 0x3cd6cb0, "home_doors", 0x0d3f1adc72dbf7cb),
+    native("_IS_UNAVAILABLE_CONTENT_LOCATION", 0x3cd4b80, "home_doors", 0x29517eb3d1233d86),
+    native("_SET_UNAVAILABLE_CONTENT_LOCATION", 0x3cd8aa0, "home_doors", 0x4fe6bb85fea33ed6),
     native("END_LAW_RESPONSE", 0x3e824f0, "bribes", 0x9016459c981ff906),
     native("CLEAR_RECORD", 0x3e82fa0, "bribes", 0xde5e897c76041647),
     native("DISCARD_CRIMES", 0x3e83c20, "bribes", 0x26c0fed09e467c98),
@@ -379,6 +398,7 @@ pub static ENTRIES: &[Entry] = &[
     native("TASK_TURN_PED_TO_FACE_COORD", 0x44c8780, "rooms", 0xf53c7a8ee2256cf5),
     native("TASK_USE_NEAREST_SCENARIO_TO_COORD", 0x44c8ad0, "rooms", 0x9991d4f1cdd40215),
     native("TASK_USE_SCENARIO_POINT", 0x44c8b70, "probe", 0xb4957de3332519cd),
+    native("TASK_VEHICLE_DRIVE_TO_COORD", 0x44c9120, "guards", 0x9a6288581d5d55d0),
     native("TASK_WANDER_STANDARD", 0x44ca780, "guards", 0xd8b095e444631f88),
     native("_UNLOCK_IS_LOOTABLE", 0x44cb750, "shop", 0xf99faf219940e681),
     native("_UNLOCK_IS_NEW", 0x44cb7b0, "shop", 0x855b62159bbe9945),

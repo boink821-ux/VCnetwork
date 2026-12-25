@@ -1,4 +1,4 @@
-//! The boats of Dock Tease, for its page (dockpage.rs). The script side
+//! His boats, for the Garage app (garagepage.rs). The script side
 //! (shopdock.rs) keeps them, takes the fee and puts them in the water.
 
 use std::sync::atomic::{AtomicBool, Ordering};

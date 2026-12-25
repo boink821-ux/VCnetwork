@@ -11,6 +11,8 @@ pub(super) struct Browser {
     /// The one looked at, and whether the cursor is on Sell.
     pick: Option<u64>,
     sell: bool,
+    /// Opened for that one only (the Garage app): no list behind it.
+    only: bool,
 }
 
 pub(super) fn open(a: &mut App) {
@@ -18,9 +20,20 @@ pub(super) fn open(a: &mut App) {
     selllist::watch(true);
 }
 
+/// The page of one, from the Garage app.
+pub(super) fn open_one(a: &mut App, id: u64) {
+    a.sell = Browser { open: true, pick: Some(id), only: true, ..Browser::default() };
+}
+
 impl Browser {
-    /// What the press does; a car to sell and its price.
     fn input(&mut self, view: &View, act: u32) -> Option<(u64, u32)> {
+        let sold = self.press(view, act);
+        self.open &= !(self.only && self.pick.is_none());
+        sold
+    }
+
+    /// What the press does; a car to sell and its price.
+    fn press(&mut self, view: &View, act: u32) -> Option<(u64, u32)> {
         if let Some(id) = self.pick {
             let Some(car) = view.cars.iter().find(|c| c.id == id) else {
                 self.pick = None;
@@ -63,7 +76,7 @@ pub(super) fn act(a: &mut App, act: u32) -> bool {
         tracing::info!("phone shop: asked to sell {id:#x} for {price}");
     }
     if !a.sell.open {
-        selllist::watch(false);
+        selllist::watch(a.garage.open);
     }
     true
 }
@@ -98,7 +111,7 @@ pub(super) fn page(a: &mut App, cash: Option<String>, notice: Option<String>, no
         }
         return Page {
             title: car.name.clone(),
-            back_to: Some(tr("Your vehicles")),
+            back_to: Some(tr(if b.only { "Garage" } else { "Your vehicles" })),
             picture: photo(car),
             chosen: Some(first + usize::from(b.sell && car.why.is_none())),
             rows,
@@ -140,12 +153,12 @@ mod tests {
     use super::*;
 
     fn car(id: u64, why: Option<&str>) -> Car {
-        Car { id, spec: 1, name: "Sultan".into(), garage: "7th Avenue Garage".into(), bay: 1, price: 16_500, ours: true, cargo: false, why: why.map(Into::into) }
+        Car { id, spec: 1, group: String::new(), name: "Sultan".into(), garage: "7th Avenue Garage".into(), bay: 1, price: 16_500, ours: true, cargo: false, why: why.map(Into::into) }
     }
 
     #[test]
     fn a_sale_takes_a_choice_a_move_and_a_press() {
-        let view = View { ready: true, cars: vec![car(7, None), car(8, Some("The trunk is not empty."))] };
+        let view = View { ready: true, cars: vec![car(7, None), car(8, Some("The trunk is not empty."))], ..View::default() };
         let mut b = Browser { open: true, ..Browser::default() };
         // A twice keeps it.
         assert_eq!(b.input(&view, CONFIRM), None);
@@ -163,8 +176,12 @@ mod tests {
         b.at = 0;
         b.input(&view, CONFIRM);
         b.input(&view, DOWN);
-        assert_eq!((b.input(&View { ready: true, cars: vec![] }, CONFIRM), b.pick, b.open), (None, None, true));
+        assert_eq!((b.input(&View { ready: true, ..View::default() }, CONFIRM), b.pick, b.open), (None, None, true));
         b.input(&View::default(), BACK);
         assert!(!b.open);
+        // From the Garage app there is no list behind it.
+        let mut b = Browser { open: true, pick: Some(7), only: true, ..Browser::default() };
+        assert!(b.input(&view, DOWN).is_none() && b.open);
+        assert_eq!((b.input(&view, CONFIRM), b.open), (Some((7, 16_500)), false));
     }
 }

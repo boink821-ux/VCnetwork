@@ -25,6 +25,10 @@ mod shopbag;
 mod shopfence;
 #[path = "../../larp/src/shopclock.rs"]
 mod shopclock;
+#[path = "../../larp/src/shopbrian.rs"]
+mod shopbrian;
+#[path = "../../larp/src/shopcontacts.rs"]
+mod shopcontacts;
 #[path = "../../larp/src/shopconfig.rs"]
 mod shopconfig;
 #[path = "../../larp/src/shopempire.rs"]
@@ -76,8 +80,6 @@ mod shopshillow;
 mod shopbank;
 #[path = "../../larp/src/shoplease.rs"]
 mod shoplease;
-#[path = "../../larp/src/shopradio.rs"]
-mod shopradio;
 #[path = "../../larp/src/shopweather.rs"]
 mod shopweather;
 #[path = "../../larp/src/shoprested.rs"]

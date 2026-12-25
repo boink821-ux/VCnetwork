@@ -111,10 +111,11 @@ pub(super) fn paint(c: &mut Canvas, v: &Chat) {
 
 fn list(c: &mut Canvas, v: &Chat) {
     c.block(0., 0., 320., 640., 0., NIGHT);
-    c.print(18., 30., 200., 21., 700, WHITE, &larp_i18n::tr("Messages"), 0);
+    // (The title's room goes to the portrait's with eight.)
+    c.print(18., if v.rows.len() > 6 { 14. } else { 30. }, 200., 21., 700, WHITE, &larp_i18n::tr("Messages"), 0);
     if let Some(row) = v.rows.get(v.chosen) {
         // (Smaller with more than five, to leave them room.)
-        let (top, side, name) = if v.rows.len() > 5 { (62., 92., 160.) } else { (78., 128., 224.) };
+        let (top, side, name) = if v.rows.len() > 7 { (40., 66., 108.) } else if v.rows.len() > 6 { (54., 74., 132.) } else if v.rows.len() > 5 { (62., 92., 160.) } else { (78., 128., 224.) };
         c.block(156. - side / 2., top, side + 8., side + 8., side / 2. + 4., PINK);
         c.portrait(row, 160. - side / 2., top + 4., side);
         c.print(160., name + if v.rows.len() > 5 { 8. } else { 0. }, 280., 21., 700, WHITE, &row.name, 1);
@@ -122,7 +123,7 @@ fn list(c: &mut Canvas, v: &Chat) {
     }
     for (i, row) in v.rows.iter().enumerate() {
         // (Closer together from the fourth contact on.)
-        let (y, up) = if v.rows.len() > 5 { (218. + i as f32 * 62., 6.) } else if v.rows.len() > 3 { (284. + i as f32 * 62., 6.) } else { (290. + i as f32 * 78., 0.) };
+        let (y, up) = if v.rows.len() > 7 { (162. + i as f32 * 54., 9.5) } else if v.rows.len() > 6 { (186. + i as f32 * 58., 7.5) } else if v.rows.len() > 5 { (218. + i as f32 * 62., 6.) } else if v.rows.len() > 3 { (284. + i as f32 * 62., 6.) } else { (290. + i as f32 * 78., 0.) };
         if i == v.chosen {
             c.block(12., y, 296., 72. - 2. * up, 15., PINK);
             c.block(14.4, y + 2.4, 291.2, 67.2 - 2. * up, 13., PANEL);
@@ -142,7 +143,9 @@ fn list(c: &mut Canvas, v: &Chat) {
 fn thread(c: &mut Canvas, v: &Chat) {
     c.block(0., 0., 320., 640., 0., PAPER);
     let n = v.replies.len() as f32;
-    let foot = if v.replies.is_empty() { 530. } else { 590. - n * 40. - 26. };
+    // (Closer together where there are many.)
+    let (step, tall) = if v.replies.len() > 5 { (32., 28.) } else { (40., 35.) };
+    let foot = if v.replies.is_empty() { 530. } else { 590. - n * step - 26. };
     // The newest at the bottom, as many as fit whole.
     let wide = c.px(WIDE);
     let mut y = foot - 10.;
@@ -203,14 +206,14 @@ fn thread(c: &mut Canvas, v: &Chat) {
     }
     c.print(18., foot + 7., 100., 11., 700, GREY, &larp_i18n::tr("Reply"), 0);
     for (i, r) in v.replies.iter().enumerate() {
-        let y = foot + 26. + i as f32 * 40.;
+        let y = foot + 26. + i as f32 * step;
         if i == v.reply {
-            c.block(12., y, 296., 35., 11., BLUE);
-            c.block(14.2, y + 2.2, 291.6, 30.6, 9., 0xe3f0ff);
+            c.block(12., y, 296., tall, 11., BLUE);
+            c.block(14.2, y + 2.2, 291.6, tall - 4.4, 9., 0xe3f0ff);
         } else {
-            c.block(12., y, 296., 35., 11., 0xf1f2f5);
+            c.block(12., y, 296., tall, 11., 0xf1f2f5);
         }
-        c.print(26., y + 9., 268., 14., 600, INK, r, 0);
+        c.print(26., y + tall / 2. - 8.5, 268., 14., 600, INK, r, 0);
     }
     c.print(18., 603., 140., 12.5, 600, GREY, &v.hints[0], 0);
     c.print(302., 603., 130., 12.5, 600, GREY, &v.hints[1], 2);

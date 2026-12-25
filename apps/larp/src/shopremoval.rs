@@ -159,7 +159,7 @@ unsafe fn note_others(image: usize, inv: u32, root: Guid, listed: &[Found]) {
         if looked > 3000 { break; }
         // SAFETY: by contract; reads only.
         for c in unsafe { children(image, inv, guid) } {
-            if crate::shopvalet::vehicle_model(c.id).is_some() {
+            if crate::shopvalet::vehicle_model(c.id).is_some() || crate::shopvalet::other_name(c.id).is_some() {
                 if listed.iter().any(|f| f.guid == c.guid) || seen.contains(&c.guid) || seen.len() > 80 { continue; }
                 seen.push(c.guid);
                 // SAFETY: as above.
@@ -195,12 +195,27 @@ pub(crate) struct Found {
     pub(crate) car: Result<Candidate, &'static str>,
 }
 
+pub(crate) const NOT_YET: &str = "Wait for your save to load.";
+pub(crate) const IMPOUNDED: &str = "The police have it. Get it back at the impound.";
+
+/// The police impounds, by the game's own names; one it has no name for here
+/// is an impound all the same (`scan` goes by what holds the vehicle).
+pub(crate) fn impound(property: u32) -> Option<&'static str> {
+    const ALL: [(u32, &str); 7] = [
+        (joaat(b"property_impound_key_lento"), "Key Lento Police Impound"), (joaat(b"property_impound_vice_dale"), "Vice-Dale Police Impound"),
+        (joaat(b"property_impound_vice_beach"), "Vice Beach Police Impound"), (joaat(b"property_impound_vice_city"), "Vice City Police Impound"),
+        (joaat(b"property_impound_hamlet"), "Hamlet Police Impound"), (joaat(b"property_impound_capri"), "Capri Police Impound"),
+        (joaat(b"property_impound_leonard"), "Leonard County Sheriff Impound"),
+    ];
+    ALL.iter().find(|p| p.0 == property).map(|p| p.1)
+}
+
 /// Read on demand. A zero spec selects every catalogue vehicle.
 ///
 /// # Safety
 /// Call on the shop's script thread with its image and original PLAYER_PED_ID.
 pub(crate) unsafe fn scan(image: usize, original: usize, spec: u32) -> Result<Vec<Found>, String> {
-    let Some(s) = (unsafe { session(image, original) }) else { return Err("Wait for your save to load.".into()) };
+    let Some(s) = (unsafe { session(image, original) }) else { return Err(NOT_YET.into()) };
     if [super::GET_ITEM, super::ITEM_CHILD, super::FULL_DATA, registration::IS_PERSONAL, super::REMOVE_REQUEST]
         .iter().any(|&address| image + address == 0) {
         return Err("Vehicle removal is unavailable on this build.".into());
@@ -219,6 +234,16 @@ pub(crate) unsafe fn scan(image: usize, original: usize, spec: u32) -> Result<Ve
                     if holder.parent != property.guid || holder.slot != joaat(b"slotid_garage_container") { continue; }
                     for garage in children(image, inv, holder.guid) {
                         if garage.parent != holder.guid { continue; }
+                        // The police have what he lost on the run (a Rhino, the
+                        // owner's log, 2026-12-25): listed, neither called nor sold.
+                        if holder.id == joaat(b"garage_container_impound") {
+                            for item in children(image, inv, garage.guid) {
+                                let his = crate::shopvalet::vehicle_model(item.id).is_some() || crate::shopvalet::other_name(item.id).is_some();
+                                if item.parent != garage.guid || (spec != 0 && item.id != spec) || !his { continue; }
+                                rows.push(Found { spec: item.id, property: property.id, bay: 0, guid: item.guid, ours: false, cargo: false, car: Err(IMPOUNDED) });
+                            }
+                            continue;
+                        }
                         let Some(n) = player_bays(holder.slot, &garage) else { continue };
                         for item in children(image, inv, garage.guid) {
                             if item.parent != garage.guid || (spec != 0 && item.id != spec) { continue; }
@@ -242,8 +267,16 @@ pub(crate) unsafe fn scan(image: usize, original: usize, spec: u32) -> Result<Ve
             .map(|own| children(image, inv, own.parent).into_iter().filter(|c| c.parent == own.parent).collect()).unwrap_or_default();
         for own in places {
             for item in children(image, inv, own.guid) {
-                if item.parent != own.guid || (spec != 0 && item.id != spec) || crate::shopvalet::vehicle_model(item.id).is_none() { continue; }
-                let car = eligible_personal(image, inv, item).map(|trunk| Candidate {
+                if item.parent != own.guid || (spec != 0 && item.id != spec) { continue; }
+                let deals = crate::shopvalet::vehicle_model(item.id).is_some();
+                // (The title keeps vehicles of the story in there that are not
+                // his: a Dominator Buggy, 2026-12-25. Its own count of what he
+                // owns, which Scooter Bros goes by, does not have those.)
+                if !deals && (crate::shopvalet::other_name(item.id).is_none() || !counted(image, inv, item.id)) {
+                    note_story(item.id);
+                    continue;
+                }
+                let car = if deals { eligible_personal(image, inv, item) } else { Err("VC Network does not deal in this model.") }.map(|trunk| Candidate {
                     session: s, spec: item.id, property: 0, bay: 0, guid: item.guid,
                     serial: registration::serial(item.guid[3]), garage: own.guid, holder: own.parent, trunk,
                 });
@@ -257,6 +290,26 @@ pub(crate) unsafe fn scan(image: usize, original: usize, spec: u32) -> Result<Ve
     sorted(rows.iter().filter_map(|f| f.car.ok()).collect())?;
     rows.sort_by_key(|f| (f.property, f.bay, f.guid));
     Ok(rows)
+}
+
+/// Whether the game counts one among what he owns.
+///
+/// # Safety
+/// As `scan`.
+unsafe fn counted(image: usize, inv: u32, id: u32) -> bool {
+    // SAFETY: by contract; reads only.
+    unsafe { call(image + super::COUNT_WITH_ITEMID, &[u64::from(inv), u64::from(id), 0])[0] as i64 > 0 }
+}
+
+/// A vehicle in his storage that is not his: its name in the log, once.
+fn note_story(id: u32) {
+    static SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    let Some(name) = crate::shopvalet::other_name(id) else { return };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.contains(&id) {
+        seen.push(id);
+        tracing::info!("garage: {name} ({id:08x}) is in his storage, but the game does not count it as his: not listed");
+    }
 }
 
 /// The things in the vehicle's trunk and other containers.

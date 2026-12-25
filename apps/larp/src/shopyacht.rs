@@ -98,7 +98,7 @@ pub(crate) const YACHTS: [Yacht; 2] = [
         key: 0xd7be_a08e,
         name: "Yakuruna yacht",
         price: crate::shopconfig::K::YACHT_YAKURUNA,
-        about: "A motor yacht, 28 m long, with decks you can walk on. Call it from Dock Tease: it is put in the water nearest to you. Once it is yours, a crew and deck furniture can be bought from this page.",
+        about: "A motor yacht, 28 m long, with decks you can walk on. Call it from the Garage app: it is put in the water nearest to you. Once it is yours, a crew and deck furniture can be bought from this page.",
         // The designer's posts (design\yacht-decks.txt, on run 653's deck maps):
         // the foredeck, the cockpit's aft end, the aft deck's port side.
         spots: [[11.6, 0.0, 2.97, 180.0], [-7.5, 0.0, 3.12, 0.0], [-7.8, -1.75, 3.12, 270.0]],
@@ -109,7 +109,7 @@ pub(crate) const YACHTS: [Yacht; 2] = [
         key: 0x20be_ddd0,
         name: "Dibnah yacht",
         price: crate::shopconfig::K::YACHT_DIBNAH,
-        about: "A motor yacht, 26 m long, with a flybridge and decks you can walk on. Call it from Dock Tease: it is put in the water nearest to you. Once it is yours, a crew and deck furniture can be bought from this page.",
+        about: "A motor yacht, 26 m long, with a flybridge and decks you can walk on. Call it from the Garage app: it is put in the water nearest to you. Once it is yours, a crew and deck furniture can be bought from this page.",
         // The designer's posts: the foredeck, the after deck, the swim platform.
         spots: [[10.25, 0.0, 2.77, 180.0], [-7.4, 1.25, 2.42, 180.0], [-11.75, 0.0, 1.52, 180.0]],
         board: [-6.4, -0.5, 2.5],

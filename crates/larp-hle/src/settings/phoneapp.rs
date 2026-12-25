@@ -18,6 +18,8 @@
 mod lotpage;
 #[path = "sellpage.rs"]
 mod sellpage;
+#[path = "garagepage.rs"]
+mod garagepage;
 #[path = "shillowpage.rs"]
 mod shillowpage;
 #[path = "bankpage.rs"]
@@ -26,14 +28,16 @@ mod bankpage;
 mod empirepage;
 #[path = "weatherpage.rs"]
 mod weatherpage;
-#[path = "dockpage.rs"]
-mod dockpage;
 #[path = "crewpage.rs"]
 mod crewpage;
 #[path = "waitpage.rs"]
 mod waitpage;
-#[path = "radiopage.rs"]
-mod radiopage;
+#[path = "quitpage.rs"]
+mod quitpage;
+#[path = "alleypage.rs"]
+mod alleypage;
+#[path = "helppage.rs"]
+mod helppage;
 
 use std::time::{Duration, Instant};
 
@@ -56,7 +60,7 @@ const NOTICE_FOR: Duration = Duration::from_secs(7);
 
 /// The home page's tabs and the groups each holds, in the owner's order
 /// (2026-12-12: "vics, houses, business, drugs, then a tab for my new idea
-/// bribes"; the bodyguards fit none of them, a sixth tab). A group in none of
+/// bribes"). A group in none of
 /// them goes on the first. The home page lists them all, one tab's groups
 /// after another's; LB/RB or left/right go to the next tab's first.
 /// The businesses he owns, a list of their own (made in [`groups`]).
@@ -64,13 +68,12 @@ const MINE: &str = "My Business";
 /// Who takes care of the bribes: the name the group "Bribes" shows.
 const LAWYER: &str = "Grifter & Grifts";
 
-const TABS: [(&str, &[&str]); 6] = [
-    ("Vehicles", &["Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Other", "My Vehicles"]),
+const TABS: [(&str, &[&str]); 5] = [
+    ("Vehicles", &["Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Surplus State Vehicle Auctions", "Boats", "Helicopters", "Planes", "Other", "My Vehicles"]),
     ("Homes", &["Garages", "Homes"]),
     ("Businesses", &[MINE, "Businesses"]),
     ("Drugs", &["Empire", "Buyers"]),
     ("Bribes", &["Bribes"]),
-    ("Guards", &["Bodyguards"]),
 ];
 
 /// The tab that holds group `name`.
@@ -86,31 +89,32 @@ fn on_home_page(groups: &[Group]) -> Vec<usize> {
 }
 
 /// The apps of the network: icon, name, what it is for, the groups in it.
-const NET: [(AppIcon, &str, &str, &[&str]); 13] = [
+const NET: [(AppIcon, &str, &str, &[&str]); 11] = [
     (AppIcon::Shillow, "Shillow", "Buy property, rent it, sell it", &[]),
-    (AppIcon::Market, "Market", "Buy and sell vehicles", &["My Vehicles", "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Other"]),
-    (AppIcon::Dock, "Dock Tease", "Your boats, put in the nearest water", &[]),
-    (AppIcon::Homes, "Homes", "Homes and garages you can use", &["Homes", "Garages"]),
-    (AppIcon::Mine, "My Business", "The businesses you own and their takings", &[MINE]),
-    (AppIcon::Business, "ZitBuySell", "Buy a business that pays you daily", &["Businesses"]),
-    (AppIcon::Underworld, "Underworld", "Drug businesses, their buyer and a crooked law firm", &["Empire", "Buyers", "Bribes"]),
-    (AppIcon::Crew, "Crew", "Text your friends, hire Merryweather", &["Bodyguards"]),
-    (AppIcon::Weather, "Weather", "Pick the weather you want", &[]),
+    (AppIcon::Market, "Market", "Buy and sell vehicles", &["My Vehicles", "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Surplus State Vehicle Auctions", "Boats", "Helicopters", "Planes", "Other"]),
+    (AppIcon::Garage, "Garage", "Every vehicle you own. Call one, or sell it", &[]),
+    (AppIcon::Homes, "Homes & Storage", "Homes and garages you can use", &["Homes", "Garages"]),
+    (AppIcon::Business, "ZitBuySell", "Your businesses, and more to buy", &[MINE, "Businesses"]),
+    (AppIcon::Underworld, "Underworld", "Drug businesses, Silk Alley and a crooked law firm", &["Empire", "Buyers", "Bribes"]),
+    (AppIcon::Messages, "Messages", "Text your people", &[]),
+    (AppIcon::Weather, "Weather & Time", "Pick the weather, or let time pass", &[]),
     (AppIcon::Bank, "Bank", "Bank of Hialeah: your earnings", &[]),
-    (AppIcon::Radio, "Radio", "The game's stations, on foot", &[]),
-    (AppIcon::Wait, "Wait", "Let time pass, no rest and no save", &[]),
+    (AppIcon::Help, "Help", "How everything here works", &[]),
     (AppIcon::Casino, "Casino", "Slots, roulette, cards and horses", &[]),
 ];
 const SHILLOW: usize = 0;
 const MARKET: usize = 1;
-const DOCK: usize = 2;
-const CREW: usize = 7;
-const WEATHER: usize = 8;
-const BANK: usize = 9;
-const RADIO: usize = 10;
-const WAIT: usize = 11;
+const GARAGE: usize = 2;
+const BUSINESS: usize = 4;
+/// (Silk Alley is a row in it; Wait a tile on the weather's page: the
+/// owner's word, 2026-12-24, 15 apps were too many.)
+const UNDERWORLD: usize = 5;
+const CREW: usize = 6;
+const WEATHER: usize = 7;
+const BANK: usize = 8;
+const HELP: usize = 9;
 /// (The last: it may not be there.)
-const CASINO: usize = 12;
+const CASINO: usize = 10;
 
 /// The app of group `name`; one that no app names is in the market.
 fn net_of(name: &str) -> usize {
@@ -125,8 +129,26 @@ fn net_apps() -> usize {
 /// The groups of one app, in the tabs' order; selling comes first.
 fn net_groups(groups: &[Group], net: usize) -> Vec<usize> {
     let mut all: Vec<usize> = on_home_page(groups).into_iter().filter(|&i| net_of(&groups[i].name) == net).collect();
-    all.sort_by_key(|&i| groups[i].name != "My Vehicles");
+    // (The market as it is written above, selling first.)
+    let at = |i: usize| if net == MARKET || net == BUSINESS { NET[net].3.iter().position(|n| *n == groups[i].name).unwrap_or(99) } else { 0 };
+    all.sort_by_key(|&i| at(i));
     all
+}
+
+/// Whether an app's first page has a row after its groups: the market's full
+/// list, Silk Alley.
+fn has_more(net: usize) -> bool {
+    net == MARKET || net == UNDERWORLD
+}
+
+/// Whether an app opens on its one group: it has no first page.
+fn straight(groups: &[Group], net: usize) -> bool {
+    !has_more(net) && net_groups(groups, net).len() < 2
+}
+
+/// Who waits for an answer on Silk Alley.
+fn alley_waits() -> u32 {
+    shop::alleylist::view().orders.iter().filter(|o| !o.going).count() as u32
 }
 
 /// The cursor on the network's grid of `n` after a move.
@@ -143,6 +165,18 @@ fn on_grid(at: usize, n: usize, act: u32) -> usize {
     } else {
         at
     }
+}
+
+/// The apps and the bar under them: DOWN from the last row is on it, UP is
+/// back on the same app.
+fn on_hub(at: usize, bar: bool, n: usize, act: u32) -> (usize, bool) {
+    if bar {
+        return (at, act & UP == 0);
+    }
+    if act & DOWN != 0 && at / ACROSS == (n - 1) / ACROSS {
+        return (at, true);
+    }
+    (on_grid(at, n, act), false)
 }
 
 /// The first row of the tab after (or before) the one row `at` is on; the
@@ -192,15 +226,19 @@ enum Level {
 struct App {
     lot: lotpage::Browser,
     sell: sellpage::Browser,
+    garage: garagepage::Browser,
     shillow: shillowpage::Browser,
     weather: weatherpage::Browser,
-    dock: dockpage::Browser,
     crew: crewpage::Browser,
-    radio: radiopage::Browser,
+    help: helppage::Browser,
+    alley: alleypage::Browser,
     wait: waitpage::Browser,
+    quit: quitpage::Browser,
     bank: bankpage::Browser,
     /// The cursor on the network's apps, and the one open (NET).
     hub_at: usize,
+    /// It is on the Save and quit bar under them.
+    hub_quit: bool,
     net: usize,
     /// Another mod's app is the one open (guest.rs).
     guest: bool,
@@ -314,7 +352,7 @@ fn groups(sort: Sort) -> Vec<Group> {
     for g in &mut groups {
         // The empire and the bodyguards keep their own order (the summary
         // first, the bodyguards' tiers by price).
-        if g.name == "Empire" || g.name == "Bodyguards" {
+        if g.name == "Empire" {
             continue;
         }
         if sort == Sort::Afford && g.name != MINE {
@@ -409,9 +447,6 @@ fn group_word(name: &str) -> String {
     if name == "Bribes" {
         return LAWYER.into();
     }
-    if name == "Bodyguards" {
-        return tr("Merryweather");
-    }
     tr(if name == "Businesses" { "Businesses for sale" } else { name })
 }
 
@@ -505,17 +540,16 @@ fn append_page_actions(v: &mut Vec<Action>, page: shop::Live) {
 /// A short description below the tab's groups.
 fn tab_line(tab: &str) -> Option<&'static str> {
     match tab {
-        "Homes" => Some("Find the airfield under Garages. Hold Y at the door of a home you own to go in."),
+        "Homes" => Some("Hold Y at the door of a home you own to go in."),
         "Businesses" => Some("Own a business to unlock drug operations. Takings go straight into your bank every game day. You can also buy VC Network itself."),
         "Drugs" => Some("Operations make stock as game time passes. Load it at the door and sell it to a buyer."),
         "Bribes" => Some("Grifter & Grifts Law Firm. They know the law, and which cops don't care for it. Paid by the job. The price goes up with every star."),
-        "Guards" => Some("Merryweather Security Consulting. One contract at a time: a deposit, then a daily rate."),
         _ => None,
     }
 }
 
 /// The groups whose listings have photos (a page without one says so).
-const PHOTO_GROUPS: [&str; 11] = [MINE, "Buyers", "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Garages", "Homes", "Businesses"];
+const PHOTO_GROUPS: [&str; 12] = ["Surplus State Vehicle Auctions", MINE, "Buyers", "Cars", "Motorcycles & bicycles", "Trucks, vans & service", "Boats", "Helicopters", "Planes", "Garages", "Homes", "Businesses"];
 
 /// The buttons, at the foot of each page.
 const FOOT_HOME: &str = "A  Open     LB RB  Skip     B  Back";
@@ -614,13 +648,16 @@ fn start_app(guest: bool) {
         a.acquisition = None;
         a.lot = Default::default();
         a.sell = Default::default();
+        a.garage = Default::default();
         a.shillow = Default::default();
         a.weather = Default::default();
-        a.dock = Default::default();
         a.crew = Default::default();
-        a.radio = Default::default();
+        a.help = Default::default();
+        a.alley = Default::default();
         a.wait = Default::default();
-        shop::radio::watch(false);
+        a.quit = Default::default();
+        a.hub_quit = false;
+        shop::quit::watch(false);
         shop::chat::show(None);
         shop::docklist::watch(false);
         a.bank = Default::default();
@@ -1167,11 +1204,14 @@ mod navigation_tests {
         for name in TABS.iter().flat_map(|t| t.1) {
             assert_eq!(NET.iter().filter(|n| n.3.contains(name)).count(), 1, "{name}");
         }
-        assert_eq!((NET[SHILLOW].1, NET[MARKET].1, NET[DOCK].1, NET[CREW].1, NET[WEATHER].1, NET[BANK].1, NET[RADIO].1, NET[WAIT].1, NET[CASINO].1), ("Shillow", "Market", "Dock Tease", "Crew", "Weather", "Bank", "Radio", "Wait", "Casino"));
-        // His own businesses and the ones for sale are two apps.
-        assert_eq!([NET[net_of(MINE)].1, NET[net_of("Businesses")].1], ["My Business", "ZitBuySell"]);
+        assert_eq!((NET[SHILLOW].1, NET[MARKET].1, NET[GARAGE].1, NET[CREW].1, NET[WEATHER].1, NET[BANK].1, NET[BUSINESS].1, NET[UNDERWORLD].1, NET[HELP].1, NET[CASINO].1), ("Shillow", "Market", "Garage", "Messages", "Weather & Time", "Bank", "ZitBuySell", "Underworld", "Help", "Casino"));
+        // His own businesses come before the ones for sale.
+        assert_eq!([net_of(MINE), net_of("Businesses")], [BUSINESS, BUSINESS]);
         let groups: Vec<Group> = ["Cars", "Businesses", MINE].map(|n| Group { name: n.into(), items: vec![] }).into();
-        assert_eq!([net_groups(&groups, net_of(MINE)), net_groups(&groups, net_of("Businesses"))], [[2], [1]]);
+        assert_eq!(net_groups(&groups, BUSINESS), [2, 1]);
+        assert!(!straight(&groups, BUSINESS) && !straight(&groups, MARKET));
+        // Silk Alley is there before he owns anything.
+        assert!(!straight(&[], UNDERWORLD) && straight(&[], BUSINESS));
         let mut all = vec![(1, "A".to_owned()), (2, "B".into()), (3, "C".into())];
         assert_eq!(mine(&mut all, |k| k == 2), [(2, "B".to_owned())]);
         assert_eq!(all.iter().map(|i| i.0).collect::<Vec<_>>(), [1, 3]);
@@ -1189,10 +1229,10 @@ mod navigation_tests {
     #[test]
     fn the_home_page_has_every_group_once_and_skips_by_tab() {
         let group = |n: &str| Group { name: n.into(), items: vec![] };
-        let groups: Vec<Group> = ["Homes", "Cars", "Bodyguards", "Boats", "Businesses", "Garages"].map(group).into();
+        let groups: Vec<Group> = ["Homes", "Cars", "Bribes", "Boats", "Businesses", "Garages"].map(group).into();
         let shown = on_home_page(&groups);
         let names: Vec<&str> = shown.iter().map(|&i| groups[i].name.as_str()).collect();
-        assert_eq!(names, ["Cars", "Boats", "Homes", "Garages", "Businesses", "Bodyguards"]);
+        assert_eq!(names, ["Cars", "Boats", "Homes", "Garages", "Businesses", "Bribes"]);
         let go = |at, back| next_tab(&groups, &shown, at, back);
         assert_eq!([go(0, false), go(1, false), go(2, false), go(4, false), go(5, false)], [2, 2, 4, 5, 6]);
         assert_eq!([go(6, false), go(7, false)], [6, 7]);
@@ -1212,9 +1252,9 @@ mod navigation_tests {
     }
 
     #[test]
-    fn left_from_vehicles_reaches_the_guards() {
+    fn left_from_vehicles_reaches_the_bribes() {
         assert_eq!(TABS[0].0, "Vehicles");
-        assert_eq!(TABS[TABS.len() - 1].0, "Guards");
+        assert_eq!(TABS[TABS.len() - 1].0, "Bribes");
     }
 
     #[test]
@@ -1329,16 +1369,10 @@ fn act_on(act: u32) {
     let moves = UP | DOWN | LEFT | RIGHT | PREV_PAGE | NEXT_PAGE;
     with(|a| {
         // Ownership can change between reading the pad and building the list.
-        if !a.open || shop::vise_blocked() || lotpage::act(a, act) || sellpage::act(a, act) || shillowpage::act(a, act) || weatherpage::act(a, act) || dockpage::act(a, act) || bankpage::act(a, act) || radiopage::act(a, act) || waitpage::act(a, act) { return; }
+        if !a.open || shop::vise_blocked() || lotpage::act(a, act) || sellpage::act(a, act) || shillowpage::act(a, act) || waitpage::act(a, act) || weatherpage::act(a, act) || garagepage::act(a, act) || bankpage::act(a, act) || helppage::act(a, act) || alleypage::act(a, act) || quitpage::act(a, act) { return; }
         match crewpage::act(a, act) {
             crewpage::After::No => {}
             crewpage::After::Done => return,
-            crewpage::After::Guards => {
-                if let Some(&g) = net_groups(&groups, CREW).first() {
-                    (a.net, a.group, a.list_at, a.level) = (CREW, g, 1, Level::List);
-                }
-                return;
-            }
         }
         let at_text;
         match a.level {
@@ -1346,7 +1380,9 @@ fn act_on(act: u32) {
                 let n = net_apps();
                 a.hub_at = a.hub_at.min(n - 1);
                 if act & moves != 0 {
-                    a.hub_at = on_grid(a.hub_at, n, act);
+                    (a.hub_at, a.hub_quit) = on_hub(a.hub_at, a.hub_quit, n, act);
+                } else if act & CONFIRM != 0 && a.hub_quit {
+                    quitpage::open(a);
                 } else if act & BACK != 0 {
                     close_now = true;
                 } else if act & CONFIRM != 0 {
@@ -1355,36 +1391,37 @@ fn act_on(act: u32) {
                     match a.net {
                         SHILLOW => shillowpage::open(a),
                         WEATHER => weatherpage::open(a),
-                        DOCK => dockpage::open(a),
+                        GARAGE => garagepage::open(a),
                         CREW => crewpage::open(a),
-                        RADIO => radiopage::open(a),
-                        WAIT => waitpage::open(a),
+                        HELP => helppage::open(a),
                         BANK => bankpage::open(a),
                         CASINO => open_casino = true,
                         net => match net_groups(&groups, net)[..] {
-                            [] => {
+                            [] if !has_more(net) => {
                                 a.notice_refused = false;
                                 a.notice = Some((tr("Nothing here yet."), Instant::now()));
                             }
                             // One kind of thing: its list at once.
-                            [g] if groups[g].name == empirepage::GROUP && empirepage::first().is_some() => open_empire(a, g),
-                            [g] if net != MARKET => (a.group, a.list_at, a.level) = (g, 1, Level::List),
+                            [g] if !has_more(net) && groups[g].name == empirepage::GROUP && empirepage::first().is_some() => open_empire(a, g),
+                            [g] if !has_more(net) => (a.group, a.list_at, a.level) = (g, 1, Level::List),
                             _ => a.level = Level::Home,
                         },
                     }
                 }
-                at_text = NET[a.hub_at].1.to_owned();
+                at_text = if a.hub_quit { "Save and quit" } else { NET[a.hub_at].1 }.to_owned();
             }
             Level::Home => {
                 // The groups, then the old text list.
                 let shown = net_groups(&groups, a.net);
-                // (That one in the market only.)
-                let n = (shown.len() + usize::from(a.net == MARKET)).max(1);
+                // (That one in the market, Silk Alley in the Underworld.)
+                let n = (shown.len() + usize::from(has_more(a.net))).max(1);
                 a.home_at = a.home_at.min(n - 1);
                 if act & (UP | DOWN) != 0 {
                     a.home_at = moved(a.home_at, n, act & (UP | DOWN));
                 } else if act & (LEFT | RIGHT | PREV_PAGE | NEXT_PAGE) != 0 {
                     a.home_at = next_tab(&groups, &shown, a.home_at, act & (LEFT | PREV_PAGE) != 0);
+                } else if act & CONFIRM != 0 && a.net == UNDERWORLD && a.home_at == shown.len() {
+                    alleypage::open(a);
                 } else if act & CONFIRM != 0 && a.net == MARKET && a.home_at == shown.len() {
                     PANEL.store(true, std::sync::atomic::Ordering::Release);
                     close_now = true;
@@ -1404,6 +1441,7 @@ fn act_on(act: u32) {
                 }
                 at_text = match shown.get(a.home_at) {
                     Some(&g) => format!("{}: {}", TABS[tab_of(&groups[g].name)].0, groups[g].name),
+                    None if a.net == UNDERWORLD => "Silk Alley".to_owned(),
                     None => "Vehicles: text list".to_owned(),
                 };
             }
@@ -1428,7 +1466,7 @@ fn act_on(act: u32) {
                         a.level = Level::Item;
                     }
                 } else if act & BACK != 0 {
-                    a.level = if a.net != MARKET && net_groups(&groups, a.net).len() < 2 { Level::Hub } else { Level::Home };
+                    a.level = if straight(&groups, a.net) { Level::Hub } else { Level::Home };
                     if a.net == CREW {
                         crewpage::open(a);
                     }
@@ -1482,7 +1520,7 @@ fn act_on(act: u32) {
                             a.item_at = at;
                         }
                         // (An operation has no list behind it.)
-                        None if empirepage::is_op(a.item) => a.level = if net_groups(&groups, a.net).len() < 2 { Level::Hub } else { Level::Home },
+                        None if empirepage::is_op(a.item) => a.level = if straight(&groups, a.net) { Level::Hub } else { Level::Home },
                         None => a.level = Level::List,
                     }
                 }
@@ -1580,11 +1618,13 @@ fn redraw() {
         if a.sell.open { return Some(sellpage::page(a, cash, notice, notice_refused)); }
         if a.lot.open { return Some(lotpage::page(a, cash, notice, notice_refused)); }
         if a.shillow.open { return Some(shillowpage::page(a, notice)); }
-        if a.weather.open { return Some(weatherpage::page(a, notice)); }
-        if a.radio.open { return Some(radiopage::page(a, notice)); }
         if a.wait.open { return Some(waitpage::page(a)); }
-        if a.crew.open { return Some(crewpage::page(a, cash, notice)); }
-        if a.dock.open { return Some(dockpage::page(a, cash, notice, notice_refused)); }
+        if a.weather.open { return Some(weatherpage::page(a, notice)); }
+        if a.help.open { return Some(helppage::page(a)); }
+        if a.alley.open { return Some(alleypage::page(a, notice)); }
+        if a.quit.open { return Some(quitpage::page(a)); }
+        if a.crew.open { return Some(crewpage::page(a)); }
+        if a.garage.open { return Some(garagepage::page(a, cash, notice, notice_refused)); }
         if a.bank.open { return Some(bankpage::page(a, cash, notice)); }
         let page = match a.level {
             Level::Hub => {
@@ -1597,10 +1637,11 @@ fn redraw() {
                         cash: cash.unwrap_or_default(),
                         apps: NET[..n].iter().map(|x| (x.0, tr(x.1))).collect(),
                         chosen: a.hub_at.min(n - 1),
-                        card: [tr(name), worth.as_ref().map(|w| w.0.clone()).or(holds).unwrap_or_default(), tr(about)],
-                        change: worth.map(|w| (w.1, w.2)),
+                        bar: Some((tr("Save and quit"), a.hub_quit)),
+                        card: if a.hub_quit { [tr("Save and quit"), String::new(), tr("Save the game and close it")] } else { [tr(name), worth.as_ref().map(|w| w.0.clone()).or(holds).unwrap_or_default(), tr(about)] },
+                        change: worth.filter(|_| !a.hub_quit).map(|w| (w.1, w.2)),
                         hints: [tr("A  Open"), tr("B  Close")],
-                        badges: Some(shop::chat::unread()).filter(|&n| n > 0).map(|n| (CREW, n)).into_iter().collect(),
+                        badges: Some(shop::chat::unread()).filter(|&n| n > 0).map(|n| (CREW, n)).into_iter().chain(Some(alley_waits()).filter(|&n| n > 0).map(|n| (UNDERWORLD, n))).collect(),
                         notice,
                         ..Network::default()
                     }),
@@ -1618,6 +1659,9 @@ fn redraw() {
                         Row { more: true, ..Row::item(Some('$'), tr("Sell a vehicle")) }
                     } else { Row { value: Some(g.items.len().to_string()), more: true, thumb: photo(g), face: face(&g.name), ..Row::item(None, group_word(&g.name)) } })
                     .collect();
+                if a.net == UNDERWORLD {
+                    rows.push(Row { value: Some(alley_waits()).filter(|&n| n > 0).map(|n| tr_n("1 message", "{0} messages", n.into(), &[])), more: true, face: Some(AppIcon::Alley), ..Row::item(None, tr("Silk Alley")) });
+                }
                 if a.net == MARKET {
                 rows.push(Row { more: true, ..Row::item(Some('\u{2261}'), tr("The full list")) });
                 }
@@ -1657,10 +1701,15 @@ fn redraw() {
                     let thumb = details.iter().find(|d| d.key == *key).and_then(|d| d.picture.clone()).filter(|p| p.exists());
                     // "Yours" faint at the right, not a price.
                     let (value, tag) = if price.starts_with("Owned") { (None, Some(voice_word(&price))) } else { (Some(price_word(&price)), None) };
+                    // (Long names and prices: both in the line under the name.)
+                    let (value, owned) = match (value, owned) {
+                        (Some(v), Some(o)) if g.name == "Surplus State Vehicle Auctions" => (Some(format!("{v} \u{b7} {o}")), None),
+                        both => both,
+                    };
                     Row { value, tag, detail: owned, thumb, ..Row::item(None, tr(&name)) }
                 }));
                 if g.items.is_empty() {
-                    let why = if g.name == MINE { "You don't own a business yet. Buy one on ZitBuySell." } else if a.sort == Sort::Afford { "Nothing here you can afford yet." } else { "Nothing on offer here at present." };
+                    let why = if g.name == MINE { "You don't own a business yet. Look under Businesses for sale." } else if a.sort == Sort::Afford { "Nothing here you can afford yet." } else { "Nothing on offer here at present." };
                     rows.push(Row { detail: Some(tr(why)), ..Row::of(RowKind::Note, None, "") });
                 }
                 let n = g.items.len();
@@ -1675,7 +1724,7 @@ fn redraw() {
                     let (at, of) = (a.list_at.to_string(), n.to_string());
                     tr_args("{0} of {1}", &[at.as_str(), of.as_str()])
                 });
-                Page { title: group_word(&g.name), back: true, back_to: Some(if a.net != MARKET && a.net != CREW && net_groups(&groups, a.net).len() < 2 { "VC Network".into() } else { tr(NET[a.net].1) }), kicker, chosen: Some(a.list_at.min(rows.len() - 1)), rows, notice, notice_refused, footer, money: cash, ..Page::default() }
+                Page { title: group_word(&g.name), back: true, back_to: Some(if a.net != CREW && straight(&groups, a.net) { "VC Network".into() } else { tr(NET[a.net].1) }), kicker, chosen: Some(a.list_at.min(rows.len() - 1)), rows, notice, notice_refused, footer, money: cash, ..Page::default() }
             }
             Level::Item if empirepage::is_op(a.item) => return empirepage::page(a.item, &actions(a.item), a.item_at, notice),
             Level::Item => {
@@ -1742,7 +1791,7 @@ fn redraw() {
                     // "Price" only over money; a count is a state ("0 of 3"
                     // bodyguards hired: on the payroll); "Yours" is a status.
                     let money_like = price.starts_with('$') || matches!(price.as_str(), "Free" | "No charge" | "Price at checkout");
-                    let label = if money_like { tr("Price") } else if group_name == "Bodyguards" { tr("Unit strength") } else { tr("Status") };
+                    let label = if money_like { tr("Price") } else { tr("Status") };
                     rows.push(Row { value: Some(voice_word(&price)), ..Row::of(RowKind::State, None, label) });
                 }
                 for (label, value) in &states {

@@ -1,0 +1,15 @@
+[package]
+name = "bcpack"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "bcpack-rs by Ahmet Dedeler (github.com/Ahmet-Dedeler/bcpack-rs), its library alone; zlib-rs in place of flate2, no PNG output."
+publish = false
+
+[features]
+default = ["ttpf"]
+ttpf = []
+
+[dependencies]
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }

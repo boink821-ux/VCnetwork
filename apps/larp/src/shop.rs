@@ -310,7 +310,7 @@ const MOVE_WORD: u32 = 0x74b3_1be3;
 /// garage_01, garage_02, garage_03 with the vehicle spots each is said to
 /// have, and slotid_vehicle_0..2.
 pub(crate) const GARAGES: [(u32, usize); 3] = [(0xb614_395b, 1), (0x87d5_5cde, 2), (0xfb90_4456, 3)];
-const VEHICLE_SLOTS: [u32; 3] = [0x2255_fa35, 0x1142_580e, joaat(b"slotid_vehicle_2")];
+pub(crate) const VEHICLE_SLOTS: [u32; 3] = [0x2255_fa35, 0x1142_580e, joaat(b"slotid_vehicle_2")];
 
 /// The title's name hash (Jenkins one-at-a-time, lower case).
 pub(crate) const fn joaat(name: &[u8]) -> u32 {
@@ -397,6 +397,20 @@ fn available_slot(id: u32, used: &[u32]) -> Option<u32> {
         return None;
     }
     VEHICLE_SLOTS[..cap].iter().copied().find(|s| !used.contains(s))
+}
+
+/// One more vehicle needs a free garage spot, kept there or not.
+///
+/// # Safety
+/// As `call`, on the hook's script thread.
+pub(crate) unsafe fn room_for_one(image: usize) -> Result<(), String> {
+    // SAFETY: by contract; reads only.
+    unsafe {
+        let me = call(ORIGINAL.load(Ordering::Acquire), &[]);
+        if me[0] == 0 && me[1] == 0 { return Err("Wait until you are in the game world.".into()); }
+        let inventory = call(image + INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
+        free_garage_spot(image, inventory).map(|_| ()).ok_or_else(no_parking)
+    }
 }
 
 fn no_parking() -> String {
@@ -782,14 +796,14 @@ fn work(original: usize) {
         step(&"shopgrouper");
         // SAFETY: as above.
         unsafe { crate::shoprooms::grouper::tick(image, original) };
+        // Silk Alley (shopalley.rs).
+        step(&"shopalley");
+        // SAFETY: as above.
+        unsafe { crate::shoprooms::alley::tick(image, original) };
         // The Weather app (shopweather.rs).
         step(&"shopweather");
         // SAFETY: as above.
         unsafe { crate::shopweather::tick(image) };
-        // The Radio app (shopradio.rs).
-        step(&"shopradio");
-        // SAFETY: as above.
-        unsafe { crate::shopradio::tick(image, original) };
         // A sleep in the mod's beds counted as the title's own (shoprested.rs).
         step(&"shoprested");
         // SAFETY: as above.
@@ -810,14 +824,17 @@ fn work(original: usize) {
         // SAFETY: as above.
         step(&"shoprooms::cruise");
         unsafe { crate::shoprooms::cruise::buy_tick(image, original) };
-        // Bodyguards: hire fees, wages, their lines (shopguards.rs).
+        // His friends, and the texts (shopguards.rs, shopchat.rs).
         if crate::shoprooms::guards::enabled() {
             step(&"shoprooms::guards");
+            crate::shopcontacts::start();
             crate::shoprooms::guards::tick(image, original);
         }
         // Bribes: their charges, the look-away kept (shopbribes.rs).
         step(&"shoprooms::bribes");
         crate::shoprooms::bribes::tick(image, original);
+        step(&"surplus");
+        unsafe { surplus::tick(image) };
         // The parking lot: its purchase, its lines and Hold Y (shoplot.rs).
         step(&"shoprooms::lot");
         crate::shoprooms::lot::tick(image, original);
@@ -1160,7 +1177,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         let houses = HOUSES.iter().enumerate().map(|(n, key)| Entry { key: *key, name: format!("house_{:02}_{key:08x}", n + 1) });
         let (homes, garages): (Vec<Entry>, Vec<Entry>) = houses.partition(|e| home(e.key));
         list.extend(garages);
-        list.push(Entry { key: hangar::AIRFIELD, name: "Northern Airfield & Hangar".into() });
+        list.push(Entry { key: hangar::AIRFIELD, name: "Southpoint Airfield".into() });
         // Only the homes turned on in pandamart.ini.
         list.extend(homes.into_iter().filter(|e| crate::shopentry::in_settings(e.key)));
         list.extend(crate::shopentry::WAYS.iter().filter(|w| crate::shopentry::is_deed(w.key) && crate::shopentry::in_settings(w.key))
@@ -1187,11 +1204,8 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         // The cruise ship's packs (shopcruise.rs).
         list.extend(crate::shoprooms::cruise::rows());
         list.extend(crate::shoprooms::cruise::dest_rows());
-        // Bodyguards (shopguards.rs).
-        if crate::shoprooms::guards::enabled() {
-            list.extend(crate::shoprooms::guards::rows());
-        }
         list.extend(crate::shoprooms::bribes::rows());
+        list.extend(surplus::rows());
         // The parking lot (shoplot.rs).
         list.extend(crate::shoprooms::lot::rows());
         let valet: Vec<_> = list.iter().filter_map(|e| crate::shopvalet::action_key(e.key)
@@ -1436,6 +1450,8 @@ pub(crate) unsafe fn data_of(image: usize, inventory: u32, guid: [u32; 4]) -> Op
 pub(crate) mod registration;
 #[path = "shopremoval.rs"]
 mod removal;
+#[path = "shopsurplus.rs"]
+pub(crate) mod surplus;
 #[path = "shopgarageui.rs"]
 pub(crate) mod garage_ui;
 #[path = "shopwaypoint.rs"]
@@ -1447,12 +1463,12 @@ fn uses_hangar(key: u32) -> bool {
     key == hangar::AIRFIELD || crate::shopphone::aircraft_spec(key)
 }
 
-use crate::shoprooms::dock;
+use crate::shoprooms::{depot, dock};
 use crate::shoprooms::yacht::water::boat_spec;
 
 fn garage_eligible(key: u32) -> Result<(), String> {
     if boat_spec(key) {
-        return Err("Boats are kept at Dock Tease, not in a garage.".into());
+        return Err("Boats are kept at the dock, not in a garage.".into());
     }
     if uses_hangar(key) {
         tracing::info!("shop buy: aircraft {key:#010x} refused before payment");
@@ -1594,6 +1610,26 @@ pub(crate) unsafe fn garage_data_donor(image: usize, inventory: u32) -> Option<[
 /// The spec item of a catalogue model name (vehicles.tsv), if listed.
 pub(crate) fn spec_item_of(model: &str) -> Option<u32> {
     include_str!("vehicles.tsv").lines().filter_map(|l| l.split_once('\t')).find(|(_, m)| m.trim().eq_ignore_ascii_case(model)).and_then(|(k, _)| u32::from_str_radix(k.trim_start_matches("0x"), 16).ok())
+}
+
+/// The free spots in his garages, and all of them.
+///
+/// # Safety
+/// As `call`.
+unsafe fn garage_spots(image: usize, inventory: u32) -> (usize, usize) {
+    // SAFETY: by contract; reads only.
+    unsafe {
+        let mut top = personal_storage();
+        while let Some(i) = get_item(image, inventory, top) {
+            if i.parent[2] == 0 && i.parent[3] == 0 || get_item(image, inventory, i.parent).is_none() { break; }
+            top = i.parent;
+        }
+        garages(image, inventory, top).iter().fold((0, 0), |(free, all), g| {
+            let n = GARAGES.iter().find(|k| k.0 == g.garage.id).map_or(0, |k| k.1);
+            let used = VEHICLE_SLOTS[..n].iter().filter(|s| g.taken.contains(s)).count();
+            (free + n - used, all + n)
+        })
+    }
 }
 
 /// The first free vehicle spot in the player's garages, as a purchase picks
@@ -1756,6 +1792,23 @@ fn buy_tick() {
                     garage_ui::act(image, ORIGINAL.load(Ordering::Acquire), key, now);
                     return;
                 }
+                // A bid, or (won) the purchase below at the winning bid.
+                let bought = surplus::buy_now(key);
+                let key = bought.unwrap_or(key);
+                if bought.is_none() && surplus::is_lot(key) && surplus::ask(image, key) {
+                    return;
+                }
+                if depot::ours(key) {
+                    drop(guard);
+                    if let Err(why) = depot::check(key).map_err(str::to_owned).and_then(|()| room_for_one(image)) {
+                        menu::status(why);
+                    } else if menu::free() || price_of(image, key) == Some(0) {
+                        finish_depot(image, key, 0, crate::modsave::generation());
+                    } else if !prepay_start(image, key) {
+                        menu::status("The price is unavailable. Nothing was charged.");
+                    }
+                    return;
+                }
                 // Never ask the native road inventory to store a plane or
                 // its deed. A stale menu selection must recheck ownership
                 // before a charge and cannot fall through to a free add.
@@ -1829,10 +1882,6 @@ fn buy_tick() {
                 }
                 if crate::shoprooms::cruise::is_ours(key) {
                     crate::shoprooms::cruise::ask(key);
-                    return;
-                }
-                if crate::shoprooms::guards::is_ours(key) {
-                    crate::shoprooms::guards::ask(key);
                     return;
                 }
                 if let Some(car) = crate::shopvalet::vehicle_key(key) {
@@ -1949,6 +1998,7 @@ fn buy_tick() {
                     format!("{} is now yours, {price}. It is not in your garage: look in My Vehicles.", name(b.key))
                 };
                 tracing::info!("shop buy: done: {text}");
+                surplus::done(b.key);
                 *guard = None;
                 menu::status(text);
             }
@@ -2054,7 +2104,7 @@ pub(crate) unsafe fn price_of(image: usize, key: u32) -> Option<u32> {
     if let Some(p) = home_price(key) {
         return Some(p);
     }
-    if let Some(price) = crate::shopconfig::vehicle_price(key) {
+    if let Some(price) = surplus::won(key).or_else(|| crate::shopconfig::vehicle_price(key)) {
         return Some(price);
     }
     // SAFETY: by contract.
@@ -2122,7 +2172,7 @@ unsafe fn prepay_start(image: usize, key: u32) -> bool {
             return false;
         }
         let inventory = call(image + INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
-        let deed = crate::shopentry::is_deed(key) || uses_hangar(key) || boat_spec(key);
+        let deed = crate::shopentry::is_deed(key) || uses_hangar(key) || boat_spec(key) || depot::ours(key);
         if !deed && (HOUSES.contains(&key) || HOMES.contains(&key))
             && call(image + COUNT_WITH_ITEMID, &[u64::from(inventory), u64::from(key), 0])[0] as i64 > 0
         {
@@ -2166,10 +2216,11 @@ unsafe fn finish_hangar(image: usize, key: u32, price: u32, save: u64) {
     match hangar::grant(key, save) {
         Ok(()) => {
             tracing::info!("hangar: paid {key:08x} price {price}");
+            surplus::done(key);
             if key == hangar::AIRFIELD {
-                menu::status("Northern Airfield is yours. You can now buy aircraft.");
+                menu::status("Southpoint Airfield is yours. You can now buy aircraft.");
             } else {
-                menu::status(format!("{name} is yours. Request it at Northern Airfield."));
+                menu::status(format!("{name} is yours. Get it at Southpoint Airfield."));
             }
         }
         Err(why) => {
@@ -2192,10 +2243,32 @@ unsafe fn finish_dock(image: usize, key: u32, price: u32, save: u64) {
     match dock::grant(key, save) {
         Ok(()) => {
             tracing::info!("dock: paid {key:08x} price {price}");
-            menu::status_args("{0} is yours. Call it from Dock Tease.", &[&name]);
+            menu::status_args("{0} is yours. Call it from the Garage app.", &[&name]);
         }
         Err(why) => {
             tracing::warn!("dock: not given {key:08x} price {price}: {why}");
+            let mut back = String::new();
+            if price > 0 && crate::modsave::ready() && save == crate::modsave::generation() {
+                *PAID.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, price));
+                back = unsafe { give_back(image, 0, key) };
+            }
+            menu::status(format!("{why}{back}"));
+        }
+    }
+}
+
+/// # Safety
+/// As `finish_hangar`.
+unsafe fn finish_depot(image: usize, key: u32, price: u32, save: u64) {
+    let name = menu::catalog().iter().find(|e| e.key == key).map_or_else(|| format!("{key:#x}"), menu::shown);
+    match depot::grant(key, save) {
+        Ok(()) => {
+            tracing::info!("depot: paid {key:08x} price {price}");
+            surplus::done(key);
+            menu::status_args("{0} is yours. Press Bring it to me on its page.", &[&name]);
+        }
+        Err(why) => {
+            tracing::warn!("depot: not given {key:08x} price {price}: {why}");
             let mut back = String::new();
             if price > 0 && crate::modsave::ready() && save == crate::modsave::generation() {
                 *PAID.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, price));
@@ -2230,6 +2303,10 @@ unsafe fn prepay_tick(image: usize) -> bool {
     }
     if boat_spec(key) {
         unsafe { finish_dock(image, key, price, save) };
+        return false;
+    }
+    if depot::ours(key) {
+        unsafe { finish_depot(image, key, price, save) };
         return false;
     }
     if crate::shopentry::is_deed(key) {

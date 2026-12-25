@@ -8,6 +8,10 @@
 //! {statistic, 0, mission, -1}, as shopfitness reads his attributes. A medal
 //! or a count above 0 means the mission has been passed. The game's record of its
 //! characters who have died for good is asked as well.
+//!
+//! With the mod Chapter 1 Forever a save stays in Chapter 1 for good, and there
+//! it is never for sale (the owner's word, 2026-12-25). On a save past that
+//! chapter that mod does nothing, and the story decides as ever.
 
 use super::{call, KEYS_TRAILER};
 use crate::modaddr::Addr;
@@ -19,6 +23,9 @@ use std::sync::Mutex;
 const CHARACTER: Addr = Addr(0x4bd_3b00);
 /// _IS_PERSISTENT_CHARACTER_PERMANENTLY_DEAD (character 2) -> bool.
 const GONE_FOR_GOOD: Addr = Addr(0x4bd_1f30);
+
+/// Whether the save has a tag of the story's (name) -> bool.
+const HAS_TAG: Addr = Addr(0x3cc_f7c0);
 
 /// highestmedal, numtimescompleted; then bestcompletiontime, for the log
 /// only: what it holds for a mission not played is not known.
@@ -58,6 +65,26 @@ fn open(he_died: bool, earlier: bool, held: bool, waited: bool) -> bool {
     he_died || !earlier && held && waited
 }
 
+/// Never sold on a save that Chapter 1 Forever keeps; one bought before stays his.
+fn sold(open: bool, stays: bool, held: bool) -> bool {
+    open && (held || !stays)
+}
+
+/// Whether the mod Chapter 1 Forever is loaded.
+fn forever() -> bool {
+    #[cfg(not(windows))]
+    return false;
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetModuleHandleW(name: *const u16) -> *mut std::ffi::c_void;
+        }
+        let name: Vec<u16> = "Chapter1Forever.dll".encode_utf16().chain(Some(0)).collect();
+        // SAFETY: asks only, with a name that ends in a zero.
+        !unsafe { GetModuleHandleW(name.as_ptr()) }.is_null()
+    }
+}
+
 /// Every few seconds, with the homes he owns. `held`: the trailer is bought.
 ///
 /// # Safety
@@ -83,9 +110,15 @@ pub(super) unsafe fn refresh(image: usize, held: bool, now: u64) {
             [c[0], c[1]] != [0, 0] && call(image + GONE_FOR_GOOD, &[c[0], c[1]])[0] & 0xff != 0
         }
     };
-    let is = open(dead || his.iter().any(passed), before.iter().any(passed), held, now >= seen.since + PATIENCE);
+    // (That mod answers for later chapters' tags, never for these two.)
+    let stays = forever() && image + HAS_TAG != 0 && {
+        // SAFETY: by contract; asks only.
+        let has = |tag: &[u8]| unsafe { call(image + HAS_TAG, &[u64::from(crate::shop::joaat(tag))])[0] & 0xff != 0 };
+        has(b"flowchapter1") && !has(b"flowchapter1complete")
+    };
+    let is = sold(open(dead || his.iter().any(passed), before.iter().any(passed), held, now >= seen.since + PATIENCE), stays, held);
     let was = OPEN.swap(is, Ordering::Relaxed);
-    let text = format!("Swamped {:?}, Don Gone {:?}, Donnie gone for good {dead}; earlier missions {before:?}; trailer bought {held}; available {is}", his[0], his[1]);
+    let text = format!("Swamped {:?}, Don Gone {:?}, Donnie gone for good {dead}; earlier missions {before:?}; trailer bought {held}; kept in Chapter 1 {stays}; available {is}", his[0], his[1]);
     if text != seen.text {
         tracing::info!("home story: {text}");
         seen.text = text;
@@ -109,6 +142,13 @@ mod tests {
         assert!(!open(false, false, false, true));
         // Nothing readable: what he bought is left to him, after a while.
         assert!(!open(false, false, true, false) && open(false, false, true, true));
+    }
+
+    #[test]
+    fn chapter_1_forever_never_sells_it() {
+        assert!(!sold(true, true, false) && sold(true, true, true));
+        // Without that mod, or on a save past Chapter 1: the story's word.
+        assert!(sold(true, false, false) && !sold(false, false, false));
     }
 
     #[test]

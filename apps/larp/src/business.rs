@@ -741,14 +741,16 @@ fn near(pos: [f32; 3], spot: [f32; 4]) -> bool {
     flat(pos, spot) < COLLECTION_RADIUS && (pos[2] - spot[2]).abs() < 3.0
 }
 
-/// Keep the club's map marker outside even though collection happens inside.
+/// His own only. Keep the club's map marker outside even though collection happens inside.
 pub(crate) fn wanted_blips() -> Vec<crate::shopmap::Marker> {
     if !crate::modsave::ready() {
         return Vec::new();
     }
     let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(s) = guard.as_ref() else { return Vec::new() };
-    business_markers(&s.owned)
+    let mut v = business_markers(&s.owned);
+    v.retain(|m| !m.for_sale());
+    v
 }
 
 pub(crate) fn business_markers(owned: &[bool]) -> Vec<crate::shopmap::Marker> {
@@ -890,7 +892,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut State, now: u64) {
                             let p = place3([spot[0], spot[1], spot[2]]);
                             call(image + REQUEST_COLLISION, &[p[0], p[1]]);
                             call(image + SET_ENTITY_COORDS, &[me[0], me[1], p[0], p[1], 0, 0, 0, 0, 0]);
-                            call(image + SET_ENTITY_HEADING, &[me[0], me[1], u64::from(spot[3].to_bits())]);
+                            call(image + SET_ENTITY_HEADING, &[me[0], me[1], u64::from(spot[3].to_radians().to_bits())]);
                             s.shots.push(now + 4000);
                         }
                         None => s.spots[i] = Some(BUSINESSES[i].spot),
@@ -1215,6 +1217,7 @@ mod daily_tests {
         assert!(message.contains("Welcome back, Chairman."));
         assert!(s.owned[COMPANY]);
         assert_eq!(business_markers(&s.owned).len(), N);
+        assert!(business_markers(&[false; N]).iter().all(|m| m.for_sale()) && !business_markers(&[true; N]).iter().any(|m| m.for_sale()));
         let live = company_live(Some((s.owned[COMPANY], 0)));
         assert!(live.disabled);
         assert_eq!(live.tag.as_deref(), Some(menu::CHAIRMAN));

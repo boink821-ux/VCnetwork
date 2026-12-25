@@ -61,7 +61,7 @@ pub(crate) const SECTIONS: &[(&str, &str)] = &[
     ("home_switches", "Which homes PandaMart has. 1 turns a home on, 0 turns it off. Start the game again after a change.\nA home that is off is not sold, has no door, map pin or furniture, and cannot be entered.\nOne you bought is kept in your save, with its upgrades, and comes back when you turn it on."),
     ("vehicles", "Set each model to a price in whole dollars from 0 to 1000000000. Use 0 for free.\nReplace default with a number of your own. default is a price close to real life (real_life_prices = 1), or the game's own (0).\nFor Yakuruna and Dibnah, default uses the price in [yachts]."),
     ("homes", "Homes. The price of each home PandaMart sells."),
-    ("garages", "Prices for all garages, Northern Airfield and the Vice Dock parking lot."),
+    ("garages", "Prices for all garages, Southpoint Airfield and the Vice Dock parking lot."),
     ("yachts", "Yachts, their crew and their deck furniture, and the boat handling fee. Crew and deck prices are the same on both yachts."),
     ("cruise_ship", "The cruise ship and its upgrades."),
     (
@@ -81,12 +81,15 @@ pub(crate) const SECTIONS: &[(&str, &str)] = &[
     ("operation_upgrades", "The three upgrades on each operation's Upgrades page, and what they do."),
     ("empire", "Sales, raids, the police and the equipment, staff and security of the operations."),
     ("bribes", "Grifter & Grifts Law Firm under Underworld (bribes): Clear wanted level and Police look away."),
-    ("merryweather", "Merryweather: the deposit for each unit, and what it costs a day, taken at midnight, in-game. One sent for a guard who was killed costs a tenth of the deposit."),
+    ("testing", "For trying things out. Leave it at 0 to play normally."),
 
 ];
 
 tunables! {
+    TEST_MONEY: "testing" "test_money" 0 [0, 1_000_000_000] 0 "dollars" "Put in your Bank of Hialeah once per save. Set it back to 0 and it is taken out again.";
     REAL_LIFE_PRICES: "vehicles" "real_life_prices" 1 [0, 1] 0 "1 on, 0 off" "Vehicles cost about what the real ones they are modelled on do. 0 goes back to the game's own prices.";
+    SURPLUS_AUCTIONS: "vehicles" "surplus_auctions" 1 [0, 1] 0 "1 on, 0 off" "Military and state vehicles are sold at auction, half of them each in-game day. 0 sells all of them at fixed prices.";
+    BIG_DELIVERY: "vehicles" "big_vehicle_delivery_fee" 750 [0, MONEY] 0 "dollars" "What VC Network's own driver takes each time for the APC and the Ridgway, which no garage holds. More than Scooter Bros asks.";
     UNSOLD_VEHICLE: "vehicles" "unsold_vehicle" 5_400 [0, MONEY] 0 "dollars" "A vehicle the game never sells (helicopters, planes, service vehicles). Built in: the Sultan's price. Only with real_life_prices = 0.";
 
     HOME_LEONIDA_KEYS_TRAILER: "homes" "leonida_keys_trailer" 45_000 [0, MONEY] 0 "dollars" "Leonida Keys Trailer.";
@@ -109,7 +112,7 @@ tunables! {
     HOME_SKY_LOFT: "homes" "sky_loft" 1_800_000 [0, MONEY] 0 "dollars" "Vice Seven Sky Loft.";
     HOME_KEY_LENTO_BEACH_HOUSE: "homes" "key_lento_beach_house" 650_000 [0, MONEY] 0 "dollars" "Key Lento Beach House.";
     HOME_VICE_SEVEN_CONDO: "homes" "vice_seven_condo" 850_000 [0, MONEY] 0 "dollars" "Vice Seven Condo.";
-    HOME_PEGASSI_PENTHOUSE: "homes" "pegassi_penthouse" 2_500_000 [0, MONEY] 0 "dollars" "Pegassi Penthouse.";
+    HOME_PEGASSI_PENTHOUSE: "homes" "pegassi_penthouse" 25_000_000 [0, MONEY] 0 "dollars" "Pegassi Penthouse.";
 
     SWITCH_KEY_LENTO_HOUSE: "home_switches" "key_lento_house_on" 0 [0, 1] 0 "1 on, 0 off" "Key Lento House.";
     SWITCH_KEY_LENTO_BEACH_HOUSE: "home_switches" "key_lento_beach_house_on" 0 [0, 1] 0 "1 on, 0 off" "Key Lento Beach House.";
@@ -134,7 +137,7 @@ tunables! {
     GARAGE_SCUTTLEBUTT_DRIVE: "garages" "scuttlebutt_drive_garage" 30_000 [0, MONEY] 0 "dollars" "Scuttlebutt Drive Garage.";
     GARAGE_SOUTHSIDE_STORAGE: "garages" "southside_storage" 8_000 [0, MONEY] 0 "dollars" "Southside Storage.";
     GARAGE_THOMPSON_COURT: "garages" "thompson_court_garage" 42_500 [0, MONEY] 0 "dollars" "Thompson Court Garage.";
-    GARAGE_AIRFIELD: "garages" "northern_airfield" 1_500_000 [0, MONEY] 0 "dollars" "Northern Airfield and its aircraft hangar.";
+    GARAGE_AIRFIELD: "garages" "northern_airfield" 1_500_000 [0, MONEY] 0 "dollars" "Southpoint Airfield, for planes and helicopters.";
     GARAGE_SHORE_COURT: "garages" "shore_court_garage" 45_000 [0, MONEY] 0 "dollars" "Shore Court Garage.";
     GARAGE_CALEDONIA_BOULEVARD: "garages" "caledonia_boulevard_garage" 25_000 [0, MONEY] 0 "dollars" "Caledonia Boulevard Garage.";
     GARAGE_NE_15TH_STREET: "garages" "ne_15th_street_garage" 15_000 [0, MONEY] 0 "dollars" "NE 15th Street Garage.";
@@ -157,13 +160,13 @@ tunables! {
     YACHT_YAKURUNA: "yachts" "yakuruna_yacht" 7_500_000 [0, MONEY] 0 "dollars" "The Yakuruna yacht.";
     YACHT_DIBNAH: "yachts" "dibnah_yacht" 6_000_000 [0, MONEY] 0 "dollars" "The Dibnah yacht.";
     HAARP: "yachts" "haarp" 5_000_000 [0, MONEY] 0 "dollars" "HAARP, which lets you choose the weather in the Weather app. Paid from the Bank of Hialeah.";
-    PETE_PAY: "yachts" "pete_run_pays" 60_000 [0, 10_000_000] 0 "dollars" "About what a full run for Pete pays, from a quarter less to a third more each time: 4 bales fetched off the coast by night and sold to Skeeter.";
-    PETE_HEAT: "yachts" "pete_cops_percent" 35 [0, 100] 0 "percent" "How often somebody talks on a run for Pete: 3 stars once all the bales are on board. 0 is never.";
-    PETE_GANG: "yachts" "pete_kingfishers_percent" 40 [0, 100] 0 "percent" "How often a Kingfisher airboat patrol comes after you on a run for Pete, once all the bales are on board (never on a run that brings the police). 0 is never.";
-    PETE_BIG_PAY: "yachts" "pete_cocaine_run_pays" 150_000 [0, 10_000_000] 0 "dollars" "About what a cocaine run for Pete pays, from a quarter less to a third more each time: 6 bales. He offers it after 5 runs.";
-    PETE_BIG_HEAT: "yachts" "pete_cocaine_trouble_percent" 60 [0, 100] 0 "percent" "On a cocaine run for Pete: how often somebody talks (4 stars), and how often the Kingfishers come (two airboats). Both may happen. 0 is never.";
+    PETE_PAY: "yachts" "pete_run_pays" 60_000 [0, 10_000_000] 0 "dollars" "About what a full run for Brian pays, from a quarter less to a third more each time: 4 bales fetched off the coast by night and sold to Skeeter.";
+    PETE_HEAT: "yachts" "pete_cops_percent" 35 [0, 100] 0 "percent" "How often somebody talks on a run for Brian: 3 stars once all the bales are on board. 0 is never.";
+    PETE_GANG: "yachts" "pete_kingfishers_percent" 40 [0, 100] 0 "percent" "How often a Kingfisher airboat patrol comes after you on a run for Brian, once all the bales are on board (never on a run that brings the police). 0 is never.";
+    PETE_BIG_PAY: "yachts" "pete_cocaine_run_pays" 150_000 [0, 10_000_000] 0 "dollars" "About what a cocaine run for Brian pays, from a quarter less to a third more each time: 6 bales. He offers it after 5 runs.";
+    PETE_BIG_HEAT: "yachts" "pete_cocaine_trouble_percent" 60 [0, 100] 0 "percent" "On a cocaine run for Brian: how often somebody talks (4 stars), and how often the Kingfishers come (two airboats). Both may happen. 0 is never.";
     FLOOD: "yachts" "hurricane_flood_feet" 8 [0, 40] 0 "feet" "How high the sea rises in a hurricane. The game has water only where it was drawn, so a high flood ends in a straight edge on some shores: lower it if you see that.";
-    DOCK_FEE: "yachts" "dock_tease_fee" 150 [0, MONEY] 0 "dollars" "Dock Tease's handling fee each time it puts a boat of yours in the water.";
+    DOCK_FEE: "yachts" "dock_tease_fee" 150 [0, MONEY] 0 "dollars" "The handling fee each time a boat of yours is put in the water.";
     YACHT_DECKHAND: "yachts" "yacht_deckhand" 40_000 [0, MONEY] 0 "dollars" "A deckhand for a yacht.";
     YACHT_BARTENDER: "yachts" "yacht_bartender" 60_000 [0, MONEY] 0 "dollars" "A bartender for a yacht.";
     YACHT_STEWARD: "yachts" "yacht_steward" 50_000 [0, MONEY] 0 "dollars" "A steward for a yacht.";
@@ -301,8 +304,8 @@ tunables! {
     OP_TRAILER_RATE: "operations" "sunrise_trailer_per_hour" 8.0 [0.1, 1000] 1 "units an in-game hour" "Pills it makes while it has supplies.";
     OP_TRAILER_CAP: "operations" "sunrise_trailer_stock_most" 40 [1, 1000] 0 "units" "Most pills it holds.";
     OP_TRAILER_SUPPLY_CAP: "operations" "sunrise_trailer_supplies_most" 40 [1, 1000] 0 "units" "Most supplies it holds.";
-    OP_TRAILER_SUPPLY_COST: "operations" "sunrise_trailer_supply_price" 60 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
-    OP_TRAILER_UNIT: "operations" "sunrise_trailer_sell_price" 250 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one pill, before the distance bonus.";
+    OP_TRAILER_SUPPLY_COST: "operations" "sunrise_trailer_supply_price" 180 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
+    OP_TRAILER_UNIT: "operations" "sunrise_trailer_sell_price" 900 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one pill, before the distance bonus.";
     OP_GROW_PRICE: "operations" "weed_grow_price" 350_000 [0, MONEY] 0 "dollars" "Northern Weed Grow (bags of weed).";
     OP_GROW_RATE: "operations" "weed_grow_per_hour" 10.0 [0.1, 1000] 1 "units an in-game hour" "Bags of weed it makes while it has supplies.";
     OP_GROW_CAP: "operations" "weed_grow_stock_most" 60 [1, 1000] 0 "units" "Most bags of weed it holds.";
@@ -339,6 +342,19 @@ tunables! {
     OP_NORTHWOOD_SUPPLY_CAP: "operations" "northwood_sawmill_supplies_most" 80 [1, 1000] 0 "units" "Most supplies it holds.";
     OP_NORTHWOOD_SUPPLY_COST: "operations" "northwood_sawmill_supply_price" 625 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
     OP_NORTHWOOD_UNIT: "operations" "northwood_sawmill_sell_price" 2_500 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one skimmed brick, before the distance bonus.";
+    OP_COTTON_PRICE: "operations" "cottonmouth_lab_price" 80_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab (bags of crystal).";
+    OP_COTTON_RATE: "operations" "cottonmouth_lab_per_hour" 100.0 [0.1, 1000] 1 "units an in-game hour" "Bags of crystal done in an hour of cooking.";
+    OP_COTTON_CAP: "operations" "cottonmouth_lab_stock_most" 20 [1, 1000] 0 "units" "Most bags of crystal one cook makes.";
+    OP_COTTON_SUPPLY_CAP: "operations" "cottonmouth_lab_supplies_most" 20 [1, 1000] 0 "units" "Most supplies it holds.";
+    OP_COTTON_SUPPLY_COST: "operations" "cottonmouth_lab_supply_price" 300 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
+    OP_COTTON_UNIT: "operations" "cottonmouth_lab_sell_price" 1_500 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one bag of crystal, before the distance bonus.";
+    OP_ACID_PRICE: "operations" "acid_lab_price" 100_000 [0, MONEY] 0 "dollars" "Acid Lab (sheets of acid).";
+    OP_ACID_RENT: "operations" "acid_lab_rent_per_day" 5_000 [0, MONEY] 0 "dollars an in-game day" "What Brian takes for the acid lab when you rent it.";
+    OP_ACID_RATE: "operations" "acid_lab_per_hour" 10.0 [0.1, 1000] 1 "units an in-game hour" "Sheets of acid it makes while supplies last.";
+    OP_ACID_CAP: "operations" "acid_lab_stock_most" 20 [1, 1000] 0 "units" "Most sheets of acid it holds.";
+    OP_ACID_SUPPLY_CAP: "operations" "acid_lab_supplies_most" 20 [1, 1000] 0 "units" "Most supplies it holds.";
+    OP_ACID_SUPPLY_COST: "operations" "acid_lab_supply_price" 200 [0, 1_000_000] 0 "dollars a unit" "Price of one supply.";
+    OP_ACID_UNIT: "operations" "acid_lab_sell_price" 1_000 [0, 1_000_000] 0 "dollars a unit" "What a buyer pays for one sheet of acid, before the distance bonus.";
 
     UP_TRAILER_BULK: "operation_upgrades" "sunrise_trailer_bulk_supplier" 7_000 [0, MONEY] 0 "dollars" "Sunrise RV Park Trailer: Bulk supplier.";
     UP_TRAILER_PREMIUM: "operation_upgrades" "sunrise_trailer_premium_product" 15_000 [0, MONEY] 0 "dollars" "Sunrise RV Park Trailer: Premium product.";
@@ -361,10 +377,17 @@ tunables! {
     UP_NORTHWOOD_BULK: "operation_upgrades" "northwood_sawmill_bulk_supplier" 150_000 [0, MONEY] 0 "dollars" "Northwood Sawmill bulk supplier.";
     UP_NORTHWOOD_PREMIUM: "operation_upgrades" "northwood_sawmill_premium_product" 300_000 [0, MONEY] 0 "dollars" "Northwood Sawmill premium product.";
     UP_NORTHWOOD_STOCKROOM: "operation_upgrades" "northwood_sawmill_bigger_stockroom" 562_500 [0, MONEY] 0 "dollars" "Northwood Sawmill bigger stockroom.";
+    UP_COTTON_BULK: "operation_upgrades" "cottonmouth_lab_bulk_supplier" 18_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab: Bulk supplier.";
+    UP_COTTON_PREMIUM: "operation_upgrades" "cottonmouth_lab_premium_product" 27_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab: Premium product.";
+    UP_COTTON_STOCKROOM: "operation_upgrades" "cottonmouth_lab_bigger_stockroom" 45_000 [0, MONEY] 0 "dollars" "Cottonmouth Meth Lab: Bigger stockroom.";
+    UP_ACID_BULK: "operation_upgrades" "acid_lab_bulk_supplier" 12_000 [0, MONEY] 0 "dollars" "Acid Lab: Bulk supplier.";
+    UP_ACID_PREMIUM: "operation_upgrades" "acid_lab_premium_product" 18_000 [0, MONEY] 0 "dollars" "Acid Lab: Premium product.";
+    UP_ACID_STOCKROOM: "operation_upgrades" "acid_lab_bigger_stockroom" 30_000 [0, MONEY] 0 "dollars" "Acid Lab: Bigger stockroom.";
     BULK_DISCOUNT_PERCENT: "operation_upgrades" "bulk_supplier_discount_percent" 20 [0, 100] 0 "percent" "What the bulk supplier takes off the price of supplies.";
     PREMIUM_PERCENT: "operation_upgrades" "premium_product_percent" 10 [0, 400] 0 "percent" "What premium product adds to a buyer's price.";
     STOCKROOM_PERCENT: "operation_upgrades" "bigger_stockroom_percent" 25 [0, 400] 0 "percent" "What the bigger stockroom adds to the most stock and supplies.";
 
+    UNDERWORLD_GATE: "empire" "underworld_needs_business" 1 [0, 1] 0 "1 on, 0 off" "Underworld is for sale only to somebody who owns a normal business.";
     AT_SITE_PERCENT: "empire" "sale_at_operation_percent" 60 [0, 100] 0 "percent" "A sale at the operation pays this share of a buyer's price.";
     BONUS_PER_KM_PERCENT: "empire" "distance_bonus_percent_per_km" 5 [0, 100] 0 "percent" "A buyer pays this much more for each km from the operation (straight line).";
     BONUS_MOST_PERCENT: "empire" "distance_bonus_most_percent" 50 [0, 400] 0 "percent" "The most the distance bonus adds.";
@@ -375,6 +398,12 @@ tunables! {
     SECURITY_PRICE_PERCENT: "empire" "security_price_percent" 15 [0, 400] 0 "percent" "An operation's security costs this share of the operation's price.";
     RAID_AFTER_HOURS: "empire" "raid_after_hours" 24 [1, 720] 0 "in-game hours" "A raid comes when an operation's stock has been full this long (never with security).";
     RAID_PERCENT: "empire" "raid_takes_percent" 25 [0, 100] 0 "percent" "The share of the stock a raid takes.";
+    LAB_RAIDS: "empire" "lab_trouble" 1 [0, 1] 0 "1 on, 0 off" "Now and then the police raid the acid lab, or thieves rob it.";
+    LAB_RAID_EVERY: "empire" "lab_trouble_every_minutes" 40 [5, 1000] 0 "real minutes" "About how often, while enough acid lies in the lab.";
+    LAB_RAID_SECURITY: "empire" "lab_trouble_with_security_percent" 50 [1, 100] 0 "percent" "With security they come this often, of what it is without. 100: security changes nothing.";
+    LAB_RAID_LEAST: "empire" "lab_trouble_least_sheets" 5 [1, 100] 0 "sheets" "Nobody comes for less acid than this.";
+    LAB_RAID_STARS: "empire" "lab_trouble_stars" 3 [1, 5] 0 "stars" "The wanted level when the police find you at the lab.";
+    LAB_SHUT_HOURS: "empire" "lab_shut_after_raid_hours" 24 [0, 720] 0 "in-game hours" "After a police raid the acid lab stays shut this long.";
     HEAT_PERCENT: "empire" "heat_chance_percent" 20 [0, 100] 0 "percent" "Chance of a wanted level at a sale to a buyer. Security halves it. 0: never.";
     HEAT_STARS: "empire" "heat_stars" 1 [1, 5] 0 "stars" "The wanted level a sale can bring.";
 
@@ -384,16 +413,6 @@ tunables! {
     LOOK_PRICE: "bribes" "look_away_price" 25_000 [0, MONEY] 0 "dollars" "Police look away.";
     LOOK_MINUTES: "bribes" "look_away_minutes" 5 [1, 60] 0 "real minutes" "How long the police look away.";
 
-    MW_WATCH_FEE: "merryweather" "watchman_deposit" 1_000 [0, MONEY] 0 "dollars" "The deposit for a Watchman.";
-    MW_WATCH_WAGE: "merryweather" "watchman_a_day" 600 [0, DAILY] 0 "dollars a day" "What a Watchman costs a day.";
-    MW_PATROL_FEE: "merryweather" "patrol_unit_deposit" 5_000 [0, MONEY] 0 "dollars" "The deposit for a Patrol unit.";
-    MW_PATROL_WAGE: "merryweather" "patrol_unit_a_day" 2_000 [0, DAILY] 0 "dollars a day" "What a Patrol unit costs a day.";
-    MW_CLOSE_FEE: "merryweather" "close_protection_deposit" 10_000 [0, MONEY] 0 "dollars" "The deposit for Close protection.";
-    MW_CLOSE_WAGE: "merryweather" "close_protection_a_day" 3_500 [0, DAILY] 0 "dollars a day" "What Close protection costs a day.";
-    MW_CONTRACTOR_FEE: "merryweather" "contractor_team_deposit" 25_000 [0, MONEY] 0 "dollars" "The deposit for a Contractor team.";
-    MW_CONTRACTOR_WAGE: "merryweather" "contractor_team_a_day" 6_000 [0, DAILY] 0 "dollars a day" "What a Contractor team costs a day.";
-    MW_BLACK_FEE: "merryweather" "black_ops_deposit" 75_000 [0, MONEY] 0 "dollars" "The deposit for Black ops.";
-    MW_BLACK_WAGE: "merryweather" "black_ops_a_day" 15_000 [0, DAILY] 0 "dollars a day" "What Black ops costs a day.";
 
 
 }
@@ -810,7 +829,7 @@ mod tests {
         assert_eq!(r.values[K::HOME_VICE_SEVEN_CONDO as usize], 900_000.0);
         assert_eq!(r.values[K::LOOK_MINUTES as usize], 7.0);
         assert_eq!(r.values[K::LOOK_PRICE as usize], 30_000.0);
-        assert_eq!(r.values[K::HOME_PEGASSI_PENTHOUSE as usize], 2_500_000.0);
+        assert_eq!(r.values[K::HOME_PEGASSI_PENTHOUSE as usize], 25_000_000.0);
         // The key alone finds it, in any section or none; case does not matter.
         let r = parse("Vice_Seven_Condo=1\n");
         assert_eq!(r.values[K::HOME_VICE_SEVEN_CONDO as usize], 1.0);

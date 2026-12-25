@@ -26,6 +26,9 @@
 //! within 1.6 m (flat) of the object, only in the home the player came into
 //! through its door (shopentry::inside_home).
 
+#[path = "shopquit.rs"]
+mod quit;
+
 use crate::modaddr::Addr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -281,12 +284,40 @@ pub(crate) unsafe fn fades(image: usize, now: u64) {
                 tracing::warn!("home: the sleep's fade given back after 10 s");
                 FADE.store(3, Ordering::Relaxed);
             }
+            // (Through a door: a moment for the room to come in.)
+            4 => {
+                FADE_SINCE.store(now, Ordering::Relaxed);
+                FADE.store(5, Ordering::Relaxed);
+            }
+            5 if now >= FADE_SINCE.load(Ordering::Relaxed) + 900 => FADE.store(3, Ordering::Relaxed),
             3 => {
                 call(image + FADE_REVOKE, &[u64::from(FADE_KEY), 800, 0]);
                 FADE.store(0, Ordering::Relaxed);
             }
             _ => {}
         }
+    }
+}
+
+/// Through a home's or a garage's door the screen goes black first (the owner,
+/// 2026-12-24). `since`: when he held at it. Whether it is dark by now, or has
+/// had long enough to be.
+///
+/// # Safety
+/// As `call`.
+pub(crate) unsafe fn door_dark(image: usize, now: u64, since: u64) -> bool {
+    if now < since + 400 {
+        let _ = FADE.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+        return false;
+    }
+    // SAFETY: by contract.
+    now >= since + 2_000 || unsafe { call(image + IS_FADED_OUT, &[])[0] & 0xff != 0 }
+}
+
+/// He is through (or stays): light again shortly.
+pub(crate) fn door_light() {
+    if FADE.load(Ordering::Relaxed) != 0 {
+        FADE.store(4, Ordering::Relaxed);
     }
 }
 
@@ -379,6 +410,11 @@ struct Lie {
     staged: u64,
 }
 static LIE: Mutex<Option<Lie>> = Mutex::new(None);
+
+/// He is in a bed, or on his way in or out of it.
+pub(crate) fn lying() -> bool {
+    LIE.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
 
 /// The wake time chosen at the bed (the owner, 2026-12-13: the game's own
 /// sleep panel cannot be had at the mod's beds, runs 973-978, so "allow
@@ -543,6 +579,7 @@ unsafe fn step(image: usize, handler: usize, now: u64) {
         // (The cruise ship's suite is his home while he is in it: its bed,
         // minibar and bath, shopcruise.rs.)
         let home = crate::shopentry::inside_home().or_else(crate::shoprooms::cruise::suite_home);
+        quit::tick(now);
         save_nudge(image, [me[0], me[1]], now);
         wait_step(image, [me[0], me[1]], now);
         // LARP_HOME_LIE_AT=<world s>,... (a test): the lie-down at the bed
@@ -1051,7 +1088,9 @@ unsafe fn bed_near(image: usize, me: [u64; 2], pos: [f32; 3], now: u64, home: Op
         let mut target = [0u64; 2];
         let aimed = call(image + INTERACTION_TARGET, &[0, target.as_mut_ptr() as u64, 0, 1])[0] & 0xff != 0;
         if flat_bed(home) {
-            let heading = f32::from_bits(call(image + GET_ENTITY_HEADING, &[me[0], me[1]])[0] as u32);
+            // (The native answers in radians: read as degrees, he always
+            // looked north, 2026-12-24.)
+            let heading = f32::from_bits(call(image + GET_ENTITY_HEADING, &[me[0], me[1]])[0] as u32).to_degrees();
             let d = at_flat_bed(pos, heading, aimed || game_prompt(image, now), shown)?;
             FLAT_BED_SHOWS.store(true, Ordering::Relaxed);
             return Some((d, owned));

@@ -32,6 +32,25 @@ pub(crate) fn vehicle_model(key: u32) -> Option<u64> {
     VEHICLES.iter().find(|v| v.0 == key).map(|v| v.1)
 }
 
+/// The vehicles VC Network does not deal in, which the story may give him:
+/// item, full model key, name, group (names and kinds: VISE's asset list, MIT, letilav0).
+static OTHERS: LazyLock<Vec<(u32, u64, &'static str, &'static str)>> = LazyLock::new(|| {
+    include_str!("vehiclenames.tsv").lines().filter_map(|line| {
+        let mut w = line.split('\t');
+        let item = u32::from_str_radix(w.next()?.trim_start_matches("0x"), 16).ok()?;
+        Some((item, crate::shoprooms::mm3(w.next()?), w.next()?.trim(), w.next()?.trim()))
+    }).collect()
+});
+
+pub(crate) fn other_name(key: u32) -> Option<&'static str> {
+    OTHERS.iter().find(|v| v.0 == key).map(|v| v.2)
+}
+
+/// The group such a one would be sold in; nothing for one of the catalogue.
+pub(crate) fn other_group(key: u32) -> Option<&'static str> {
+    OTHERS.iter().find(|v| v.0 == key).map(|v| v.3)
+}
+
 pub(crate) fn action_key(key: u32) -> Option<u32> {
     VEHICLES.iter().position(|v| v.0 == key).map(|i| FIRST + i as u32)
 }
@@ -164,6 +183,10 @@ pub(crate) fn follow(me: Entity, generation: u64, observe: impl FnOnce(Entity, u
 }
 
 pub(crate) fn ask(key: u32) {
+    if crate::shoprooms::depot::ours(key) {
+        crate::shoprooms::depot::ask(key);
+        return;
+    }
     if crate::shopphone::aircraft_spec(key) {
         menu::status(crate::shopphone::AIRCRAFT_UNAVAILABLE);
         return;
@@ -181,7 +204,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
     let Ok(mut request) = REQUEST.try_lock() else { return };
     let Some((key, generation)) = request.take() else { return };
     drop(request);
-    let Some(model) = vehicle_model(key).map(|m| m as u32) else { return };
+    let Some(model) = vehicle_model(key).or_else(|| OTHERS.iter().find(|v| v.0 == key).map(|v| v.1)).map(|m| m as u32) else { return };
     if !crate::modsave::ready() || generation != crate::modsave::generation() || image == 0 || original == 0 {
         return;
     }
@@ -217,6 +240,12 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_other_names_are_no_vehicle_of_the_catalogue() {
+        assert!(OTHERS.len() > 80 && OTHERS.iter().all(|v| vehicle_model(v.0).is_none() && !v.2.is_empty()));
+        assert!(OTHERS.iter().enumerate().all(|(i, v)| OTHERS[..i].iter().all(|w| w.0 != v.0)));
+    }
 
     #[test]
     fn only_a_new_delivery_after_confirming_the_request_can_be_marked() {

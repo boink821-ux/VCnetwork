@@ -14,6 +14,8 @@ crate-type = ["cdylib"]
 larp-core.workspace = true
 larp-i18n.workspace = true
 modsig = { path = "../../crates/modsig" }
+# Reads the contact pictures out of his own game (shopcontacts.rs).
+bcpack = { path = "../../crates/bcpack" }
 # The mod's shared files call these names; the DLL gives its own.
 larp_hle = { path = "../../crates/phonemod-hle", package = "phonemod-hle" }
 larp_loader = { path = "../../crates/phonemod-loader", package = "phonemod-loader" }

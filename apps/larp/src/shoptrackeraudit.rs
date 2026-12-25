@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn selects_the_entire_catalog_and_checks_range() {
-        let audit = Audit::new("0,165").unwrap();
+        let audit = Audit::new("0,167").unwrap();
         assert_eq!(audit.end, audit.list.len());
         assert_eq!(audit.list[55].name, "firetruk");
         assert_eq!(audit.list[55].model as u32, 0xf0776a5b);
@@ -166,7 +166,7 @@ mod tests {
             if i != 55 { assert_eq!(Some(row.model), crate::shopvalet::vehicle_model(row.spec)); }
         }
         assert_eq!(Audit::new("146,1").unwrap().index, 146);
-        for bad in ["", "0", "-1,2", "0,0", "1,165", "0,1,2", "1,18446744073709551615"] {
+        for bad in ["", "0", "-1,2", "0,0", "1,167", "0,1,2", "1,18446744073709551615"] {
             assert!(Audit::new(bad).is_none());
         }
     }

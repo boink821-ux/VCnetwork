@@ -55,6 +55,37 @@ pub(crate) unsafe fn epoch(image: usize) -> i64 {
     e
 }
 
+/// How long an in-game minute takes on this machine, in ms: 5,000 in the
+/// first measurements, 7,100 in the owner's game (2026-12-24). Learned as it runs.
+static MINUTE_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(7_100);
+
+pub(crate) fn minute_ms() -> u32 {
+    MINUTE_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The epoch `e` read at `now` (ms): measured over an in-game minute at a time.
+pub(crate) fn learn(e: i64, now: u64) {
+    static FROM: Mutex<Option<(i64, u64)>> = Mutex::new(None);
+    let mut from = FROM.lock().unwrap_or_else(|x| x.into_inner());
+    match *from {
+        Some((e0, t0)) if (0..60).contains(&(e - e0)) && now >= t0 => {}
+        Some((e0, t0)) => {
+            if let Some(ms) = measured(e - e0, now.saturating_sub(t0)) {
+                let old = minute_ms();
+                MINUTE_MS.store((old * 3 + ms) / 4, std::sync::atomic::Ordering::Relaxed);
+            }
+            *from = Some((e, now));
+        }
+        None => *from = Some((e, now)),
+    }
+}
+
+/// None for a skip (he slept) and for a pause.
+fn measured(seconds: i64, ms: u64) -> Option<u32> {
+    let seconds = u64::try_from(seconds).ok().filter(|s| (60..600).contains(s))?;
+    u32::try_from(ms * 60 / seconds).ok().filter(|ms| (3_000..=9_500).contains(ms))
+}
+
 /// The in-game date and time.
 ///
 /// # Safety
@@ -154,5 +185,16 @@ pub(crate) unsafe fn tick(image: usize, now_ms: u64) {
         a.2 = true;
         // SAFETY: by contract.
         unsafe { advance(image, a.0, "test") };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pause_or_a_nights_sleep_does_not_count_for_the_minute() {
+        assert_eq!(measured(60, 7_100), Some(7_100));
+        assert_eq!([measured(60, 40_000), measured(28_800, 9_000), measured(-60, 7_000)], [None; 3]);
     }
 }

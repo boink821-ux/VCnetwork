@@ -51,7 +51,7 @@ struct State {
 static UI: Mutex<State> = Mutex::new(State { found: Vec::new(), look_at: 0, sale: None });
 
 fn name(key: u32) -> String {
-    menu::catalog().iter().find(|e| e.key == key).map_or_else(|| "Vehicle".into(), menu::shown)
+    menu::catalog().iter().find(|e| e.key == key).map_or_else(|| crate::shopvalet::other_name(key).unwrap_or("Vehicle").into(), menu::shown)
 }
 
 fn id_of(guid: [u32; 4]) -> u64 {
@@ -62,7 +62,9 @@ fn id_of(guid: [u32; 4]) -> u64 {
 /// of that and the game's own price: the game sells some for far less, and
 /// buying there to sell here would make money from nothing.
 fn offer(ours: bool, here: u32, game: Option<u32>) -> u32 {
-    (if ours { here } else { here.min(game.unwrap_or(here)) }) / 2
+    let price = if ours { here } else { here.min(game.unwrap_or(here)) };
+    // (Half of a dollar is no price, and one without a price cannot be sold.)
+    (price / 2).max(price.min(1))
 }
 
 /// # Safety
@@ -73,7 +75,10 @@ unsafe fn look(image: usize, original: usize, s: &mut State) {
         Ok(found) => found,
         Err(why) => {
             tracing::info!("sale: the garages were not read: {why}");
-            selllist::publish(View::default());
+            // (Before the save is read there is nothing to show; later, what is
+            // kept elsewhere still is: not "Looking" for good.)
+            let ready = why != removal::NOT_YET;
+            selllist::publish(View { ready, ..View::default() });
             return;
         }
     };
@@ -90,9 +95,15 @@ unsafe fn look(image: usize, original: usize, s: &mut State) {
             (Ok(_), _) => Some("VC Network has no price for it.".to_owned()),
             (Err(why), _) => Some(why.to_owned()),
         };
-        cars.push(Car { id, spec: f.spec, name: name(f.spec), garage: if f.property == 0 { "Not in a garage".into() } else { name(f.property) }, bay: f.bay, price: price.unwrap_or(0), ours: f.ours, cargo: f.cargo, why });
+        cars.push(Car { id, spec: f.spec, group: crate::shopvalet::other_group(f.spec).unwrap_or("").into(), name: name(f.spec), garage: if f.property == 0 { "Not in a garage".into() } else if f.car == Err(removal::IMPOUNDED) { removal::impound(f.property).unwrap_or("Police impound").into() } else { name(f.property) }, bay: f.bay, price: price.unwrap_or(0), ours: f.ours, cargo: f.cargo, why });
     }
-    selllist::publish(View { ready: true, cars });
+    // SAFETY: by contract; reads only.
+    let spots = unsafe {
+        let me = super::call(original, &[]);
+        let inventory = super::call(image + super::INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
+        super::garage_spots(image, inventory)
+    };
+    selllist::publish(View { ready: true, cars, spots });
 }
 
 pub(super) unsafe fn act(_image: usize, _original: usize, key: u32, _now: u64) {
@@ -140,6 +151,9 @@ pub(super) unsafe fn tick(image: usize, original: usize, now: u64) -> bool {
         s.found.clear();
         return false;
     }
+    if let Some(spec) = selllist::take_call() {
+        crate::shopvalet::ask(spec);
+    }
     if let Some((id, price)) = selllist::take_request() {
         let Some(&(_, car, asked)) = s.found.iter().find(|f| f.0 == id) else {
             menu::status("Not sold. The garage changed. Choose it again.");
@@ -175,6 +189,17 @@ mod tests {
     const BMX: u32 = 0x45b7_21d7;
 
     #[test]
+    fn the_impound_is_told_by_its_name() {
+        assert_eq!((removal::impound(0x5c49_5342), removal::impound(BMX)), (Some("Key Lento Police Impound"), None));
+        assert!(removal::IMPOUNDED.starts_with("The police have it"));
+    }
+
+    #[test]
+    fn what_cost_a_dollar_can_be_sold_again() {
+        assert_eq!([offer(true, 1, None), offer(true, 0, None), offer(true, 33_000, None), offer(false, 33_000, Some(5_400))], [1, 0, 16_500, 2_700]);
+    }
+
+    #[test]
     fn aircraft_requests_cannot_be_purchases_or_road_deliveries() {
         let plane = 0xcb7d_618d;
         let request = crate::shopvalet::action_key(plane).unwrap();
@@ -192,7 +217,7 @@ mod tests {
         assert_eq!(offer(false, 33_000, Some(5_400)), 2_700);
         assert_eq!(offer(false, 600, Some(5_400)), 300);
         assert_eq!(offer(false, 600, None), 300);
-        assert_eq!(offer(true, 1, None), 0);
+        assert_eq!(offer(true, 1, None), 1);
     }
 
     #[test]

@@ -536,7 +536,7 @@ unsafe fn goto(s: &mut State, me: [u64; 2], to: &str, now: u64) {
         // parked cars stay), the last float 0.
         call(s.image + SET_ENTITY_COORDS, &[me[0], me[1], p[0], p[1], 0, 0, 0, 0, 0]);
         if let Some(h) = heading {
-            call(s.image + SET_ENTITY_HEADING, &[me[0], me[1], u64::from(h.to_bits())]);
+            call(s.image + SET_ENTITY_HEADING, &[me[0], me[1], u64::from(h.to_radians().to_bits())]);
         }
         let after = unplace(&call(s.image + GET_ENTITY_COORDS, &[me[0], me[1], 1]));
         tracing::info!(

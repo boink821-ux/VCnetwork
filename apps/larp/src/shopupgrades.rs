@@ -72,6 +72,8 @@ const OP_UPS: [(&str, [K; 3]); OPS.len()] = [
     ("Palmer Fishing Dock", [K::UP_DOCK_BULK, K::UP_DOCK_PREMIUM, K::UP_DOCK_STOCKROOM]),
     ("Westline Warehouse", [K::UP_WESTLINE_BULK, K::UP_WESTLINE_PREMIUM, K::UP_WESTLINE_STOCKROOM]),
     ("Northwood Sawmill", [K::UP_NORTHWOOD_BULK, K::UP_NORTHWOOD_PREMIUM, K::UP_NORTHWOOD_STOCKROOM]),
+    ("Cottonmouth Meth Lab", [K::UP_COTTON_BULK, K::UP_COTTON_PREMIUM, K::UP_COTTON_STOCKROOM]),
+    ("Acid Lab", [K::UP_ACID_BULK, K::UP_ACID_PREMIUM, K::UP_ACID_STOCKROOM]),
 ];
 
 const OP_NAMES: [&str; 3] = ["Bulk supplier", "Premium product", "Bigger stockroom"];
@@ -685,13 +687,15 @@ mod tests {
     fn operation_figures_match_the_design() {
         // (name, a day for one load, bulk cost, premium unit, stockroom cap) from the design's table.
         let table = [
-            ("Sunrise RV Park Trailer", 7_600, 48, 275, 50),
+            ("Sunrise RV Park Trailer", 28_800, 144, 990, 50),
             ("Northern Weed Grow", 18_000, 80, 440, 75),
             ("June Warehouse", 38_400, 168, 935, 75),
             ("Farm Fix Lab", 60_000, 200, 1_100, 100),
             ("Palmer Fishing Dock", 100_000, 264, 1_463, 125),
             ("Westline Warehouse", 120_000, 400, 2_200, 100),
             ("Northwood Sawmill", 150_000, 500, 2_750, 100),
+            ("Cottonmouth Meth Lab", 24_000, 240, 1_650, 25),
+            ("Acid Lab", 16_000, 160, 1_100, 25),
         ];
         assert_eq!(table.len(), OPS.len());
         for (k, (name, day, cost, unit, cap)) in table.into_iter().enumerate() {
@@ -704,6 +708,11 @@ mod tests {
             assert_eq!((op.supply_cap() as f32 * stock_scale_with(O_STOCKROOM)) as u32, cap, "{name}");
             // With staff (x 1.5) the stockroom gives x 1.875 (floored).
             assert_eq!((op.cap() as f32 * 1.5 * stock_scale_with(O_STOCKROOM)) as u32, (f64::from(op.cap()) * 1.875) as u32, "{name}");
+            // (The lab is cooked by hand, many loads a day: no such rule. The trailer pays more since 2026-12-24,
+            // the owner's word; its upgrades cost what they did.)
+            if k == 0 || crate::shopempire::lab(k).is_some() || k == crate::shopempire::ACID {
+                continue;
+            }
             // Paybacks at one full load sold a day: about 15 days each.
             let prices = op_prices(k).unwrap();
             let gains = [
@@ -743,7 +752,7 @@ mod tests {
         assert_eq!(row_of(key_of(Row::Biz(0, Some(2)))), None);
         // Each business has a page row and two upgrades, each operation three.
         let sold = (0..OPS.len()).filter(|&i| crate::shopempire::listed(i)).count();
-        assert_eq!((sold, rows().len()), (3, crate::business::BUSINESSES.len() * 3 + sold * 4));
+        assert_eq!((sold, rows().len()), (5, crate::business::BUSINESSES.len() * 3 + sold * 4));
         // The operation pages are the empire's own rows.
         let empire: Vec<u32> = crate::shopempire::rows().iter().map(|e| e.key).collect();
         for i in 0..OPS.len() {
@@ -756,8 +765,8 @@ mod tests {
         assert_eq!(text, "Sells pastries with the coffee. Takings rise to $1,350 a day.");
         assert_eq!(detail(key_of(Row::Biz(0, None))).unwrap().0, crate::business::BUSINESSES[0].key);
         assert_eq!(detail(key_of(Row::Op(0, None))).unwrap().0, op_page(0));
-        assert_eq!(upgrade(Row::Op(0, Some(0))).unwrap().1, "Supplies cost $48 each, not $60.");
-        assert_eq!(upgrade(Row::Op(0, Some(1))).unwrap().1, "Buyers pay $275 a pill, not $250, before the distance bonus.");
+        assert_eq!(upgrade(Row::Op(0, Some(0))).unwrap().1, "Supplies cost $144 each, not $180.");
+        assert_eq!(upgrade(Row::Op(0, Some(1))).unwrap().1, "Buyers pay $990 a pill, not $900, before the distance bonus.");
         assert_eq!(upgrade(Row::Op(0, Some(2))).unwrap().1, "Holds 50 pills and 50 supplies.");
         assert_eq!(lower("VIP tables"), "VIP tables");
         assert_eq!(lower("Guest DJs"), "guest DJs");

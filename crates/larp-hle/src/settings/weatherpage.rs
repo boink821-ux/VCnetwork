@@ -1,6 +1,7 @@
-//! The Weather app: the kinds of weather in the network's own grid.
+//! The Weather & Time app: the kinds of weather in the network's own grid,
+//! and Wait (waitpage.rs) after them.
 
-use super::{App, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, Network, PREV_PAGE, Page, RIGHT, UP, money, on_grid, shop, tr, tr_args};
+use super::{App, AppIcon, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, Network, PREV_PAGE, Page, RIGHT, UP, money, on_grid, shop, tr, tr_args};
 use shop::weather::{self, DYNAMIC, HAARP, KINDS, View, locked};
 
 #[derive(Default)]
@@ -16,9 +17,12 @@ pub(super) fn open(a: &mut App) {
     weather::watch(true);
 }
 
-/// The kinds shown, as places in KINDS.
+/// The tile after the kinds: the Wait page.
+const WAIT: usize = KINDS.len();
+
+/// The kinds shown, as places in KINDS, and Wait.
 fn shown(view: Option<View>) -> Vec<usize> {
-    view.map_or_else(Vec::new, |v| (0..KINDS.len()).filter(|&i| v.there[i]).collect())
+    view.map_or_else(Vec::new, |v| (0..KINDS.len()).filter(|&i| v.there[i]).collect()).into_iter().chain([WAIT]).collect()
 }
 
 impl Browser {
@@ -47,6 +51,10 @@ pub(super) fn act(a: &mut App, act: u32) -> bool {
         a.notice = Some((line, std::time::Instant::now()));
     };
     if let Some(kind) = a.weather.input(&shown(weather::view()), act) {
+        if kind == WAIT {
+            super::waitpage::open(a);
+            return true;
+        }
         if locked(kind) && !v.haarp {
             say(a, tr("Locked. You need HAARP for that."), true);
             return true;
@@ -83,6 +91,7 @@ pub(super) fn page(a: &mut App, notice: Option<String>) -> Page {
     let at = a.weather.at.min(shown.len().saturating_sub(1));
     let now = view.and_then(|v| v.now);
     let card = match shown.get(at) {
+        Some(&WAIT) => [tr("Wait"), String::new(), tr("Let time pass, no rest and no save")],
         Some(&DYNAMIC) => {
             let v = view.unwrap_or_default();
             [tr(KINDS[DYNAMIC].name), tr(if v.dynamic { "On" } else { "Off" }), tr(if v.warned { "Hurricane warning. Evacuate now" } else { KINDS[DYNAMIC].about })]
@@ -96,14 +105,14 @@ pub(super) fn page(a: &mut App, notice: Option<String>) -> Page {
     };
     Page {
         network: Some(Network {
-            title: tr("Weather"),
+            title: tr("Weather & Time"),
             label: tr("Right now"),
             cash: now.map_or_else(|| tr("Mixed"), |k| tr(KINDS[k].name)),
-            apps: shown.iter().map(|&k| (KINDS[k].icon, tr(KINDS[k].name))).collect(),
+            apps: shown.iter().map(|&k| if k == WAIT { (AppIcon::Wait, tr("Wait")) } else { (KINDS[k].icon, tr(KINDS[k].name)) }).collect(),
             chosen: at,
             card,
             change: None,
-            hints: [tr(match (shown.get(at), view) { (Some(&HAARP), Some(v)) if !v.haarp => if a.weather.sure { "A  Yes, buy it" } else { "A  Buy it" }, (Some(&HAARP), _) => "A  Look", (Some(&DYNAMIC), Some(v)) if v.dynamic => "A  Turn off", (Some(&DYNAMIC), _) => "A  Turn on", _ => "A  Change to this" }), tr("B  Back")],
+            hints: [tr(match (shown.get(at), view) { (Some(&WAIT), _) => "A  Open", (Some(&HAARP), Some(v)) if !v.haarp => if a.weather.sure { "A  Yes, buy it" } else { "A  Buy it" }, (Some(&HAARP), _) => "A  Look", (Some(&DYNAMIC), Some(v)) if v.dynamic => "A  Turn off", (Some(&DYNAMIC), _) => "A  Turn on", _ => "A  Change to this" }), tr("B  Back")],
             notice,
             ..Network::default()
         }),
@@ -116,7 +125,9 @@ fn a_press_asks_for_the_kind_under_the_cursor() {
     let mut there = [true; KINDS.len()];
     there[2] = false;
     let s = shown(Some(View { there, ..View::default() }));
-    assert_eq!(s, [0, 1, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(s, [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, WAIT]);
+    // Wait is there even before the sky was read.
+    assert_eq!(shown(None), [WAIT]);
     assert!(!locked(0) && !locked(DYNAMIC) && !locked(HAARP) && (1..=8).all(locked));
     let mut b = Browser { open: true, ..Browser::default() };
     assert_eq!(b.input(&s, CONFIRM), Some(0));

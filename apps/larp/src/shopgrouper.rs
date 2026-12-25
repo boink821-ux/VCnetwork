@@ -1,4 +1,5 @@
-//! Pete's runs (a contact in Crew's messages): by night he drops bales in the
+//! Brian's runs (a contact in Messages; Pete's until 2026-12-24, and still so
+//! in the save's lines and the settings' names): by night he drops bales in the
 //! sea off the south-west coast; they are fetched by boat and sold to Skeeter,
 //! who waits at a shack on a point of the Grassrivers. A bale is taken up by
 //! coming close to it, without a prompt, so that nothing is in the way at the
@@ -8,6 +9,7 @@
 //! `pete`); the rooms' maker thread makes the bales (a site's extras) and
 //! Skeeter.
 
+use crate::shopbrian::{Lab, Says};
 use super::{call, lottest, mm3, place, ray, read, spawn_allowed, staff, u64_at, unplace, vehicles_near, Extra, IS_MODEL_IN_CDIMAGE, TASK_UNPIN};
 use crate::modaddr::Addr;
 use crate::modsave;
@@ -156,12 +158,35 @@ const ME_BIG: u8 = 25;
 const BIG: u8 = 26;
 const BIG_SPOT: u8 = 27;
 const BIG_COPS: u8 = 28;
-const KINDS: u8 = 29;
+/// The acid lab he lets (the owner's wish, 2026-12-24; shopbrian.rs): what he
+/// is told, then what he says to it.
+const ME_RENT: u8 = 29;
+const ME_BACK: u8 = 30;
+const ME_SURE: u8 = 31;
+const ME_KEEP: u8 = 32;
+const ME_OWE: u8 = 33;
+const LAB_INTRO: u8 = 34;
+const N_RENTED: u8 = 35;
+const LAB_YOURS: u8 = 36;
+const LAB_BROKE: u8 = 37;
+const LAB_STRANGER: u8 = 38;
+const LAB_NOT_NOW: u8 = 39;
+const N_GAVE: u8 = 40;
+const LAB_GAVE: u8 = 41;
+const LAB_PAID: u8 = 42;
+const LAB_LATE: u8 = 43;
+const LAB_TOOK: u8 = 44;
+const LAB_BOUGHT: u8 = 45;
+const LAB_SURE: u8 = 46;
+const LAB_KEEP: u8 = 47;
+const LAB_OWE: u8 = 48;
+const LAB_SQUARE: u8 = 49;
+const KINDS: u8 = 50;
 
 fn who(kind: u8) -> Who {
     match kind {
-        ..=ME_OFF | ME_BIG => Who::Me,
-        N_BALE | N_SOLD => Who::Note,
+        ..=ME_OFF | ME_BIG | ME_RENT..=ME_OWE => Who::Me,
+        N_BALE | N_SOLD | N_RENTED | N_GAVE => Who::Note,
         _ => Who::Friend,
     }
 }
@@ -202,6 +227,29 @@ fn text(kind: u8, v: u32) -> String {
         // (`v`: how many, and a hundred times the load; of before that, 4.)
         N_BALE => format!("{} of {} bales picked up", v % 100, if v >= 100 { v / 100 } else { FEW as u32 }),
         N_SOLD => format!("Sold to Skeeter for {}", money(v.into())),
+        // (`v`: the rent of a day.)
+        ME_RENT => format!("Rent me the lab, {} a day", money(v.into())),
+        ME_BACK => "I'm done with the lab".into(),
+        ME_SURE => "Yeah, take it back".into(),
+        ME_KEEP => "Nah, I'll keep it".into(),
+        ME_OWE => "Do I owe you?".into(),
+        LAB_INTRO => "its brian. i got a lab in key lento if you want to rent it".into(),
+        N_RENTED => "You're renting the Acid Lab".into(),
+        LAB_YOURS => pick(&["its yours. dont burn it down", "deal. keep it quiet over there"]),
+        LAB_BROKE => pick(&["with what money. call me when your bank has some", "your bank says no. so i say no"]),
+        LAB_STRANGER => "i dont rent to just anybody. get yourself a real business first".into(),
+        LAB_NOT_NOW => pick(&["not now. get out of there first then we talk", "finish up at the lab first"]),
+        N_GAVE => "You gave the lab back".into(),
+        LAB_GAVE => pick(&["alright. i got it from here", "fine by me. door is always open. for money"]),
+        LAB_PAID => pick(&["got the rent. good man", "rent came in. see you tomorrow", "paid on time. i like that"]),
+        LAB_LATE => pick(&["rents late man. put money in your bank", "you forget something? rent. today"]),
+        LAB_TOOK => "you never paid me man. im taking the lab back".into(),
+        LAB_BOUGHT => pick(&["you bought it huh. well its your problem now", "ok big shot. enjoy your lab"]),
+        LAB_SURE => pick(&["whatever is in there stays with me. you sure", "you leave it, its all mine. upgrades too. sure about that"]),
+        LAB_KEEP => pick(&["thats what i thought", "good. keep the money coming"]),
+        // (`v`: what he owes.)
+        LAB_OWE => format!("yeah you do. {}. put it in your bank and ill take it", money(v.into())),
+        LAB_SQUARE => pick(&["nah youre good. i take it out of your bank every day", "were square. for today"]),
         _ => String::new(),
     }
 }
@@ -387,6 +435,8 @@ struct State {
     next: u64,
     epoch: i64,
     photo: Option<Option<PathBuf>>,
+    /// He asked whether he means to give the lab back.
+    asks: bool,
     /// The weed of bale n on its way into the bag, since when, and tries.
     taking: Option<(usize, Option<u64>, u64, u8)>,
     selling: Option<(u64, u32, u64)>,
@@ -410,7 +460,7 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     kept: Kept { run: Run::None, rest: 0, runs: 0, loaded: 0, pay: 0, place: 0, hot: false, gang: false, big: false, big_pay: 0, unread: 0, log: Vec::new() },
-    generation: 0, due: Vec::new(), next: 0, epoch: 0, photo: None, taking: None, selling: None, bales_at: [None; BALES], looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, boats: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None,
+    generation: 0, due: Vec::new(), next: 0, epoch: 0, photo: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, boats: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None,
 });
 
 fn state() -> MutexGuard<'static, State> {
@@ -427,6 +477,7 @@ pub(crate) fn restore(lines: &[String]) {
     tracing::info!("pete: {:?}, {} runs, rest till {}", kept.run, kept.runs, kept.rest);
     let mut s = state();
     s.kept = kept;
+    s.asks = false;
     s.due.clear();
     (s.taking, s.selling, s.said, s.last) = (None, None, None, None);
     (s.ground, s.ground_since, s.talk) = (None, None, None);
@@ -449,7 +500,7 @@ pub(crate) fn markers() -> Vec<Marker> {
     match s.kept.run {
         Run::Fetch { drop, got, .. } => (0..load_of(s.kept.big)).filter(|i| got & 1 << i == 0).map(|i| {
             let p = bale(drop, i);
-            pin(i as u32 + 1, [p[0], p[1], 1.0], "Pete's bale")
+            pin(i as u32 + 1, [p[0], p[1], 1.0], "Brian's bale")
         }).collect(),
         Run::Deliver { .. } => {
             let c = PLACES[usize::from(s.kept.place)];
@@ -463,6 +514,25 @@ pub(crate) fn markers() -> Vec<Marker> {
 fn bale(drop: u8, i: usize) -> [f32; 2] {
     let c = DROPS[usize::from(drop) % DROPS.len()];
     [c[0] + SPREAD[i][0], c[1] + SPREAD[i][1]]
+}
+
+/// What he can text about the lab: a kind and its number.
+fn lab_replies(lab: Lab, asks: bool) -> Vec<(u8, u32)> {
+    if lab.rented && asks {
+        vec![(ME_SURE, 0), (ME_KEEP, 0)]
+    } else if lab.rented {
+        vec![(ME_OWE, 0), (ME_BACK, 0)]
+    } else if lab.owned {
+        vec![]
+    } else {
+        vec![(ME_RENT, u32::try_from(lab.a_day).unwrap_or(0))]
+    }
+}
+
+/// All he can text him now, the runs first.
+fn all_replies(run: Run, trusts: bool, lab: Lab, asks: bool) -> Vec<(u8, u32)> {
+    let runs = if lab.rented && asks { vec![] } else { replies(run, trusts) };
+    runs.into_iter().map(|k| (k, 0)).chain(lab_replies(lab, asks)).collect()
 }
 
 /// `trusts`: he has cocaine for him too.
@@ -553,7 +623,7 @@ impl State {
                 self.kept.loaded = 0;
                 self.later(now, SOON, if self.kept.big { BIG_SPOT } else { SPOT }, v);
                 tracing::info!("pete: a run for {} (cocaine {}, police {}, Kingfishers {}): Skeeter at place {}, drop {drop} at {:?}, till {}", self.kept.pay, self.kept.big, self.kept.hot, self.kept.gang, self.kept.place, DROPS[usize::from(drop)], sunup(self.epoch));
-                menu::status("Pete marked the bales on your map. Bring a boat.");
+                menu::status("Brian marked the bales on your map. Bring a boat.");
                 crate::shopmap::refresh();
             }
             ME_NO => {
@@ -568,6 +638,22 @@ impl State {
             }
         }
         tracing::info!("pete: he sent {reply} ({}): {:?}", text(reply, 0), self.kept.run);
+    }
+
+    /// He sent something about the lab; what shopempire.rs is to do.
+    fn sent_lab(&mut self, reply: u8, lab: Lab, now: u64) -> Option<u8> {
+        let (_, v) = lab_replies(lab, self.asks).into_iter().find(|r| r.0 == reply)?;
+        self.kept.say(reply, v);
+        let v = now as u32 / 1_000;
+        self.asks = reply == ME_BACK;
+        match reply {
+            ME_BACK => self.later(now, 1_200, LAB_SURE, v),
+            ME_KEEP => self.later(now, 1_200, LAB_KEEP, v),
+            ME_OWE if lab.owed > 0 => self.later(now, 1_200, LAB_OWE, u32::try_from(lab.owed).unwrap_or(0)),
+            ME_OWE => self.later(now, 1_200, LAB_SQUARE, v),
+            _ => return Some(reply),
+        }
+        None
     }
 
     /// What the clock brings.
@@ -586,7 +672,7 @@ impl State {
                 if got == 0 {
                     self.end();
                     self.later(now, 0, LATE, v);
-                    menu::status("The sun is up. Pete's bales are gone.");
+                    menu::status("The sun is up. Brian's bales are gone.");
                 } else {
                     self.kept.run = Run::Deliver { got: bales_of(got) as u8, until };
                     self.later(now, 0, SUN, v);
@@ -656,32 +742,74 @@ static BALE: Mutex<Option<u64>> = Mutex::new(None);
 
 /// He sent `reply`, from the messages page.
 pub(crate) fn sent(reply: u8) {
+    let now = crate::shop::now_ms();
+    if !(ME_RENT..=ME_OWE).contains(&reply) {
+        state().sent(reply, now);
+        return;
+    }
+    let lab = crate::shopempire::lab_now();
+    let does = state().sent_lab(reply, lab, now);
+    // (Not with the talk held: the answer comes back through `lab_says`.)
+    match does {
+        Some(ME_RENT) => crate::shopempire::text_rent(),
+        Some(_) => crate::shopempire::text_back(),
+        None => {}
+    }
+}
+
+/// What came of the lab, from shopempire.rs.
+pub(crate) fn lab_says(what: Says) {
     let mut s = state();
     let now = crate::shop::now_ms();
-    s.sent(reply, now);
+    let v = now as u32 / 1_000;
+    s.asks = false;
+    let kind = match what {
+        Says::Rented => {
+            s.kept.say(N_RENTED, 0);
+            LAB_YOURS
+        }
+        Says::Broke => LAB_BROKE,
+        Says::Stranger => LAB_STRANGER,
+        Says::NotNow => LAB_NOT_NOW,
+        Says::GaveBack => {
+            s.kept.say(N_GAVE, 0);
+            LAB_GAVE
+        }
+        Says::Paid => LAB_PAID,
+        Says::Late => LAB_LATE,
+        Says::TookBack => LAB_TOOK,
+        Says::Bought => LAB_BOUGHT,
+    };
+    s.later(now, 1_200, kind, v);
 }
 
 /// The contact, with `shown`: his thread is on the screen.
 pub(crate) fn contact(shown: bool) -> Contact {
+    let lab = crate::shopempire::lab_now();
     let mut s = state();
+    if s.kept.log.is_empty() && !lab.owned && modsave::ready() {
+        s.kept.say(LAB_INTRO, 0);
+    }
     if shown {
         s.kept.unread = 0;
     }
-    let photo = s.photo.get_or_insert_with(|| Some(crate::shopphone::pictures().join("guards").join("pete.png")).filter(|p| p.is_file())).clone();
+    let photo = crate::shopcontacts::photo("brian").or_else(|| s.photo.get_or_insert_with(|| Some(crate::shopphone::pictures().join("guards").join("brian.png")).filter(|p| p.is_file())).clone());
     let now = crate::shop::now_ms();
     let run = s.kept.run;
     Contact {
-        name: "Pete",
+        name: "Brian",
         photo,
         status: match run {
+            _ if lab.owed > 0 => "Wants his rent",
             Run::Offered { .. } => "Has work for you",
             Run::Fetch { .. } | Run::Deliver { .. } => "On a job",
             Run::None if s.epoch < s.kept.rest => "Laying low",
+            Run::None if lab.rented => "Your landlord",
             Run::None => "Flies at night",
         },
         near: false,
         lines: s.kept.log.iter().map(|&(k, v)| Line { who: who(k), text: kept(text(k, v)), sticker: sticker(k) }).collect(),
-        replies: replies(run, s.kept.runs >= TRUST).into_iter().map(|k| (k, kept(text(k, 0)))).collect(),
+        replies: all_replies(run, s.kept.runs >= TRUST, lab, s.asks).into_iter().map(|(k, v)| (k, kept(text(k, v)))).collect(),
         unread: s.kept.unread,
         typing: s.due.iter().any(|d| d.0 < now + 1_800),
     }
@@ -713,7 +841,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
             let (_, kind, v) = s.due.remove(0);
             s.kept.say(kind, v);
             if matches!(kind, HEY | LATE) {
-                menu::status("Pete texted you. Open Crew in VC Network.");
+                menu::status("Brian texted you. Open Messages in VC Network.");
             }
         }
         if matches!(s.kept.run, Run::None | Run::Offered { .. }) && s.selling.is_none() && s.said.is_none() {
@@ -892,7 +1020,7 @@ unsafe fn sell(image: usize, inventory: u32, s: &mut State, pos: Pos, wanted: i3
 
 fn paid(s: &mut State, pay: u32, now: u64) {
     let v = s.kept.runs;
-    crate::shopbank::put(pay.into(), "Pete's run");
+    crate::shopbank::put(pay.into(), "Brian's run");
     s.kept.say(N_SOLD, pay);
     s.kept.runs += 1;
     s.end();
@@ -968,7 +1096,7 @@ pub(super) unsafe fn maker_tick(image: usize, maker: super::Maker, me: Entity, n
                 }
                 a.entity = e;
                 call(image + MISSION_ENTITY, &[e[0], e[1], 1, 1]);
-                call(image + SET_HEADING, &[e[0], e[1], u64::from(a.at[3].to_bits())]);
+                call(image + SET_HEADING, &[e[0], e[1], u64::from(a.at[3].to_radians().to_bits())]);
                 for (native, v) in [(BLOCK_EVENTS, 1u64), (KEEP_TASK, 1), (INVINCIBLE, 1)] {
                     call(image + native, &[e[0], e[1], v]);
                 }
@@ -1132,7 +1260,7 @@ unsafe fn sets_out(image: usize, maker: super::Maker, me: Entity, s: &mut State,
         LOOK.store(now + 1_000, std::sync::atomic::Ordering::Relaxed);
         // (The second comes from his side.)
         let turned = if s.patrol.is_empty() { 0.0 } else { 90.0 };
-        let facing = f32::from_bits(call(image + GET_HEADING, &me)[0] as u32) + turned;
+        let facing = f32::from_bits(call(image + GET_HEADING, &me)[0] as u32).to_degrees() + turned;
         let Some(at) = set_out(here, facing, |x, y| {
             let top = [20.0, 120.0].into_iter().find_map(|z| crate::shopphotos::water(image, x, y, z))?;
             let bed = ray(image, [x, y, top + 6.0], [x, y, top - 30.0], 1).map(|h| h.1[2]);
@@ -1323,13 +1451,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn brian_lets_the_lab_and_asks_twice_before_he_takes_it_back() {
+        let mut s = state();
+        let was = std::mem::take(&mut s.kept);
+        let mut lab = Lab { a_day: 5_000, ..Lab::default() };
+        assert_eq!(all_replies(Run::None, false, lab, false).iter().map(|&(k, v)| text(k, v)).collect::<Vec<_>>(), ["Got any work?", "Rent me the lab, $5,000 a day"]);
+        assert_eq!(s.sent_lab(ME_RENT, lab, 10), Some(ME_RENT));
+        lab = Lab { owned: true, rented: true, ..lab };
+        // (Not offered: nothing is sent.)
+        assert_eq!((s.sent_lab(ME_RENT, lab, 30), s.sent_lab(ME_SURE, lab, 30)), (None, None));
+        assert_eq!(s.sent_lab(ME_BACK, lab, 30), None);
+        assert_eq!(all_replies(Run::None, true, lab, s.asks), [(ME_SURE, 0), (ME_KEEP, 0)]);
+        assert_eq!(s.sent_lab(ME_SURE, lab, 40), Some(ME_SURE));
+        // Bought: only the runs are left.
+        assert_eq!(all_replies(Run::None, false, Lab { owned: true, ..Lab::default() }, false), [(ME_ASK, 0)]);
+        assert!((0..KINDS).all(|k| !text(k, 3).is_empty() && text(k, 3).is_ascii()));
+        s.kept = was;
+        s.due.clear();
+        s.asks = false;
+    }
+
+    #[test]
     fn every_text_is_there_and_fits() {
         for k in 0..KINDS {
             for v in 0..4 {
                 let t = text(k, v);
                 assert!(!t.is_empty() && t.len() <= 80 && t.is_ascii(), "{k}: {t}");
             }
-            assert_eq!(k <= ME_OFF || k == ME_BIG, who(k) == Who::Me);
+            assert_eq!(k <= ME_OFF || k == ME_BIG || (ME_RENT..=ME_OWE).contains(&k), who(k) == Who::Me);
         }
         assert_eq!(kept("same".into()).as_ptr(), kept("same".into()).as_ptr());
         for run in [Run::None, Run::Offered { told: false }, Run::Offered { told: true }, Run::Fetch { drop: 0, got: 0, until: 0 }, Run::Deliver { got: 1, until: 0 }] {
@@ -1353,7 +1502,7 @@ mod tests {
 
     #[test]
     fn a_run_from_the_offer_to_the_last_bale() {
-        let mut s = State { kept: Kept::default(), generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 12 * HOUR, photo: None, taking: None, selling: None, bales_at: [None; BALES], looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, boats: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None };
+        let mut s = State { kept: Kept::default(), generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 12 * HOUR, photo: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, boats: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None };
         // Not by day.
         s.clock(1);
         assert_eq!(s.kept.run, Run::None);
@@ -1389,7 +1538,7 @@ mod tests {
     #[test]
     fn after_five_runs_he_has_cocaine_too() {
         let k = Kept { run: Run::Offered { told: false }, runs: TRUST - 1, ..Kept::default() };
-        let mut s = State { kept: k, generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 21 * HOUR, photo: None, taking: None, selling: None, bales_at: [None; BALES], looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, boats: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None };
+        let mut s = State { kept: k, generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 21 * HOUR, photo: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, boats: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None };
         s.sent(ME_WHAT, 1);
         s.sent(ME_BIG, 2);
         assert_eq!((s.kept.run, s.kept.big), (Run::Offered { told: true }, false));

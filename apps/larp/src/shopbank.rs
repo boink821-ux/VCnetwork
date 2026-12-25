@@ -39,9 +39,11 @@ struct State {
     asked: Option<(i64, Instant)>,
     job: Option<u64>,
     look: Option<Instant>,
+    /// Money for testing this save has had (`test_money`).
+    given: i64,
 }
 
-const NONE: State = State { balance: 0, log: VecDeque::new(), waiting: Vec::new(), tickets: 0, asked: None, job: None, look: None };
+const NONE: State = State { balance: 0, log: VecDeque::new(), waiting: Vec::new(), tickets: 0, asked: None, job: None, look: None, given: 0 };
 static STATE: Mutex<State> = Mutex::new(NONE);
 /// The title's day at the last tick.
 static TODAY: AtomicI64 = AtomicI64::new(0);
@@ -51,6 +53,13 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 }
 
 impl State {
+    /// The save has had `want` for testing after this, no more and no less.
+    fn give(&mut self, want: i64) -> bool {
+        let more = want - std::mem::replace(&mut self.given, want);
+        self.book(more, "Test money");
+        more != 0
+    }
+
     fn book(&mut self, amount: i64, what: &str) {
         if amount == 0 {
             return;
@@ -115,6 +124,9 @@ pub(crate) fn take(ticket: u64) -> Option<Outcome> {
 pub(crate) fn save_lines() -> Vec<String> {
     let s = state();
     let mut lines = Vec::new();
+    if s.given > 0 {
+        lines.push(format!("bank given {}", s.given));
+    }
     if s.balance > 0 || !s.log.is_empty() {
         lines.push(format!("bank has {}", s.balance));
         // (The oldest first; the name last, its spaces kept by a mark.)
@@ -128,6 +140,7 @@ pub(crate) fn restore(lines: &[String]) {
     for w in crate::modsave::tagged(lines, "bank") {
         match w[..] {
             ["has", n] => s.balance = n.parse::<i64>().unwrap_or(0).clamp(0, MOST),
+            ["given", n] => s.given = n.parse::<i64>().unwrap_or(0).clamp(0, MOST),
             ["log", day, amount, what] => if let (Ok(day), Ok(amount)) = (day.parse(), amount.parse()) {
                 s.log.push_front(Entry { day, amount, what: what.replace('_', " ") });
                 s.log.truncate(KEPT);
@@ -155,6 +168,9 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         TODAY.store(clock.div_euclid(DAY), Ordering::Relaxed);
     }
     let mut s = state();
+    if s.give(crate::shopconfig::int(crate::shopconfig::K::TEST_MONEY).into()) {
+        tracing::info!("bank: test money is {} now, balance {}", s.given, s.balance);
+    }
     bank::set_balance(s.balance);
     if let Some(ticket) = s.job {
         let Some(o) = shopmoney::take(ticket) else { return };
@@ -233,6 +249,20 @@ mod tests {
         assert_eq!((state().balance, bank::view().balance), (40, 40));
         restore(&[]);
         assert_eq!((state().balance, bank::view().balance), (0, 0));
+    }
+
+    #[test]
+    fn test_money_comes_once_and_goes_again() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        restore(&["bank has 4900".into()]);
+        assert!(state().give(80_000_000) && !state().give(80_000_000));
+        assert_eq!(balance(), 80_004_900);
+        // Saved with it: not given again. Left at 0: what is left goes.
+        restore(&save_lines());
+        assert!(!state().give(80_000_000) && balance() == 80_004_900);
+        assert!(charge(5_000, "Rent") && state().give(0));
+        assert_eq!((balance(), save_lines()[0].as_str()), (0, "bank has 0"));
+        restore(&[]);
     }
 
     #[test]

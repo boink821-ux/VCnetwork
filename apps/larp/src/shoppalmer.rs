@@ -25,7 +25,7 @@ const NOBODY: u32 = 0x252f_f97d;
 /// by themselves (the title's own map colours the RV park up to some 175 m
 /// from the spot); the June Warehouse is in town, a club 104 m off; Palmer's
 /// buildings are 30-50 m from its spot. The last two have no gang.
-const REACH: [(f32, f32); shopempire::OPS.len()] = [(220., 80.), (220., 80.), (95., 30.), (220., 80.), (120., 50.), (30., 10.), (30., 10.)];
+const REACH: [(f32, f32); shopempire::OPS.len()] = [(220., 80.), (220., 80.), (95., 30.), (220., 80.), (120., 50.), (30., 10.), (30., 10.), (30., 10.), (30., 10.)];
 /// Somebody of no gang who attacks him is calmed this near the spot only.
 const OTHERS_M: f32 = 45.;
 const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
@@ -139,7 +139,7 @@ impl Site {
             Self::Business(key) => business::BUSINESSES.iter().find(|b| b.key == key).map_or("business", |b| b.name),
             Self::Operation(i) => shopempire::OPS[i].name,
             Self::UnmappedPair => "Diablo or Pegassi garage",
-            Self::Airfield => "Northern Airfield",
+            Self::Airfield => "Southpoint Airfield",
             Self::Island => shopisland::NAME,
             Self::Parking => "Vice Dock parking",
         }
@@ -1001,7 +1001,7 @@ mod tests {
         assert_eq!(site([x,y,z]), Some(Site::Airfield));
         assert_eq!(site(super::super::hangar::PAD), Some(Site::Airfield));
         assert_eq!(guard_area([x,y,z+25.]).map(|a| a.site), None);
-        assert_eq!(guard_area([x,y-80.,z]).map(|a| a.site), None);
+        assert_eq!(guard_area([x-80.,y,z]).map(|a| a.site), None);
     }
 
     #[test]

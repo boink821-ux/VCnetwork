@@ -12,13 +12,20 @@ pub(super) use pickup::tick;
 pub(crate) use pickup::{available, request};
 
 pub(crate) const AIRFIELD: u32 = 0xfac1_0001;
-pub(crate) const PAD: [f32; 3] = [-4220.5, 5564., 108.15];
-// Wait off the pad, north of the wings of the parked planes (y 5538).
-pub(crate) const PICKUP: [f32; 3] = [PAD[0] - 26., PAD[1] - 15., PAD[2]];
-pub(crate) const HEADING: f32 = 270.;
+/// Southpoint Airfield (owner, 2026-12-24; it was the airfield in the north).
+/// The spot is where Jason stood on the runway in the owner's picture of the
+/// map, read off against "Open GTA 6 Map" by fbritoferreira (CC BY 4.0) to a
+/// few metres. The runway is x -2787 to -2767, y -4600 to -4265. The height is
+/// a guess for the ray that finds the ground.
+pub(crate) const PAD: [f32; 3] = [-2780., -4549., 3.];
+// The paved way to the hangar, west of the runway.
+pub(crate) const PICKUP: [f32; 3] = [-2802., -4495., PAD[2]];
+/// North, down the runway.
+pub(crate) const HEADING: f32 = 0.;
 
 pub(super) fn ground_sites() -> [[f32; 3]; 6] {
-    [PAD, PICKUP, [-4301.,5535.,108.], [-4260.,5535.,108.], [-4200.,5536.,108.], [-4140.,5537.,108.]]
+    let on = |y| [PAD[0], y, PAD[2]];
+    [PAD, PICKUP, on(-4515.), on(-4480.), on(-4440.), on(-4400.)]
 }
 
 // The catalogue's 72 m airliner exceeds the apron. The pickup also

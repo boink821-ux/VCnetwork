@@ -166,6 +166,15 @@ const REL_BETWEEN: Addr = Addr(0x4bd_b410);
 const COMBAT_ATTR: Addr = Addr(0x3cd_7a40);
 const COMBAT_ABILITY: Addr = Addr(0x3cd_79c0);
 const ACCURACY: Addr = Addr(0x4bd_78e0);
+/// SET_PED_SHOOT_RATE (ped 2, 0 to 1000), SET_PED_COMBAT_RANGE (ped 2, 2 far),
+/// SET_PED_COMBAT_MOVEMENT (ped 2, 2 goes at them), IS_PED_SHOOTING (ped 2) and
+/// TASK_DRIVE_BY (ped 2, ped 2, vehicle 2, place 2, range, how often of 100,
+/// bool, pattern).
+const SHOOT_RATE: Addr = Addr(0x3cd_84d0);
+const COMBAT_RANGE: Addr = Addr(0x3cd_7d40);
+const COMBAT_MOVEMENT: Addr = Addr(0x3cd_7cc0);
+const IS_SHOOTING: Addr = Addr(0x4bd_1930);
+const DRIVE_BY: Addr = Addr(0x4bf_9e30);
 /// SET_PED_CONFIG_FLAG (ped 2, flag number, on).
 const CONFIG_FLAG: Addr = Addr(0x4bd_8670);
 const FLEE_ATTRIBUTES: Addr = Addr(0x4bd_8d60);
@@ -283,11 +292,13 @@ const PCF_CANT_WITNESS_CRIMES: u64 = 113;
 /// At most this many guards (see the module text).
 pub(crate) const HIRED: usize = 3;
 /// With the slots of his friends (shopchat.rs), after the hired ones.
-pub(crate) const CAP: usize = HIRED + 4;
+pub(crate) const CAP: usize = HIRED + 5;
 
 #[path = "shopchat.rs"]
-mod chat;
-pub(super) use chat::{EPOCH, Rage, rage_due, rage_over};
+pub(crate) mod chat;
+/// The game's clock, as the maker thread last read it: it stands still while
+/// the game is paused.
+static EPOCH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Wages for at most this many days at once (a clock jump, a long sleep).
 const MOST_DAYS: i64 = 7;
 
@@ -327,7 +338,7 @@ const ASSAULT: u32 = 0xb718_0766;
 /// Models: vise's ped catalogue. The second and third are also the staff of
 /// the cruise ship and of Panda Key (posted_security, shopislandsecurity.rs);
 /// the friends' numbers are those of their slots.
-pub(crate) static TIERS: [Tier; 12] = [
+pub(crate) static TIERS: [Tier; 8] = [
     person("Watchman", "watchman", &["s_m_x_aa_navycasual_00", "s_m_x_aa_navycombat_00", "s_m_x_aa_securityguard_00"], &[PISTOL, REVOLVER], 1.0, 35, false),
     person("Agent", "agent", &["s_m_x_privatesecuritybodyguard_00", "s_m_x_aa_privatesecurityhigh_00", "s_m_x_aa_securityguard_00"], &[SMG, SHOTGUN], 2.0, 55, false),
     person("Private contractor", "contractor", &["s_m_x_aa_privatesecurityhighend_00", "s_m_x_di_privatesecurity_00", "s_m_x_aa_privatesecurityhigh_00"], &[CARBINE, ASSAULT], 2.5, 65, false),
@@ -337,78 +348,10 @@ pub(crate) static TIERS: [Tier; 12] = [
     person("Cal", "Cal", &["cs_cal", "a_m_x_aa_scubaboat_mixed_mixed_mid_00"], &[PISTOL, SHOTGUN], 1.75, 40, true),
     person("Dunk", "Dunk", &["cs_dunk", "cs_dunk_porter"], &[REVOLVER, SHOTGUN], 1.25, 30, true),
     person("Vicki", "Vicki", &["cs_vicki", "cs_vicky"], &[PISTOL, SMG], 1.5, 45, true),
-    person("Patrolman", "patrolman", &["s_m_x_aa_navycombat_00", "s_m_x_aa_securityguardwarehouse_00", "s_m_x_aa_securityguard_00"], &[PISTOL, REVOLVER], 1.25, 40, false),
-    person("Patrol officer", "patrol officer", &["s_m_x_aa_navycombat_00", "s_m_x_aa_securityguardwarehouse_00", "s_m_x_aa_securityguard_00"], &[SHOTGUN, PISTOL], 1.25, 40, false),
-    person("Agent, second", "agent", &["s_m_x_aa_navycombat_00", "s_m_x_privatesecuritybodyguard_00"], &[SMG, PISTOL], 2.0, 55, false),
-    person("Contractor", "contractor", &["s_m_x_aa_lightarmoredswat_00", "s_m_x_aa_navycombat_00", "s_m_x_di_privatesecurity_00"], &[CARBINE, ASSAULT], 2.5, 65, false),
-    person("Operator", "operator", &["s_m_x_aa_armoredswat_00", "s_m_x_aa_navycombat_00", "s_m_x_aa_privatesecurityhighend_00"], &[ASSAULT, CARBINE], 4.0, 75, false),
+    // (The rapper; the owner's wish, 2026-12-24.)
+    person("DWNPLY", "DWNPLY", &["cs_dwnply"], &[PISTOL, SMG], 1.5, 40, true),
 ];
 
-/// A Merryweather contract: who comes, its deposit and what it costs a day
-/// (shopconfig's).
-pub(crate) struct Unit {
-    pub(crate) name: &'static str,
-    /// Tiers, one for each slot taken.
-    members: &'static [usize],
-    team: &'static str,
-    weapons: &'static str,
-    fee: K,
-    wage: K,
-    about: &'static str,
-}
-
-pub(crate) static UNITS: [Unit; 5] = [
-    Unit { name: "Watchman", members: &[0], team: "1 soldier", weapons: "Pistol", fee: K::MW_WATCH_FEE, wage: K::MW_WATCH_WAGE,
-        about: "One ex-soldier in boots and cargo pants, awake for most of the shift. He follows you, rides in your car and fights anyone who attacks you." },
-    Unit { name: "Patrol unit", members: &[7, 8, 7], team: "3 soldiers", weapons: "Pistols, shotgun", fee: K::MW_PATROL_FEE, wage: K::MW_PATROL_WAGE,
-        about: "Three soldiers in combat fatigues, one training video. They follow you, ride in your car and fight anyone who attacks you." },
-    Unit { name: "Close protection", members: &[9, 9], team: "2 operators", weapons: "Submachine guns", fee: K::MW_CLOSE_FEE, wage: K::MW_CLOSE_WAGE,
-        about: "Two operators in combat uniform with submachine guns and twice a watchman's health. They clear every room, even the bathroom." },
-    Unit { name: "Contractor team", members: &[10, 10, 10], team: "3 contractors", weapons: "Carbine rifles", fee: K::MW_CONTRACTOR_FEE, wage: K::MW_CONTRACTOR_WAGE,
-        about: "Three contractors in heavy combat gear who are not allowed back in four countries. Good shots, with two and a half times a watchman's health." },
-    Unit { name: "Black ops", members: &[11, 11, 11], team: "3 operators", weapons: "Assault rifles", fee: K::MW_BLACK_FEE, wage: K::MW_BLACK_WAGE,
-        about: "Three operators in full armor, with four times a watchman's health. This contract does not exist." },
-];
-
-impl Unit {
-    pub(crate) fn fee(&self) -> u32 {
-        crate::shopconfig::money(self.fee)
-    }
-
-    fn wage(&self) -> u32 {
-        crate::shopconfig::money(self.wage)
-    }
-
-    /// Who is in each slot when all of them are there.
-    fn slots(&self) -> [Option<usize>; HIRED] {
-        std::array::from_fn(|i| self.members.get(i).copied())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Catalogue keys: 0x4247_0000 ("BG") | 0xff the summary, | 0x11-0x15 a unit
-// (0x01-0x05 were the old guards and are the friends' pictures), | 0x100 the
-// row that ends the contract (the shop's other ranges: 0x5041_0000 packs,
-// 0x5354_4100 stash, 0x5052_5600 privacy, 0xe3e0_0000 the empire).
-
-const KEY_BASE: u32 = 0x4247_0000;
-const KEY_MASK: u32 = 0xffff_0000;
-pub(crate) const SUMMARY: u32 = KEY_BASE | 0xff;
-
-const FIRST_UNIT: u32 = 0x11;
-const END: u32 = KEY_BASE | 0x100;
-
-fn unit_key(u: usize) -> u32 {
-    KEY_BASE | (FIRST_UNIT + u as u32)
-}
-
-pub(crate) fn is_ours(key: u32) -> bool {
-    key == SUMMARY || key == END || unit_of_key(key).is_some()
-}
-
-fn unit_of_key(key: u32) -> Option<usize> {
-    (key & KEY_MASK == KEY_BASE).then(|| ((key & 0xffff) as usize).wrapping_sub(FIRST_UNIT as usize)).filter(|&u| u < UNITS.len())
-}
 
 /// Bodyguards are on (proven in runs 700-729; the lead, 2026-12-12); a test
 /// may turn them off with `LARP_GUARDS=0`: no rows (the phone's Bodyguards
@@ -426,6 +369,10 @@ static SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// 0 nowhere, 1 a home, 2 his yacht, 3 the cruise ship, 4 a business's room
 /// (the club). Set by the maker tick, read by the summary's lines.
 static OFF_PLACE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(super) fn off_place_now() -> u8 {
+    OFF_PLACE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The place the guards stay out of now (OFF_PLACE's numbers): a home or a
 /// business entered through its door, aboard his yacht (on its deck, inside its box), aboard or below on
@@ -482,56 +429,8 @@ unsafe fn aboard_yacht(image: usize, pos: [f32; 3]) -> bool {
     }
 }
 
-/// The deposit of a unit's row (the catalogue's price for it; none for the
-/// other rows).
-pub(crate) fn fee_of(key: u32) -> Option<u32> {
-    unit_of_key(key).map(|u| UNITS[u].fee())
-}
-
-pub(crate) fn rows() -> Vec<menu::Entry> {
-    let mut v = vec![menu::Entry { key: SUMMARY, name: "  Merryweather: wait or follow".to_owned() }];
-    for (u, unit) in UNITS.iter().enumerate() {
-        v.push(menu::Entry { key: unit_key(u), name: format!("  {} {}", unit.name, crate::shopconfig::short_money(unit.fee())) });
-    }
-    v.push(menu::Entry { key: END, name: "  End the contract".to_owned() });
-    v
-}
-
-/// The phone's description of row `key`: the page it is a button of (a
-/// dismiss row: the summary), its name, its text.
-pub(crate) fn detail(key: u32) -> Option<(Option<u32>, String, String)> {
-    if key == SUMMARY {
-        return Some((None, "Your contract".to_owned(), "Your Merryweather unit. Tell them to wait here or to follow you, or end the contract. The daily rate is taken from your money at midnight, game time. If one of them is killed, another comes at midnight for a tenth of the deposit.".to_owned()));
-    }
-    if let Some(u) = unit_of_key(key) {
-        return Some((None, UNITS[u].name.to_owned(), UNITS[u].about.to_owned()));
-    }
-    (key == END).then(|| (Some(SUMMARY), "End the contract".to_owned(), String::new()))
-}
-
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested).
-
-/// The days of wages owed at day `today` when they are paid to `paid`: none
-/// when the clock is behind (an older save), at most MOST_DAYS.
-fn days_owed(paid: i64, today: i64) -> i64 {
-    (today - paid).clamp(0, MOST_DAYS)
-}
-
-/// Those of a unit who are gone.
-fn lost(unit: &Unit, hired: &[Option<usize>; CAP]) -> u32 {
-    unit.slots().iter().zip(hired).filter(|(m, h)| m.is_some() && h.is_none()).count() as u32
-}
-
-/// What the ones sent in their place cost: a tenth of the deposit each.
-fn refill(unit: &Unit, hired: &[Option<usize>; CAP]) -> u32 {
-    lost(unit, hired) * (unit.fee() / 10)
-}
-
-/// The day number of in-game second `epoch` (midnight starts a day).
-fn day_of(epoch: i64) -> i64 {
-    epoch.div_euclid(86_400)
-}
 
 // ---------------------------------------------------------------------------
 // State.
@@ -703,6 +602,22 @@ impl Wear {
 #[derive(Clone, Copy)]
 struct Body {
     here: Here,
+    /// Getting into the player's car: no fight keeps him from it, and nobody
+    /// tells him to fight till he sits.
+    boards: bool,
+    /// Rooms ms he last fired, was last put on to somebody for not firing,
+    /// and of the next line about it; the looks that saw him fire since.
+    fired_at: u64,
+    pushed_at: u64,
+    fire_line_at: u64,
+    fired: u32,
+    /// Shooting out of the player's car.
+    drives_by: bool,
+    /// The gun last seen in his hands, and when he may be given guns again.
+    gun: u32,
+    regun_at: u64,
+    /// In a vehicle: when the gun may be drawn again.
+    draw_at: u64,
     ped: [u64; 2],
     task: usize,
     holder: [u64; 4],
@@ -786,6 +701,13 @@ impl Body {
             shot_at: 0,
             at: [0.0; 3],
             arrives: false,
+            boards: false,
+            fired_at: 0,
+            pushed_at: 0,
+            fire_line_at: 0,
+            fired: 0,
+            drives_by: false,
+            gun: 0, regun_at: 0, draw_at: 0,
             told_at: 0,
             told: 0,
             told_clock: 0,
@@ -799,20 +721,6 @@ impl Body {
     }
 }
 
-/// What the phone asked for, done on the hook's next tick.
-#[derive(Clone, Copy, Debug)]
-enum Asked {
-    Hire(usize),
-}
-
-/// A money request out: its ticket and what it is for.
-#[derive(Clone, Copy, Debug)]
-enum Job {
-    Hire { unit: usize, fee: u32 },
-    /// `refill`: with those sent for the ones lost.
-    Wages { amount: u32, days: i64, refill: bool },
-}
-
 /// The fight test's person.
 struct Hostile {
     task: usize,
@@ -824,23 +732,12 @@ struct Hostile {
 }
 
 struct State {
-    /// The contract (saved), and whether its lost ones are not paid for now.
-    unit: Option<usize>,
-    bare: bool,
-    /// The tier of the guard in each slot (saved).
+    /// Who is in each slot (saved).
     hired: [Option<usize>; CAP],
-    /// The day their wages are paid to (saved; 0 not known yet).
-    paid_day: i64,
-    /// Wait here (true) or follow (saved).
-    wait: bool,
-    /// The same for each friend (saved).
+    /// Whether each friend waits (true) or follows (saved).
     friend_waits: [bool; chat::FRIENDS],
     cal: Wear,
-    asked: Option<Asked>,
-    job: Option<(u64, Job)>,
-    /// The next wage request not before this (hook ms).
-    wage_retry: u64,
-    /// The hook's next step (100 ms apart; 5 ms while a request is out).
+    /// The hook's next step (100 ms apart).
     hook_at: u64,
     /// The line shown to the player, until.
     notice: Option<(String, Instant)>,
@@ -867,8 +764,6 @@ struct State {
     log_at: u64,
     shots: bool,
     /// Test switches: (what, moment, done).
-    hires: Vec<(usize, u64, bool)>,
-    dos: Vec<(String, u64, bool)>,
     kills: Vec<(usize, u64, bool)>,
     hostiles: Vec<(String, u64, bool)>,
     looks: Vec<(usize, u64, bool)>,
@@ -959,16 +854,9 @@ impl State {
         // Pair consumes the one fixture order. Never leak it through
         // to the single-actor serial queue, even on a rejected drill.
         let s = State {
-            unit: None,
-            bare: false,
             hired: [None; CAP],
-            paid_day: 0,
-            wait: false,
             friend_waits: [false; chat::FRIENDS],
             cal: Wear::default(),
-            asked: None,
-            job: None,
-            wage_retry: 0,
             hook_at: 0,
             notice: None,
             notices: Vec::new(),
@@ -986,8 +874,6 @@ impl State {
             log_every: switch("LARP_GUARDS_LOG").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1000,
             log_at: 0,
             shots: switch("LARP_GUARDS_SHOTS").as_deref() == Some("1"),
-            hires: slot_list("LARP_GUARDS_HIRE"),
-            dos: timed("LARP_GUARDS_DO"),
             kills: slot_list("LARP_GUARDS_KILL"),
             hostiles: timed("LARP_GUARDS_HOSTILE"),
             looks: slot_list("LARP_GUARDS_LOOK"),
@@ -1000,11 +886,8 @@ impl State {
             started: Instant::now(),
         };
         tracing::info!(
-            "guards: {}, at most {HIRED}; units {}; test hires {:?}, actions {:?}, kills {:?}, hostiles {:?}, looks {:?}, log every {} s, recipe {:?}, models {:?}",
+            "guards: {}; kills {:?}, hostiles {:?}, looks {:?}, log every {} s, recipe {:?}, models {:?}",
             if enabled() { "on" } else { "off (LARP_GUARDS=0)" },
-            UNITS.iter().map(|t| format!("{} {} + {} a day", t.name, money(i64::from(t.fee())), money(i64::from(t.wage())))).collect::<Vec<_>>().join(", "),
-            s.hires,
-            s.dos,
             s.kills,
             s.hostiles,
             s.looks,
@@ -1029,12 +912,8 @@ impl State {
         self.notices.push(line);
     }
 
-    fn count(&self) -> usize {
-        self.hired[..HIRED].iter().flatten().count()
-    }
-
     fn waits(&self, slot: usize) -> bool {
-        if slot < HIRED { self.wait } else { self.friend_waits[slot - HIRED] }
+        slot >= HIRED && self.friend_waits[slot - HIRED]
     }
 }
 
@@ -1046,136 +925,12 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 // ---------------------------------------------------------------------------
 // The phone's side.
 
-// A hire still goes on the payroll while the guard waits elsewhere.
-fn hire_delay(away: bool, place: u8) -> Option<&'static str> {
-    match (away, place) {
-        (true, _) => Some("Guards return after the mission."),
-        (_, 2 | 3) => Some("Guards wait ashore."),
-        (_, 1 | 4) => Some("Guards wait outside."),
-        _ => None,
-    }
-}
-
-fn hire_status(away: bool, unit: &Unit, price: &str) -> String {
-    let delay = hire_delay(away, OFF_PLACE.load(std::sync::atomic::Ordering::Relaxed));
-    format!("Merryweather {} signed for {price}. {}", unit.name, delay.unwrap_or("Your unit is on the way."))
-}
-
-/// The rows' live state and the keys to hide (dismiss rows of empty slots).
-pub(crate) fn live() -> (Vec<(u32, menu::Live)>, Vec<u32>) {
-    let Ok(mut g) = STATE.try_lock() else { return (Vec::new(), Vec::new()) };
-    let s = g.get_or_insert_with(State::new);
-    let ready = crate::modsave::ready();
-    let n = s.count();
-    let mut live = Vec::new();
-    let mut hidden = Vec::new();
-    // The summary.
-    let mut lines = vec![s.unit.map_or_else(|| "You have no contract. Pick a unit from this list.".to_owned(), |u| format!("Unit: {}.", UNITS[u].name))];
-    if let Some(u) = s.unit {
-        let unit = &UNITS[u];
-        for i in 0..unit.members.len() {
-            let where_ = match (s.hired[i], s.bodies[i].here) {
-                (None, _) => "killed, another comes at midnight",
-                (_, Here::Yes) if s.bodies[i].arrives => "on the way",
-                (_, Here::Yes) if s.wait => "waiting where you left them",
-                (_, Here::Yes) => "with you",
-                (_, Here::Making) => "on the way",
-                _ if s.away => "off duty until the mission ends",
-                _ => match OFF_PLACE.load(std::sync::atomic::Ordering::Relaxed) {
-                    1 | 4 => "waiting outside",
-                    2 | 3 => "waiting ashore",
-                    _ => "on the way",
-                },
-            };
-            lines.push(format!("Guard {}: {}, {}.", i + 1, TIERS[unit.members[i]].one, where_));
-        }
-        lines.push(format!("Rate: {} a day.", money(i64::from(unit.wage()))));
-        if lost(unit, &s.hired) > 0 {
-            lines.push(format!("Replacements: {} at midnight.", money(i64::from(refill(unit, &s.hired)))));
-        }
-    }
-    let size = s.unit.map_or(HIRED, |u| UNITS[u].members.len());
-    let summary = if s.unit.is_none() || !ready {
-        menu::Live { lines, disabled: true, price: Some(if ready { "No contract".into() } else { "Loading".into() }), ..Default::default() }
-    } else {
-        menu::Live { lines, button: Some(if s.wait { "Follow me".into() } else { "Wait here".into() }), price: Some(format!("{n} of {size}")), ..Default::default() }
-    };
-    live.push((SUMMARY, summary));
-    for (u, unit) in UNITS.iter().enumerate() {
-        let mut lines = vec![format!("Team: {}.", unit.team), format!("Weapons: {}.", unit.weapons), format!("Rate: {} a day, at midnight.", money(i64::from(unit.wage())))];
-        if let Some(have) = s.unit.filter(|&h| h != u) {
-            lines.push(format!("Replaces: {}.", UNITS[have].name));
-        }
-        if let Some(delay) = hire_delay(s.away, OFF_PLACE.load(std::sync::atomic::Ordering::Relaxed)) {
-            lines.push(delay.into());
-        }
-        let price = Some(money(i64::from(unit.fee())));
-        live.push((unit_key(u), if !ready {
-            menu::Live { lines, button: Some("Sign the contract".into()), price, tag: Some("Loading".into()), disabled: true, ..Default::default() }
-        } else if s.unit == Some(u) {
-            menu::Live { lines, button: Some("Your unit".into()), price, tag: Some("Your unit".into()), disabled: true, ..Default::default() }
-        } else {
-            menu::Live { lines, button: Some("Sign the contract".into()), price, ..Default::default() }
-        }));
-    }
-    match s.unit {
-        Some(u) if ready => live.push((END, menu::Live { button: Some("End the contract".into()), price: Some(UNITS[u].name.into()), ..Default::default() })),
-        _ => hidden.push(END),
-    }
-    (live, hidden)
-}
-
-/// The shop's menu asked for row `key` (the phone or the panel).
-pub(crate) fn ask(key: u32) {
-    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let s = g.get_or_insert_with(State::new);
-    if !crate::modsave::ready() {
-        menu::status("Nothing done. Wait until the game has loaded.");
-        return;
-    }
-    if key == SUMMARY {
-        if s.unit.is_none() {
-            menu::status("You have no Merryweather unit. Sign a contract in VC Network.");
-            return;
-        }
-        s.wait = !s.wait;
-        for b in s.bodies[..HIRED].iter_mut() {
-            b.told_wait = false;
-        }
-        let line = if s.wait { "Your unit waits here." } else { "Your unit follows you." };
-        tracing::info!("guards: mode {}", if s.wait { "wait" } else { "follow" });
-        s.say(line.to_owned());
-        return;
-    }
-    if key == END {
-        let Some(u) = s.unit.take() else { return };
-        s.hired[..HIRED].fill(None);
-        s.bare = false;
-        tracing::info!("guards: the contract with {} ended by him", UNITS[u].name);
-        s.say(format!("Your contract with {} is over.", UNITS[u].name));
-        return;
-    }
-    let Some(u) = unit_of_key(key) else { return };
-    let unit = &UNITS[u];
-    if s.unit == Some(u) {
-        menu::status("That is already your unit.");
-        return;
-    }
-    if s.asked.is_some() || s.job.is_some() {
-        menu::status("Not signed. Another payment is in progress. Try again in a moment.");
-        return;
-    }
-    s.asked = Some(Asked::Hire(u));
-    menu::status_args("Signing {0} for {1}.", &[&unit.name, &money(i64::from(unit.fee()))]);
-}
-
-/// The state's lines for the save being written: `g unit <unit> <who is
-/// there, a bit each>`, one per friend, `g <slot> <tier>`, and
-/// `g paid <day> <wait 0/1>`; none with nobody.
+/// The state's lines for the save being written: one per friend with him,
+/// `g <slot> <tier>`.
 pub(crate) fn save_lines() -> Vec<String> {
     let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(s) = g.as_ref() else { return Vec::new() };
-    let mut lines = lines_of(s.unit, &s.hired, s.paid_day, s.wait);
+    let mut lines = lines_of(&s.hired);
     lines.extend(chat::save_lines(&s.friend_waits));
     if s.cal.keeps != 0 {
         lines.push(format!("wear cal {:08x}", s.cal.keeps));
@@ -1183,54 +938,21 @@ pub(crate) fn save_lines() -> Vec<String> {
     lines
 }
 
-fn lines_of(unit: Option<usize>, hired: &[Option<usize>; CAP], paid_day: i64, wait: bool) -> Vec<String> {
-    let mut v = Vec::new();
-    if let Some(u) = unit {
-        let there = (0..HIRED).filter(|&i| hired[i].is_some()).fold(0, |m, i| m | 1 << i);
-        v.push(format!("g unit {} {there} # {}", u + 1, UNITS[u].name));
-    }
-    v.extend((HIRED..CAP).filter_map(|i| hired[i].map(|t| format!("g {} {} # {}", i + 1, t + 1, TIERS[t].name))));
-    if !v.is_empty() {
-        v.push(format!("g paid {paid_day} {}", u8::from(wait)));
-    }
-    v
+fn lines_of(hired: &[Option<usize>; CAP]) -> Vec<String> {
+    (HIRED..CAP).filter_map(|i| hired[i].map(|t| format!("g {} {} # {}", i + 1, t + 1, TIERS[t].name))).collect()
 }
 
-/// What `lines` (a save's state) say: the contract, the guards, the day paid
-/// to, wait. The guards of before there were contracts are gone.
-fn parse_lines(lines: &[String]) -> (Option<usize>, [Option<usize>; CAP], i64, bool) {
+/// Who is with him by `lines` (a save's state). The hired units of before are
+/// gone, without a cent taken (the owner's word, 2026-12-24).
+fn parse_lines(lines: &[String]) -> [Option<usize>; CAP] {
     let mut hired = [None; CAP];
-    let mut unit = None;
-    let (mut paid, mut wait) = (0, false);
     for w in crate::modsave::tagged(lines, "g") {
-        let n = |i: usize| w.get(i).and_then(|d| d.parse::<usize>().ok());
-        match w.first().copied() {
-            Some("paid") => {
-                paid = w.get(1).and_then(|d| d.parse().ok()).unwrap_or(0);
-                wait = w.get(2).is_some_and(|x| *x == "1");
-            }
-            Some("unit") => {
-                unit = n(1).filter(|u| (1..=UNITS.len()).contains(u)).map(|u| u - 1);
-                if let Some(u) = unit {
-                    let there = n(2).unwrap_or(usize::MAX);
-                    for (i, m) in UNITS[u].slots().into_iter().enumerate() {
-                        hired[i] = m.filter(|_| there & 1 << i != 0);
-                    }
-                }
-            }
-            // (Mandy was one of the three before she had a slot of her own.)
-            Some(_) => {
-                if let Some(t) = n(1).filter(|t| (HIRED + 1..=CAP).contains(t)) {
-                    hired[t - 1] = Some(t - 1);
-                }
-            }
-            None => {}
+        // (Mandy was one of the three before she had a slot of her own.)
+        if w.first().is_some_and(|x| x.parse::<usize>().is_ok()) && let Some(t) = w.get(1).and_then(|d| d.parse::<usize>().ok()).filter(|t| (HIRED + 1..=CAP).contains(t)) {
+            hired[t - 1] = Some(t - 1);
         }
     }
-    if hired[..HIRED].iter().all(Option::is_none) {
-        unit = None;
-    }
-    (unit, hired, paid, wait)
+    hired
 }
 
 /// The outfit Cal keeps, by a save's lines.
@@ -1240,20 +962,14 @@ fn worn(lines: &[String]) -> u32 {
 
 /// The state of the save loaded: its guards (made anew near the player).
 pub(crate) fn restore(lines: &[String]) {
-    let (unit, hired, paid, wait) = parse_lines(lines);
+    let hired = parse_lines(lines);
     let friend_waits = chat::restore(lines);
     with_state(|s| {
         s.friend_waits = friend_waits;
         s.cal = Wear { keeps: worn(lines), ..Wear::default() };
-        s.unit = unit;
-        s.bare = false;
         s.hired = hired;
-        s.paid_day = paid;
-        s.wait = wait;
-        s.asked = None;
-        s.job = None;
         s.reload = true;
-        tracing::info!("guards: state restored: {:?} {:?}, wages paid to day {paid}, {}", unit.map(|u| UNITS[u].name), hired.iter().map(|h| h.map(|t| TIERS[t].name)).collect::<Vec<_>>(), if wait { "wait" } else { "follow" });
+        tracing::info!("guards: state restored: {:?}", hired.iter().flatten().map(|&t| TIERS[t].name).collect::<Vec<_>>());
     });
 }
 
@@ -1271,7 +987,7 @@ pub(crate) fn tick(image: usize, original: usize) {
     if now < s.hook_at {
         return;
     }
-    s.hook_at = now + if s.job.is_some() { 5 } else { 100 };
+    s.hook_at = now + 100;
     // The line: one at a time, 6 s each (the title's objective line).
     if s.notice.as_ref().is_some_and(|n| n.1.elapsed() >= Duration::from_secs(6)) {
         s.notice = None;
@@ -1284,161 +1000,6 @@ pub(crate) fn tick(image: usize, original: usize) {
         return;
     }
     chat::tick(s);
-    // Test asks, through the menu as the phone would.
-    if let Some(n) = s.hires.iter().position(|h| !h.2 && crate::shopgoto::due(h.1, now)) {
-        s.hires[n].2 = true;
-        tracing::info!("guards: LARP_GUARDS_HIRE asks for {}", UNITS[s.hires[n].0 % UNITS.len()].name);
-        menu::ask(unit_key(s.hires[n].0 % UNITS.len()));
-    }
-    if let Some(n) = s.dos.iter().position(|d| !d.2 && crate::shopgoto::due(d.1, now)) {
-        s.dos[n].2 = true;
-        let what = s.dos[n].0.clone();
-        let key = match what.as_str() {
-            "wait" | "follow" => Some(SUMMARY).filter(|_| (what == "wait") != s.wait),
-            d => d.starts_with("dismiss").then_some(END),
-        };
-        tracing::info!("guards: LARP_GUARDS_DO {what}: {key:x?}");
-        if let Some(k) = key {
-            menu::ask(k);
-        }
-    }
-    // SAFETY: on the hook's script thread inside a native call.
-    unsafe { money_step(image, original, s, now) };
-}
-
-/// Starts an asked hire or the day's wages, and settles a request that ended.
-///
-/// # Safety
-/// As `call`, on the hook's script thread.
-unsafe fn money_step(image: usize, original: usize, s: &mut State, now: u64) {
-    // SAFETY: by contract, throughout.
-    unsafe {
-        if let Some((ticket, job)) = s.job {
-            let Some(o) = crate::shopmoney::take(ticket) else { return };
-            s.job = None;
-            match job {
-                Job::Hire { unit, fee } => {
-                    let u = &UNITS[unit];
-                    if o.charged() {
-                        tracing::info!("guards: {} signed for {}: cash {} -> {}", u.name, money(i64::from(fee)), money(o.before), money(o.after));
-                        sign(s, unit, day_of(crate::shopclock::epoch(image)));
-                        s.say(hire_status(s.away, u, &money(i64::from(fee))));
-                    } else {
-                        tracing::warn!("guards: {} not signed: {o:?}", u.name);
-                        menu::status_args("Not signed: {0}. Nothing was taken.", &[&o.why()]);
-                    }
-                }
-                Job::Wages { amount, days, refill } => {
-                    if o.charged() {
-                        s.paid_day += days;
-                        tracing::info!("guards: {} for {days} day(s) paid (replacements: {refill}): cash {} -> {}; paid to day {}", money(i64::from(amount)), money(o.before), money(o.after), s.paid_day);
-                        s.say(format!("Paid Merryweather {}.{}", money(i64::from(amount)), if refill { " Your replacements are here." } else { "" }));
-                        if refill {
-                            fill(s);
-                        }
-                        s.bare = false;
-                    } else if o.insufficient_funds() {
-                        unpaid(s);
-                    } else {
-                        tracing::warn!("guards: wages of {} not paid: {o:?}; asked again in 10 s", money(i64::from(amount)));
-                        s.wage_retry = now + 10_000;
-                    }
-                }
-            }
-            return;
-        }
-        let me = call(original, &[]);
-        if me[0] == 0 && me[1] == 0 {
-            return;
-        }
-        let inventory = call(image + INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
-        if let Some(Asked::Hire(u)) = s.asked.take() {
-            let unit = &UNITS[u];
-            if menu::free() || unit.fee() == 0 {
-                sign(s, u, day_of(crate::shopclock::epoch(image)));
-                s.say(hire_status(s.away, unit, "free"));
-                return;
-            }
-            match crate::shopmoney::start(image, inventory, Ask::Charge(unit.fee()), "a Merryweather contract") {
-                Ok(ticket) => s.job = Some((ticket, Job::Hire { unit: u, fee: unit.fee() })),
-                Err(why) => menu::status_args("Not signed. {0}", &[&why]),
-            }
-            return;
-        }
-        // The wages, at the first tick of a new in-game day.
-        let epoch = crate::shopclock::epoch(image);
-        let Some(unit) = s.unit.map(|u| &UNITS[u]).filter(|_| epoch > 0) else { return };
-        let today = day_of(epoch);
-        if s.paid_day == 0 || s.paid_day > today {
-            // Not known yet, or a save older than the state: from today.
-            if s.paid_day > today {
-                tracing::info!("guards: the clock (day {today}) is behind the wages' day {}; counted from today", s.paid_day);
-            }
-            s.paid_day = today;
-            return;
-        }
-        let days = days_owed(s.paid_day, today);
-        if days == 0 || now < s.wage_retry || !crate::shopmoney::idle() {
-            return;
-        }
-        if today - s.paid_day > MOST_DAYS {
-            tracing::info!("guards: {} days since the wages were paid; {MOST_DAYS} are taken", today - s.paid_day);
-            s.paid_day = today - MOST_DAYS;
-        }
-        let back = if s.bare { 0 } else { refill(unit, &s.hired) };
-        let amount = unit.wage() * days as u32 + back;
-        if amount == 0 {
-            // (Rates of $0 in pandamart.ini: nothing to take.)
-            s.paid_day = today;
-            fill(s);
-            return;
-        }
-        match crate::shopmoney::start(image, inventory, Ask::Charge(amount), "Merryweather") {
-            Ok(ticket) => {
-                tracing::info!("guards: day {today}: wages of {} for {days} day(s) asked", money(i64::from(amount)));
-                s.job = Some((ticket, Job::Wages { amount, days, refill: back > 0 }));
-            }
-            Err(why) if why.starts_with("Not enough money") => unpaid(s),
-            Err(why) => {
-                tracing::info!("guards: wages not asked yet: {why}");
-                s.wage_retry = now + 5000;
-            }
-        }
-    }
-}
-
-/// The contract begins: all of its people, in place of the ones before.
-fn sign(s: &mut State, unit: usize, today: i64) {
-    if s.unit.is_none() {
-        s.paid_day = today;
-    }
-    s.unit = Some(unit);
-    s.bare = false;
-    s.wait = false;
-    fill(s);
-}
-
-/// Everybody of the contract is there (again).
-fn fill(s: &mut State) {
-    let Some(u) = s.unit else { return };
-    for (i, m) in UNITS[u].slots().into_iter().enumerate() {
-        s.hired[i] = m;
-    }
-}
-
-/// The day cannot be paid: first without the replacements; then they leave.
-fn unpaid(s: &mut State) {
-    let Some(u) = s.unit else { return };
-    if !s.bare && lost(&UNITS[u], &s.hired) > 0 {
-        tracing::info!("guards: money short: the rate alone");
-        s.bare = true;
-        return;
-    }
-    s.unit = None;
-    s.bare = false;
-    s.hired[..HIRED].fill(None);
-    tracing::info!("guards: money short: {} leaves", UNITS[u].name);
-    s.say(format!("Merryweather pulled your unit. You could not pay the {} rate.", money(i64::from(UNITS[u].wage()))));
 }
 
 // ---------------------------------------------------------------------------
@@ -1649,7 +1210,8 @@ pub(super) unsafe fn out_of_sight(image: usize, pos: [f32; 3], slot: usize) -> O
 /// Distances and turns from the camera's own way, straight behind first.
 fn tries_round(slot: usize) -> impl Iterator<Item = (f32, f32)> {
     let first = [0.0, 25.0, -25.0, 45.0, -45.0, 12.0, -12.0][slot % 7];
-    [42.0f32, 55.0, 32.0, 70.0].into_iter().flat_map(move |far| [first, -first, 35.0, -35.0, 60.0, -60.0, 100.0, -100.0].map(|t| (far, 180.0 + t)))
+    // (Near first: 53 m off a Watchman was a minute on foot, 2026-12-23.)
+    [30.0f32, 38.0, 46.0, 60.0].into_iter().flat_map(move |far| [first, -first, 35.0, -35.0, 60.0, -60.0, 100.0, -100.0].map(|t| (far, 180.0 + t)))
 }
 
 /// Whether `at` is well outside what a camera turned to `yaw` shows.
@@ -1835,6 +1397,15 @@ unsafe fn configure(image: usize, me: [u64; 2], s: &mut State, i: usize, now: u6
         }
         call(image + COMBAT_ABILITY, &[p[0], p[1], tier.ability]);
         call(image + ACCURACY, &[p[0], p[1], tier.accuracy]);
+        // Left at the title's own they aimed and hardly fired (the owner,
+        // 2026-12-24).
+        if image + SHOOT_RATE != 0 {
+            call(image + SHOOT_RATE, &[p[0], p[1], 1000]);
+        }
+        if image + COMBAT_RANGE != 0 && image + COMBAT_MOVEMENT != 0 {
+            call(image + COMBAT_RANGE, &[p[0], p[1], 2]);
+            call(image + COMBAT_MOVEMENT, &[p[0], p[1], 2]);
+        }
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_WANTED, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NEVER_LEAVES_GROUP, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_BLAST_REACTION, 1]);
@@ -1957,12 +1528,12 @@ pub(super) unsafe fn maker_tick(image: usize, me: [u64; 2], rooms: &mut Rooms, n
         SETTLED.store(settled, std::sync::atomic::Ordering::Relaxed);
         let ok = crate::modsave::ready() && world >= 10_000 && player_ok && !in_home && away.is_none();
         let my_car = vehicle_of(image, me);
+        held_back(s, now, [(!crate::modsave::ready(), "the save is not read yet"), (world < 10_000, "the world just started"), (!player_ok, "the player is dead, faded out or switching"), (in_home, "he is indoors or at sea"), (away.is_some(), away.unwrap_or("")), (!settled, "he just jumped to a new place"), (my_car.is_some_and(|v| !free_seat(image, v)), "his vehicle has no free seat")]);
+        EPOCH.store(crate::shopclock::epoch(image), std::sync::atomic::Ordering::Relaxed);
         for i in 0..CAP {
             slot_step(image, me, pos, my_car, s, i, maker, ok, now);
         }
         assist(image, me, pos, s, now);
-        // (Nobody to be fought in his car, or where a second of her would be seen.)
-        super::lucia::step(image, maker, me, pos, ok, now);
         tests(image, me, pos, rooms, s, maker, now);
         if s.log_every != 0 && now >= s.log_at {
             s.log_at = now + s.log_every;
@@ -2031,6 +1602,44 @@ unsafe fn poll(image: usize, me: [u64; 2], s: &mut State, thread: u32, now: u64)
                 tracing::warn!("guards: guard {} not made: status {status} after {} ms (try {})", i + 1, now - b.since, s.bodies[i].fails);
             }
         }
+    }
+}
+
+/// Logs, once for each reason, why a hired guard is not in the world yet
+/// (2026-12-23: a Watchman came 41 s after he was hired, and no line said why).
+fn held_back(s: &mut State, now: u64, why: [(bool, &'static str); 7]) {
+    static LAST: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
+    // (One told to wait somewhere else is where he should be.)
+    let due: Vec<usize> = (0..CAP).filter(|&i| s.hired[i].is_some() && s.bodies[i].here == Here::No && !(s.waits(i) && s.bodies[i].wait_at.is_some())).collect();
+    let missing = !due.is_empty();
+    let retry = due.iter().any(|&i| now < s.bodies[i].retry_at);
+    let reason = match why.iter().find(|w| w.0) {
+        _ if !missing => "",
+        Some(w) => w.1,
+        None if retry => "a new try is due shortly",
+        None => "nothing",
+    };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != reason {
+        *last = reason;
+        if missing {
+            tracing::info!("guards: a hired guard is not here yet; holding him back: {reason}");
+        }
+        if reason == "his vehicle has no free seat" {
+            s.say("No free seat. Your guard comes when you get out.".to_owned());
+        }
+    }
+}
+
+/// Whether a passenger seat of vehicle `v` is free.
+///
+/// # Safety
+/// As `call`, with a live vehicle.
+unsafe fn free_seat(image: usize, v: [u64; 2]) -> bool {
+    // SAFETY: by contract.
+    unsafe {
+        let seats = (call(image + PASSENGERS, &[v[0], v[1]])[0] as i32).clamp(0, 15);
+        (0..seats).any(|k| yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64])))
     }
 }
 
@@ -2109,8 +1718,7 @@ unsafe fn slot_step(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u
                     return;
                 }
                 if let Some(v) = my_car {
-                    let seats = (call(image + PASSENGERS, &[v[0], v[1]])[0] as i32).clamp(0, 15);
-                    if !(0..seats).any(|k| yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64]))) {
+                    if !free_seat(image, v) {
                         return;
                     }
                 }
@@ -2160,16 +1768,6 @@ unsafe fn slot_step(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u
                     }
                     let_go(image, b.ped);
                     s.bodies[i] = Body::none();
-                    if let Some(u) = s.unit {
-                        if s.count() == 0 {
-                            s.unit = None;
-                            s.bare = false;
-                            tracing::info!("guards: all of {} are dead: the contract is over", UNITS[u].name);
-                            s.say("Your whole unit was killed. The Merryweather contract is over.".to_owned());
-                        } else {
-                            s.say(format!("Your {} was killed. Merryweather sends another at midnight for {}.", TIERS[t].one, money(i64::from(UNITS[u].fee() / 10))));
-                        }
-                    }
                     return;
                 }
                 if !ok {
@@ -2341,6 +1939,9 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
             let (w, text) = weapon_text(image, p);
             let best = call(image + BEST_WEAPON, &[p[0], p[1], 0, 1])[0] as u32;
             tracing::info!("guards: guard {} weapon check: {text}, best weapon {best:08x}", i + 1);
+            if w != 0 && w != crate::shop::joaat(b"weapon_unarmed") {
+                s.bodies[i].gun = w;
+            }
             // (Given with the guns it did nothing: they land a moment later, and
             // a shotgun was empty after a minute: 2026-12-23.)
             if best != 0 && image + INFINITE_AMMO != 0 {
@@ -2412,7 +2013,8 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
         // On his way over: he runs to him, or to a seat of his car.
         if b.arrives {
             let rides = my_car.is_some() && vehicle_of(image, p) == my_car;
-            if d < 9.0 || rides || d > 170.0 || now > b.since + 60_000 {
+            // (In his car: near enough to be seen to as the others are, fight or no fight.)
+            if d < 9.0 || (my_car.is_some() && d < 28.0) || rides || d > 170.0 || now > b.since + 30_000 {
                 tracing::info!("guards: guard {} ({}) is there after {} s, {d:.0} m off", i + 1, TIERS[b.tier].name, (now - b.since) / 1000);
                 let bm = &mut s.bodies[i];
                 (bm.arrives, bm.group_check_at) = (false, 0);
@@ -2436,6 +2038,15 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                         }
                     }
                 }
+                // He hurries over as he does when left behind (the rate is
+                // set back below once he is in the group).
+                if image + MOVE_RATE != 0 && image + MOVE_RATE_CLEAR != 0 && vehicle_of(image, p).is_none() {
+                    let rate = hurry(d);
+                    if rate > 1.0 {
+                        call(image + MOVE_RATE, &[p[0], p[1], f(rate)]);
+                        s.bodies[i].hurries = true;
+                    }
+                }
                 return;
             }
         }
@@ -2448,20 +2059,11 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
             s.bodies[i] = Body { retry_at: now + 500, ..Body::none() };
             return;
         }
-        // Nobody stays without a gun: one lost or shot empty since (seen five
-        // minutes into a shootout, 2026-12-23) is given again, both loadouts,
-        // and the check above looks at it.
-        if b.arm_at == 0 && now >= b.group_check_at {
-            let best = call(image + BEST_WEAPON, &[p[0], p[1], 0, 1])[0] as u32;
-            if best == 0 || best == crate::shop::joaat(b"weapon_unarmed") {
-                tracing::info!("guards: guard {} has no gun (best {best:08x}): armed again", i + 1);
-                arm(image, p, b.tier, 0);
-                arm(image, p, b.tier, 1);
-                if image + INFINITE_AMMO != 0 {
-                    call(image + INFINITE_AMMO, &[p[0], p[1], 1]);
-                }
-                (s.bodies[i].arm_at, s.bodies[i].armed_tries) = (now + 2500, 1);
-            }
+        // Whether he fires: seen four times a second.
+        if image + IS_SHOOTING != 0 && yes(call(image + IS_SHOOTING, &[p[0], p[1]])) {
+            let bm = &mut s.bodies[i];
+            bm.fired_at = now;
+            bm.fired += 1;
         }
         // In a fight with empty hands: the best weapon he has is put in them
         // (once a second; the log tells what he fights with).
@@ -2472,16 +2074,40 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                 chat::fought(i - HIRED);
             }
             let bare = held == 0 || held == crate::shop::joaat(b"weapon_unarmed");
-            if bare && best != 0 {
+            if !bare {
+                s.bodies[i].gun = held;
+                // (Every fight starts with the gun put away: that is no lack of one.)
+                s.bodies[i].regun_at = 0;
+            }
+            // (In places the title names no best weapon of one who holds a
+            // submachine gun. Given guns over and over for that, he lost the
+            // one he had, ran about and was made anew: Mandy, 2026-12-25. So
+            // only here, with bare hands in a fight, and not often.)
+            let best = if best != 0 { best } else { b.gun };
+            // (In a vehicle he often holds nothing by the title's word. Drawn
+            // each second there, he began over and over and hardly fired; and
+            // guns are not handed out in one: the owner's log, 2026-12-25.)
+            let sits = vehicle_of(image, p).is_some();
+            let draws = bare && best != 0 && (!sits || now >= b.draw_at);
+            if draws {
+                s.bodies[i].draw_at = now + 6_000;
                 call(image + SET_WEAPON, &[p[0], p[1], u64::from(best), 1, 0, 0, 0, 4]);
+            }
+            if bare && !sits && now >= b.regun_at {
+                // The first look only sets the time: the gun above may do.
+                if b.regun_at != 0 {
+                    tracing::info!("guards: guard {} fights with bare hands: guns given again", i + 1);
+                    arm(image, p, b.tier, 1);
+                }
+                s.bodies[i].regun_at = now + if b.regun_at == 0 { 4_000 } else { 30_000 };
             }
             if image + INFINITE_AMMO != 0 && best != 0 {
                 call(image + INFINITE_AMMO, &[p[0], p[1], 1]);
             }
             // (Told when it changes, not each second.)
-            if bare || s.bodies[i].fights_with != held {
+            if draws || s.bodies[i].fights_with != held {
                 s.bodies[i].fights_with = held;
-                tracing::info!("guards: guard {} fights: held {held:08x}, best {best:08x}{}", i + 1, if bare && best != 0 { ", drawn now" } else { "" });
+                tracing::info!("guards: guard {} fights: held {held:08x}, best {best:08x}{}", i + 1, if draws { ", drawn now" } else { "" });
             }
         }
         // In the group (checked each second; joined again if out).
@@ -2558,16 +2184,43 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     }
                     bm.car_since = None;
                     bm.seat = None;
+                    if std::mem::take(&mut bm.boards) {
+                        call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                    }
                     return;
                 }
                 let since = *s.bodies[i].car_since.get_or_insert(now);
-                // The group's own boarding first.
-                if now < since + 3000 || yes(call(image + GETTING_IN, &[p[0], p[1]])) {
-                    return;
-                }
                 let taken: Vec<i32> = (0..CAP).filter(|&j| j != i).filter_map(|j| s.bodies[j].seat).collect();
                 let seats = (call(image + PASSENGERS, &[v[0], v[1]])[0] as i32).clamp(0, 15);
-                let Some(seat) = (0..seats).find(|&k| !taken.contains(&k) && yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64]))) else { return };
+                let Some(seat) = (0..seats).find(|&k| !taken.contains(&k) && yes(call(image + SEAT_FREE, &[v[0], v[1], k as u64]))) else {
+                    if std::mem::take(&mut s.bodies[i].boards) {
+                        call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                    }
+                    return;
+                };
+                // In a shootout he went back to it each time he let go of it
+                // to get in, told so by `assist` (the owner, 2026-12-24).
+                s.bodies[i].boards = true;
+                if yes(call(image + GETTING_IN, &[p[0], p[1]])) {
+                    return;
+                }
+                let fights = yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0]));
+                if fights {
+                    call(image + BLOCK_EVENTS, &[p[0], p[1], 1]);
+                    if now + 3_500 >= b.enter_at {
+                        call(image + CLEAR_TASKS, &[p[0], p[1], 0, 0]);
+                        call(image + ENTER_VEHICLE, &[p[0], p[1], v[0], v[1], 10_000, seat as u64, f(3.0), 1]);
+                        tracing::info!("guards: guard {} breaks off the fight for seat {seat} of the player's car ({d:.0} m)", i + 1);
+                        let bm = &mut s.bodies[i];
+                        bm.enter_at = now + 6_000;
+                        bm.seat = Some(seat);
+                        return;
+                    }
+                }
+                // The group's own boarding first.
+                if now < since + 3000 {
+                    return;
+                }
                 let car_at = coords(image, v);
                 if now >= since + 15_000 || dist(at, car_at) > 30.0 {
                     call(image + INTO_VEHICLE, &[p[0], p[1], v[0], v[1], seat as u64]);
@@ -2586,6 +2239,11 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     let bm = &mut s.bodies[i];
                     bm.car_since = None;
                     bm.seat = None;
+                    if std::mem::take(&mut bm.boards) {
+                        // (Out again before he sat: back to it.)
+                        call(image + BLOCK_EVENTS, &[p[0], p[1], 0]);
+                        call(image + CLEAR_TASKS, &[p[0], p[1], 0, 0]);
+                    }
                 }
                 if his_car.is_some() {
                     if now >= b.leave_at {
@@ -2638,6 +2296,53 @@ unsafe fn dud(image: usize, s: &mut State, i: usize) -> bool {
     true
 }
 
+/// Guard `i` in a fight: one who has not fired for a while is put on to the
+/// nearest of them again; in the player's car he shoots out of it.
+///
+/// # Safety
+/// As `call`, on the maker thread.
+unsafe fn press(image: usize, my_car: Option<[u64; 2]>, s: &mut State, i: usize, attackers: &[([u64; 2], [f32; 3])], now: u64) {
+    let b = s.bodies[i];
+    if b.here != Here::Yes || b.down_until != 0 || b.boards || b.arm_at != 0 || image + IS_SHOOTING == 0 {
+        return;
+    }
+    // SAFETY: by contract, throughout.
+    unsafe {
+        let p = b.ped;
+        let at = coords(image, p);
+        let rides = my_car.is_some() && vehicle_of(image, p) == my_car;
+        let Some((target, tp)) = attackers.iter().min_by(|a, c| dist(a.1, at).total_cmp(&dist(c.1, at))).copied() else { return };
+        if now >= b.fire_line_at {
+            let bm = &mut s.bodies[i];
+            bm.fire_line_at = now + 8_000;
+            if b.fire_line_at != 0 {
+                tracing::info!("guards: guard {} in a fight{}: seen firing {} times, {} against the player, the nearest {:.0} m off", i + 1, if rides { " in the car" } else { "" }, std::mem::take(&mut bm.fired), attackers.len(), dist(tp, at));
+            }
+        }
+        if !rides {
+            s.bodies[i].drives_by = false;
+        }
+        if now < b.fired_at + 2_500 || now < b.pushed_at + 4_000 {
+            return;
+        }
+        if rides {
+            if image + DRIVE_BY == 0 || dist(tp, at) > 90.0 {
+                return;
+            }
+            let here = place([0.0; 3]);
+            let pattern = u64::from(crate::shop::joaat(b"firing_pattern_full_auto"));
+            call(image + DRIVE_BY, &[p[0], p[1], target[0], target[1], 0, 0, here[0], here[1], f(120.0), 100, 0, pattern]);
+            s.bodies[i].drives_by = true;
+        } else if dist(tp, at) < 60.0 && yes(call(image + IN_COMBAT, &[p[0], p[1], 0, 0])) {
+            call(image + COMBAT_PED, &[p[0], p[1], target[0], target[1], 0, 0, u64::from(u32::MAX), 0]);
+        } else {
+            return;
+        }
+        s.bodies[i].pushed_at = now;
+        tracing::info!("guards: guard {} had not fired: put on to one {:.0} m off{}", i + 1, dist(tp, at), if rides { ", out of the car" } else { "" });
+    }
+}
+
 pub(super) const IS_PLAYER: Addr = Addr(0x4bc_fb50);
 /// Anyone in combat with the player within 50 m is given to every guard not
 /// already fighting (once a second). As `call`, on the maker thread.
@@ -2649,7 +2354,9 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
     // SAFETY: by contract, throughout.
     unsafe {
         let ours: Vec<[u64; 2]> = s.bodies.iter().filter(|b| b.here == Here::Yes).map(|b| b.ped).collect();
-        let attackers: Vec<([u64; 2], [f32; 3])> = people_within(image, pos, 50.0)
+        // (From a car they are farther off.)
+        let my_car = vehicle_of(image, me);
+        let attackers: Vec<([u64; 2], [f32; 3])> = people_within(image, pos, if my_car.is_some() { 90.0 } else { 50.0 })
             .into_iter()
             .filter(|(h, _, _)| !ours.contains(h) && *h != me)
             // (Himself, when he has just been put somewhere else.)
@@ -2674,11 +2381,20 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
             }
         }
         if attackers.is_empty() {
+            for b in s.bodies.iter_mut().filter(|b| b.here == Here::Yes && b.drives_by) {
+                b.drives_by = false;
+                if vehicle_of(image, b.ped).is_some() {
+                    call(image + CLEAR_TASKS, &[b.ped[0], b.ped[1], 0, 0]);
+                }
+            }
             return;
         }
         for i in 0..CAP {
+            press(image, my_car, s, i, &attackers, now);
+        }
+        for i in 0..CAP {
             let b = s.bodies[i];
-            if b.here != Here::Yes || b.down_until != 0 {
+            if b.here != Here::Yes || b.down_until != 0 || b.boards || b.drives_by {
                 continue;
             }
             if yes(call(image + IN_COMBAT, &[b.ped[0], b.ped[1], 0, 0])) {
@@ -2852,7 +2568,7 @@ unsafe fn log_line(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u6
             pos[1],
             pos[2],
             my_car,
-            if s.wait { "wait" } else { "follow" },
+            if s.friend_waits.iter().any(|w| *w) { "wait" } else { "follow" },
             s.group
         )];
         for i in 0..CAP {
@@ -2892,16 +2608,6 @@ unsafe fn log_line(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u6
 mod tests {
     use super::*;
     use crate::shop::joaat;
-
-    #[test]
-    fn hiring_explains_why_personal_guards_cannot_arrive_yet() {
-        assert_eq!(hire_delay(false, 0), None);
-        assert_eq!(hire_delay(false, 2), Some("Guards wait ashore."));
-        assert_eq!(hire_delay(false, 3), Some("Guards wait ashore."));
-        assert_eq!(hire_delay(false, 1), Some("Guards wait outside."));
-        assert_eq!(hire_delay(false, 4), Some("Guards wait outside."));
-        assert_eq!(hire_delay(true, 3), Some("Guards return after the mission."));
-    }
 
     #[test]
     fn they_come_from_where_he_does_not_look() {
@@ -3004,87 +2710,16 @@ mod tests {
     }
 
     #[test]
-    fn keys_are_ours_and_apart() {
-        assert!(is_ours(SUMMARY) && is_ours(unit_key(0)) && is_ours(unit_key(4)) && !is_ours(unit_key(5)) && is_ours(END));
-        assert!(!is_ours(KEY_BASE) && !is_ours(KEY_BASE | 5) && !is_ours(KEY_BASE | 0x10) && !is_ours(END + 1) && !is_ours(0x5041_0001));
-        assert_eq!(unit_of_key(unit_key(1)), Some(1));
-        assert_eq!((unit_of_key(SUMMARY), unit_of_key(END)), (None, None));
-        assert_eq!(rows().len(), 1 + UNITS.len() + 1);
-        // No vehicle or property item of the catalogue has a key in our range.
-        for line in include_str!("vehicles.tsv").lines() {
-            if let Some(k) = line.split('\t').next().and_then(|k| u32::from_str_radix(k.trim_start_matches("0x"), 16).ok()) {
-                assert!(k & KEY_MASK != KEY_BASE, "{line}");
-            }
-        }
-        for k in crate::shop::HOUSES {
-            assert!(k & KEY_MASK != KEY_BASE);
-        }
-        for b in &crate::business::BUSINESSES {
-            assert!(b.key & KEY_MASK != KEY_BASE);
-        }
-    }
-
-    #[test]
     fn friends_have_slots_of_their_own() {
-        assert_eq!(TIERS[HIRED..CAP].iter().map(|t| t.name).collect::<Vec<_>>(), ["Mandy", "Cal", "Dunk", "Vicki"]);
+        assert_eq!(TIERS[HIRED..CAP].iter().map(|t| t.name).collect::<Vec<_>>(), ["Mandy", "Cal", "Dunk", "Vicki", "DWNPLY"]);
         assert!(TIERS.iter().enumerate().all(|(i, t)| t.friend == (HIRED..CAP).contains(&i)));
         assert!(TIERS[HIRED..CAP].iter().all(|t| t.loadouts.len() == 2));
-        assert!(rows().iter().all(|r| !r.name.contains("Mandy") && !r.name.contains("Cal ")));
-        // A save of when she was one of the three; the old guards are gone.
-        assert_eq!(parse_lines(&["g 1 4".into(), "g 2 1".into()]), (None, [None, None, None, Some(3), None, None, None], 0, false));
-        // They stay when the unit is pulled.
-        let mut s = State::new();
-        (s.hired[3], s.hired[4]) = (Some(3), Some(4));
-        sign(&mut s, 4, 9);
-        assert_eq!((s.count(), s.paid_day), (3, 9));
-        unpaid(&mut s);
-        assert_eq!((s.unit, s.hired), (None, [None, None, None, Some(3), Some(4), None, None]));
-    }
-
-    #[test]
-    fn a_contract_from_its_deposit_to_its_end() {
-        assert!(UNITS.windows(2).all(|w| w[0].fee() < w[1].fee() && w[0].wage() < w[1].wage()));
-        assert!(UNITS.iter().all(|u| !u.members.is_empty() && u.members.len() <= HIRED && u.members.iter().all(|&m| !TIERS[m].friend)));
-        let mut s = State::new();
-        sign(&mut s, 3, 20);
-        assert_eq!((s.count(), refill(&UNITS[3], &s.hired)), (3, 0));
-        // One is lost: another for a tenth, or none if the money is short.
-        s.hired[1] = None;
-        assert_eq!((lost(&UNITS[3], &s.hired), refill(&UNITS[3], &s.hired)), (1, UNITS[3].fee() / 10));
-        unpaid(&mut s);
-        assert_eq!((s.unit, s.bare, s.count()), (Some(3), true, 2));
-        fill(&mut s);
-        assert_eq!(s.count(), 3);
-        // A bigger unit takes the place of this one, a smaller one too.
-        sign(&mut s, 0, 25);
-        assert_eq!((s.unit, s.hired, s.paid_day, s.bare), (Some(0), [Some(0), None, None, None, None, None, None], 20, false));
-        unpaid(&mut s);
-        assert_eq!(s.unit, None);
-    }
-
-    #[test]
-    fn days_of_wages() {
-        assert_eq!(day_of(86_400 * 20 - 1), 19);
-        assert_eq!(day_of(86_400 * 20), 20);
-        assert_eq!(days_owed(19, 20), 1);
-        assert_eq!(days_owed(20, 19), 0);
-        assert_eq!(days_owed(1, 30), MOST_DAYS);
-        // A night's sleep from 22:00 to 06:00 crosses one midnight.
-        assert_eq!(days_owed(day_of(86_400 * 20 + 22 * 3600), day_of(86_400 * 21 + 6 * 3600)), 1);
-    }
-
-    #[test]
-    fn save_lines_read_back_the_same() {
-        let hired = [Some(10), None, Some(10), None, Some(4), None, Some(6)];
-        let lines = lines_of(Some(3), &hired, 20_441, true);
-        assert_eq!(lines, ["g unit 4 5 # Contractor team", "g 5 5 # Cal", "g 7 7 # Vicki", "g paid 20441 1"]);
-        // modsave strips comments before the owners see the lines.
-        let stripped: Vec<String> = lines.iter().map(|l| l.split('#').next().unwrap_or("").trim().to_owned()).collect();
-        assert_eq!(parse_lines(&stripped), (Some(3), hired, 20_441, true));
-        assert!(lines_of(None, &[None; CAP], 5, false).is_empty());
-        let odd = vec!["g 7 1".to_owned(), "g unit 9 7".to_owned(), "g 2 9".to_owned(), "b 4d4a6161 1 15".to_owned()];
-        assert_eq!(parse_lines(&odd), (None, [None; CAP], 0, false));
-        assert_eq!(parse_lines(&["g unit 2 0".to_owned()]).0, None);
+        // A save of when she was one of the three, and one with a hired unit: those are gone.
+        assert_eq!(parse_lines(&["g 1 4".into(), "g 2 1".into(), "g unit 4 5".into(), "g paid 20441 1".into()]), [None, None, None, Some(3), None, None, None, None]);
+        let hired = [None, None, None, None, Some(4), None, Some(6), Some(7)];
+        let lines = lines_of(&hired);
+        assert_eq!(lines, ["g 5 5 # Cal", "g 7 7 # Vicki", "g 8 8 # DWNPLY"]);
+        assert_eq!(parse_lines(&lines), hired);
     }
 
     #[test]
@@ -3120,16 +2755,7 @@ mod tests {
         for t in TIERS.iter().filter(|t| t.friend) {
             assert!(t.loadouts.len() == 2 && t.loadouts[0] != t.loadouts[1], "{}", t.name);
         }
-        assert_eq!(TIERS.iter().filter(|t| t.friend).count(), 4);
-    }
-
-    #[test]
-    fn every_hired_tier_has_somebody_who_is_known_to_fight() {
-        // (Seen in fights: the private security and the security guards.)
-        for t in UNITS.iter().flat_map(|u| u.members).map(|&t| &TIERS[t]) {
-            let last = t.models.last().unwrap();
-            assert!(t.models.len() > 1 && last.contains("security"), "{}: {last}", t.name);
-        }
+        assert_eq!(TIERS.iter().filter(|t| t.friend).count(), 5);
     }
 
     #[test]
@@ -3149,17 +2775,4 @@ mod tests {
         assert_eq!((n.step(true, 100_000), n.calm_until), (Steady::Stop, 108_000));
     }
 
-    #[test]
-    fn texts_follow_the_style() {
-        let mut all: Vec<String> = UNITS.iter().map(|t| t.about.to_owned()).collect();
-        all.extend(rows().into_iter().map(|e| e.name));
-        all.extend([SUMMARY, unit_key(0), unit_key(4), END].iter().filter_map(|&k| detail(k)).map(|d| d.2));
-        for t in &all {
-            assert!(!t.contains('!') && !t.to_lowercase().contains("please") && !t.to_lowercase().contains("successfully"), "{t}");
-        }
-        // The rows' names fit the panel's 31 characters.
-        for e in rows() {
-            assert!(e.name.len() <= 31, "{}", e.name);
-        }
-    }
 }

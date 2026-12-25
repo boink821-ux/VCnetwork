@@ -2335,7 +2335,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
             let at = [o[0] + fw[0] * off[0] + rt[0] * off[1], o[1] + fw[1] * off[0] + rt[1] * off[1], o[2] + off[2]];
             let q = place(at);
             call(image + SET_COORDS_NO_OFFSET, &[p[0], p[1], q[0], q[1], 0, 0, 0, 0]);
-            call(image + SET_HEADING, &[p[0], p[1], u64::from((h.to_degrees() + turn).rem_euclid(360.0).to_bits())]);
+            call(image + SET_HEADING, &[p[0], p[1], u64::from((h + turn.to_radians()).to_bits())]);
         }
         // Once a second while anything made here exists: where everything is.
         if (!st.made.is_empty() || s.props.iter().any(|p| p.room.is_none() && p.extra.is_none())) && now >= st.next_look {

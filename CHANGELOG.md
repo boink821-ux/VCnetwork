@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.4.1
+
+### Fixed
+- **LarpMoreBetter.** VC Network turned itself off there, so no apps showed up. LarpMoreBetter hooks `PLAYER_PED_ID` before it loads mods, and VC Network refused a function that already had a hook. Now it runs in front of the other hook (`crates/phonemod-loader`). Not tested in the game yet.
+- Chapter 1 Forever: in a brand-new game, ATMs and RydeMe could stay switched off.
+
+### Changed
+- A longer install guide. The licences and source are in a folder of their own in the zip.
+
+## 1.4
+
+### New
+- **Garage app.** Everything you own in one place, sorted by cars, bikes, trucks, military, aircraft and boats. Call it, or sell it. It shows how many garage spots you have free, and where the police have a vehicle they impounded.
+- **Surplus State Vehicle Auctions** in the Market. Bid on military and state vehicles or buy them now. The APC and Ridgway are new. They're too big for a garage, so VC Network keeps them and a driver brings them to you for a fee.
+- **Silk Alley.** Order from Juan Gomez and sell to strangers in person. Some of them are cops, and some will rob you.
+- **The Cottonmouth Meth Lab**, which you run yourself.
+- **The acid lab** in Key Lento. Buy it or rent it from Brian. Cops and thieves can come for it.
+- **DWNPLY** is a new friend you can text.
+- A Help app that explains every app.
+- Save and quit from the phone.
+- Bayside Apartment and the Pegassi Penthouse can be rented as well as bought (both are off until you turn them on in `pandamart.ini`).
+- Works with Chapter 1 Forever, a separate mod in `apps/chapter1forever`. While that mod keeps your save in Chapter 1, Donnie's trailer isn't for sale.
+
+### Changed
+- Fewer apps: 11 in all. Dock Tease is part of Garage, My Business is part of ZitBuySell, Silk Alley is in Underworld and Wait is in Weather & Time.
+- The airfield is now Southpoint Airfield, sold with the garages. Your aircraft comes out on the runway.
+- Brian gives the bale jobs now, not Pete.
+- Contact pictures are read from your own copy of the game.
+- The Sunrise RV Park trailer pays more, and its supplies cost more.
+
+### Fixed
+- Friends kept pulling out and putting away their guns, ran around, or disappeared and came back.
+- Vehicles, aircraft and boats the mod brings you count as yours, and any police tracker comes off.
+- A vehicle that cost $1 couldn't be sold.
+
+### Removed
+- The Radio app, Merryweather, and Lucia's texts. She no longer comes after you.
+
 ## 1.3 beta
 
 ### New

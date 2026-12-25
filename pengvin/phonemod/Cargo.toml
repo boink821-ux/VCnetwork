@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 larp-i18n.workspace = true
 larp-core = { path = "../../crates/larp-core" }
 modsig = { path = "../../crates/modsig" }
+bcpack = { path = "../../crates/bcpack" }
 larp_gpu = { path = "../gpu", package = "phonemod-gpu" }
 larp_hle = { path = "../hle", package = "phonemod-hle" }
 larp_loader = { path = "../loader", package = "phonemod-loader" }

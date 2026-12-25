@@ -13,6 +13,7 @@ pub(super) const IS_PERSONAL: Addr = Addr(0x3e8_a6a0);
 const IS_STOLEN: Addr = Addr(0x4a8_a8a0);
 const SET_OWNED: Addr = Addr(0x4a9_35a0);
 const SET_STOLEN: Addr = Addr(0x4a9_3af0);
+const NEEDS_KEYS: Addr = Addr(0x4a9_3ea0);
 const ITEM_IN_SLOT: Addr = Addr(0x4a8_2780);
 const REMOVE_MOD_ITEM: Addr = Addr(0x4a8_cf40);
 const TRACKER_SLOT: u32 = super::joaat(b"tracker");
@@ -182,6 +183,13 @@ impl Tracker {
         result
     }
 
+    /// What is in the vehicle's tracker slot, for the log.
+    pub(crate) unsafe fn fitted(image: usize, h: [u64; 2]) -> u32 {
+        if image + ITEM_IN_SLOT == 0 { return 0; }
+        // SAFETY: as `check_vehicle`; reads only.
+        unsafe { call(image + ITEM_IN_SLOT, &[h[0], h[1], u64::from(TRACKER_SLOT)])[0] as u32 }
+    }
+
     fn check(&mut self, now: u64, read: impl Fn() -> u32, remove: impl FnOnce(u32)) -> Option<(u32, u32)> {
         let before = read();
         if before == 0 {
@@ -202,6 +210,47 @@ impl Tracker {
         }
         Some((before, after))
     }
+}
+
+/// A vehicle the mod itself made for him, which no garage of the game's knows:
+/// aircraft, boats and what is kept by VC Network. As long as it is there it
+/// has no tracker and is his, not stolen (the owner, 2026-12-25: the police
+/// came for one). Military ones come with a tracker, and it can come back.
+#[derive(Default)]
+pub(crate) struct Kept {
+    next: u64,
+    tracker: Tracker,
+    told: bool,
+}
+
+impl Kept {
+    /// # Safety
+    /// On the maker thread; `h` is a live vehicle the mod made for him.
+    pub(crate) unsafe fn watch(&mut self, image: usize, h: [u64; 2], what: u32, now: u64) {
+        if now < self.next { return; }
+        self.next = now + 1_500;
+        // SAFETY: by contract; each native takes the vehicle and one value.
+        unsafe {
+            if !std::mem::replace(&mut self.told, true) {
+                tracing::info!("his: {what:08x} came with tracker {:08x}, stolen {}", Tracker::fitted(image, h), stolen(image, h));
+            }
+            if let Some((old, new)) = self.tracker.check_vehicle(image, h) {
+                tracing::info!("his: {what:08x} tracker {old:08x} -> {new:08x}");
+            }
+            if [NEEDS_KEYS, SET_OWNED, SET_STOLEN].iter().any(|&a| image + a == 0) { return; }
+            call(image + NEEDS_KEYS, &[h[0], h[1], 0]);
+            call(image + SET_OWNED, &[h[0], h[1], 1]);
+            if stolen(image, h) {
+                call(image + SET_STOLEN, &[h[0], h[1], 0]);
+                tracing::info!("his: {what:08x} read as stolen: his again ({})", !stolen(image, h));
+            }
+        }
+    }
+}
+
+unsafe fn stolen(image: usize, h: [u64; 2]) -> bool {
+    // SAFETY: by contract; reads only.
+    image + IS_STOLEN != 0 && unsafe { call(image + IS_STOLEN, &h)[0] } & 0xff != 0
 }
 
 #[derive(Default)]

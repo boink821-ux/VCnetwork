@@ -92,6 +92,15 @@ static SHIP_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// His wanted level when the hold began (-1 while it is off).
 static SHIP_START: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
+/// He takes a vehicle our driver has just brought (shopdepot.rs): no crime.
+/// Only if he was not wanted when it began; a level he had stays.
+static CAR_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CAR_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn car_hold(on: bool) {
+    CAR_HOLD.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// shopcruise.rs: he owns the cruise ship and is below decks (true), or not.
 pub(crate) fn ship_hold(on: bool) {
     SHIP_HOLD.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -216,6 +225,11 @@ pub(crate) fn detail(key: u32) -> Option<(String, String)> {
         LOOK => Some(("Police look away".to_owned(), format!("For {} the police are otherwise engaged: they ignore you and you cannot become wanted. Not available while you are wanted.", cfg::count(look_minutes_set() as i64, "minute", "minutes")))),
         _ => None,
     }
+}
+
+/// Another part's line, shown on the screen and the phone in turn.
+pub(crate) fn note(line: String) {
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(State::new).say(line);
 }
 
 /// The rows' live state: the price for the stars now, the time left.
@@ -374,7 +388,18 @@ pub(crate) fn tick(image: usize, original: usize) {
         }
         // His actions bring no stars while the clear's time or the look-away
         // holds.
-        let hold = s.grace.is_some() || s.look.is_some();
+        let was = CAR_ON.load(std::sync::atomic::Ordering::Relaxed);
+        let car = CAR_HOLD.load(std::sync::atomic::Ordering::Relaxed) && (was || s.stars == 0);
+        CAR_ON.store(car, std::sync::atomic::Ordering::Relaxed);
+        if car != was {
+            tracing::info!("bribes: taking a vehicle brought to him counts as a crime: {}", !car);
+        }
+        if car && s.stars > 0 {
+            clear(image, [me[0], me[1]]);
+            tracing::info!("bribes: a wanted level of {} for his own vehicle cleared", s.stars);
+            s.stars = 0;
+        }
+        let hold = s.grace.is_some() || s.look.is_some() || car;
         if hold {
             call(image + ACTION_IGNORED, &[me[0], me[1], 1]);
             IGNORED_ON.store(true, std::sync::atomic::Ordering::Relaxed);

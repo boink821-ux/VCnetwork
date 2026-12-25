@@ -6,9 +6,25 @@ A phone network for GTA VI story mode on PC, for the unofficial [VODKA](https://
 
 > **This is a modified version of [PandaMart v7](https://github.com/Leering/PandaMart) by Leering.** It is not the original. Please don't report its problems to the original authors.
 
-**Status:** in development. The code here is version 1.3 beta, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+**Status:** in development. The code here is version 1.4.1, and some of it hasn't been fully tested in the game yet. Back up your saves. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 **Made and tested on VODKA.** Support for LarpMoreBetter is new in 1.4.1, so please report any problems. See [Install](#install).
+
+## Chapter 1 Forever
+
+This source also holds **Chapter 1 Forever** 1.2 (`apps/chapter1forever`), a separate mod that opens later features on a Chapter 1 save. It needs [ViceHook](https://github.com/0x000NULL/vicehook) 0.31.0 or newer.
+
+## New in 1.4.1
+
+- Works with LarpMoreBetter's mod loader. VC Network used to turn itself off there, so no apps showed up.
+- A better install guide.
+
+## New in 1.4
+
+- A Garage app with everything you own, boats and aircraft included.
+- Auctions for military and state vehicles.
+- Silk Alley and Juan Gomez, a meth lab, an acid lab, a Help app, and save and quit from the phone.
+- Fewer apps: 11 in all.
 
 ## New in 1.3 beta
 
@@ -22,13 +38,12 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What you can do
 
-- **Text people.** Mandy, Cal, Dunk and Vicki talk back, come hang out and fight beside you. Insult Lucia and she comes looking for you.
-- **Run drugs** for Pete through the swamp at night, with cops and airboats after you.
+- **Text people.** Mandy, Cal, Dunk, Vicki and DWNPLY talk back, come hang out and fight beside you.
+- **Run drugs** for Brian through the swamp at night, with cops and airboats after you.
 - **Own drug businesses:** buy the place, keep it supplied and sell the goods at the Key Lento garage.
-- **Hire Merryweather**, from one watchman to a black ops team.
 - **Control the weather**, including hurricanes that flood the streets.
 - **Buy, rent out and sell property** on Shillow.
-- **Buy cars and boats**, and have your boats put in the water near you.
+- **Buy cars, boats and aircraft**, bid on military vehicles, and call what you own from the Garage app.
 - **Gamble** in the casino: slots, roulette, cards and horses.
 - **Bank** at the Bank of Hialeah, where your earnings land and your purchases are paid from.
 

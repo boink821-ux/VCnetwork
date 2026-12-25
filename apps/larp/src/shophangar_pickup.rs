@@ -1,9 +1,9 @@
 //! The phone queues a request. Only the maker can stream a model and
 //! create a vehicle. A pickup never transfers or clears an existing vehicle.
 
-use super::{HEADING, PAD, contains};
+use super::{HEADING, PAD, PICKUP, contains};
 use crate::modaddr::Addr;
-use crate::shop::registration::Tracker;
+use crate::shop::registration::Kept;
 use crate::{modsave, shoprooms as rooms, shopvalet};
 use larp_hle::settings::shop as menu;
 use rooms::{air, call, lottest, place, unplace};
@@ -27,10 +27,10 @@ const GROUND_Z: Addr = Addr(0x3e8_5910);
 const WATER_HEIGHT: Addr = Addr(0x4a8_79a0);
 
 const UNAVAILABLE: &str = "Aircraft pickup is unavailable. Try again later.";
-const BLOCKED: &str = "The aircraft pad is blocked. Try again when it is clear.";
+const BLOCKED: &str = "Something is in the way on the runway. Move away from the spot and try again.";
 const BUSY: &str = "Another aircraft request is in progress.";
 const OUT: &str = "That aircraft is already out of the hangar.";
-const VISIT: &str = "Stand on foot at the Northern Airfield map icon.";
+const VISIT: &str = "Go to Southpoint Airfield on foot to get your aircraft.";
 
 pub(crate) fn available(image: usize) -> bool {
     image != 0
@@ -86,17 +86,8 @@ struct Delivery {
     model: u64,
     entity: Entity,
     release_at: Option<u64>,
-    tracker: Option<(u64, Tracker)>,
-}
-
-impl Delivery {
-    fn tracker_due(&mut self, now: u64) -> Option<&mut Tracker> {
-        self.release_at?;
-        let (next, tracker) = self.tracker.as_mut()?;
-        if now < *next { return None; }
-        *next = now + 1500;
-        Some(tracker)
-    }
+    /// Only one that was put on the runway as it should be.
+    kept: Option<Kept>,
 }
 
 struct Dispatch {
@@ -140,15 +131,14 @@ pub(crate) fn request(spec: u32) {
     match dispatch.queue(spec, model) {
         Ok(()) => {
             tracing::info!("hangar: requested {spec:08x}");
-            menu::status("Checking the aircraft pad.");
+            menu::status("Checking the runway.");
         }
         Err(why) => menu::status(why),
     }
 }
 
 fn nearby([x, y, z]: Pos) -> bool {
-    let distance = (x - PAD[0]).hypot(y - PAD[1]);
-    (25.0..=80.0).contains(&distance) && (z - PAD[2]).abs() < 5.
+    (x - PAD[0]).abs() <= 90. && (-4650.0..=-4230.).contains(&y) && (z - PICKUP[2]).abs() < 12.
 }
 
 // Check both pools directly, without requesting script handles for
@@ -192,7 +182,7 @@ unsafe fn clear_pad(image: usize, model: u64) -> Result<[f32; 4], &'static str> 
         let z = air::ground(image, [x, y, expected + 6.]).ok_or(BLOCKED)?;
         let site = [x, y, z];
         tracing::info!("hangar: pad {site:.2?}, radius {radius:.2}, model {lo:.2?} to {hi:.2?}");
-        if (z - expected).abs() > 2. || occupied(image, site, radius) != Some(false) {
+        if (z - expected).abs() > 5. || occupied(image, site, radius) != Some(false) {
             return Err(BLOCKED);
         }
         let q = place([x, y, z + 4.]);
@@ -202,15 +192,18 @@ unsafe fn clear_pad(image: usize, model: u64) -> Result<[f32; 4], &'static str> 
         }
         for i in 0..12 {
             let (s, c) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();
-            let (u, v) = (x + c * radius, y + s * radius);
-            let floor = air::ground(image, [u, v, z + 5.]).ok_or(BLOCKED)?;
+            // (The runway is 20 m wide: wings may hang over the weeds beside it.)
+            let near = radius.min(9.);
+            let (nu, nv) = (x + c * near.min(6.5), y + s * near);
+            let floor = air::ground(image, [nu, nv, z + 5.]).ok_or(BLOCKED)?;
             if (floor - z).abs() > 0.65 {
                 return Err(BLOCKED);
             }
-            for h in [1.0, height + 1.5] {
-                air::probe(image, [x, y, z + h], [u, v, z + h], [0; 2]).map_err(|_| BLOCKED)?;
-            }
-            air::probe(image, [u, v, z + 1.], [u, v, z + 12.], [0; 2]).map_err(|_| BLOCKED)?;
+            air::probe(image, [x, y, z + 1.], [nu, nv, z + 1.], [0; 2]).map_err(|_| BLOCKED)?;
+            let (u, v) = (x + c * radius, y + s * radius);
+            let h = height + 1.5;
+            air::probe(image, [x, y, z + h], [u, v, z + h], [0; 2]).map_err(|_| BLOCKED)?;
+            air::probe(image, [u, v, z + h], [u, v, z + 12.], [0; 2]).map_err(|_| BLOCKED)?;
         }
         air::probe(image, [x, y, z + 0.6], [x, y, z + 12.], [0; 2]).map_err(|_| BLOCKED)?;
         // start_vehicle adds half a metre. Keep the lowest part just above ground.
@@ -242,26 +235,24 @@ unsafe fn empty(image: usize, [a, b]: Entity) -> bool {
 }
 
 // Aircraft have no garage GUID. Check only a successful pickup from this
-// save's own creation task, while we still hold that exact aircraft. After
-// release keep its handle solely to prevent duplicate requests.
+// save's own creation task, for as long as that exact aircraft is there:
+// after its release too, or a jet he came back to had its tracker again.
 unsafe fn maintain(image: usize, generation: u64, out: &mut [Delivery], now: u64) {
     for item in out {
         let release = item.release_at.is_some_and(|at| now >= at);
         let (entity, model, spec) = (item.entity, item.model, item.spec);
-        let check = item.tracker_due(now);
-        if check.is_none() && !release {
+        if item.kept.is_none() && !release {
             continue;
         }
         unsafe {
             if !matches_model(image, entity, model) {
-                item.release_at = None;
+                (item.release_at, item.kept) = (None, None);
                 continue;
             }
-            if let Some(tracker) = check
+            if let Some(kept) = &mut item.kept
                 && contains(spec) && modsave::ready() && modsave::generation() == generation
-                && let Some((old, new)) = tracker.check_vehicle(image, entity)
             {
-                tracing::info!("hangar: tracker {:x}:{:x} spec {spec:08x} {old:08x} -> {new:08x}", entity[0], entity[1]);
+                kept.watch(image, entity, spec, now);
             }
             if !release {
                 continue;
@@ -288,7 +279,7 @@ unsafe fn deliver(image: usize, spec: u32, e: Entity, ground: f32) -> Result<(),
             || !start.iter().all(|v| v.is_finite())
             || !empty(image, e)
         {
-            return Err("Check the aircraft pad. Pickup could not be confirmed.");
+            return Err("Check the runway. Your aircraft may not be there.");
         }
         call(image + rooms::SET_ENTITY_AS_MISSION_ENTITY, &[a, b, 1, 1]);
         let rotation = place([0., 0., HEADING.to_radians()]);
@@ -297,7 +288,7 @@ unsafe fn deliver(image: usize, spec: u32, e: Entity, ground: f32) -> Result<(),
         let at = pos();
         if !at.iter().all(|v| v.is_finite()) || (at[0]-PAD[0]).hypot(at[1]-PAD[1]) > 4.
             || (at[2]-ground).abs() > 7. {
-            return Err("Check the pad. Aircraft position could not be confirmed.");
+            return Err("Check the runway. Your aircraft may not be there.");
         }
         tracing::info!("hangar: delivered {spec:08x} at {at:.2?} grounded {grounded}");
         Ok(())
@@ -326,7 +317,7 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, native: usize, me: Entity,
     }
     drop(d);
     match result {
-        Ok(_) => menu::status("Your aircraft is on the pad."),
+        Ok(_) => menu::status("Your aircraft is on the runway. It's on your map."),
         Err(why) => {
             tracing::info!("hangar: refused {spec:08x} {why}");
             menu::status(why);
@@ -385,7 +376,7 @@ unsafe fn advance(image: usize, native: usize, me: Entity, now: u64, job: &mut J
                 let delivered = deliver(image, spec, e, *ground);
                 out.push(Delivery {
                     spec, model, entity: e, release_at: Some(now + 60_000),
-                    tracker: delivered.is_ok().then(|| (now, Tracker::default())),
+                    kept: delivered.is_ok().then(Kept::default),
                 });
                 delivered?;
                 shopvalet::collect(modsave::generation(), crate::shopmap::Collection::Aircraft, e, model);
@@ -406,7 +397,7 @@ mod tests {
         d.queue(1, 11).unwrap();
         assert_eq!(d.queue(1, 11), Err(BUSY));
         assert_eq!(d.queue(2, 22), Err(BUSY));
-        d.out.push(Delivery { spec: 3, model: 33, entity: [1, 2], release_at: Some(60_000), tracker: Some((0, Tracker::default())) });
+        d.out.push(Delivery { spec: 3, model: 33, entity: [1, 2], release_at: Some(60_000), kept: Some(Kept::default()) });
         d.sync(1);
         assert_eq!(d.pending.as_ref().unwrap().spec, 1);
         d.sync(2);
@@ -414,27 +405,12 @@ mod tests {
     }
 
     #[test]
-    fn only_successful_held_aircraft_have_tracker_checks() {
-        let mut aircraft = Delivery { spec: 3, model: 33, entity: [1, 2], release_at: Some(60_000), tracker: None };
-        assert!(aircraft.tracker_due(0).is_none());
-        aircraft.tracker = Some((0, Tracker::default()));
-        assert!(aircraft.tracker_due(0).is_some());
-        assert!(aircraft.tracker_due(1499).is_none());
-        assert!(aircraft.tracker_due(1500).is_some());
-        aircraft.release_at = None;
-        assert!(aircraft.tracker_due(60_000).is_none());
-    }
-
-    #[test]
-    fn player_must_be_on_the_airfield_and_outside_the_largest_footprint() {
-        let [x, y, z] = PAD;
-        for p in [PAD, [x, y + 24., z], [x + 81., y, z], [x, y + 30., z + 8.], [x, y, f32::NAN]] {
+    fn player_must_be_on_the_airfield() {
+        let [x, y, z] = PICKUP;
+        for p in [[x, y + 300., z], [x + 200., y, z], [x, y, z + 20.], [x, y, f32::NAN]] {
             assert!(!nearby(p));
         }
-        assert!(nearby(super::super::PICKUP));
-        for d in [25., 30., 80.] {
-            assert!(nearby([x, y - d, z + 1.]));
-        }
+        assert!(nearby(PICKUP) && nearby(PAD));
         assert_eq!(footprint([-3., -8., -1.], [4., 4., 1.]), Some((10., 1.08)));
         assert_eq!(footprint([-30., -36., -4.], [30., 36., 8.]), None);
         assert_eq!(footprint([f32::NAN, -3., -1.], [2., 3., 2.]), None);

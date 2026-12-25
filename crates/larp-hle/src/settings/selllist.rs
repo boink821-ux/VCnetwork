@@ -13,6 +13,8 @@ pub struct Car {
     /// The one item, not the model.
     pub id: u64,
     pub spec: u32,
+    /// Its group, for one that is not of the catalogue; else empty.
+    pub group: String,
     pub name: String,
     pub garage: String,
     /// 0: one he called for or drove, in no garage.
@@ -31,6 +33,8 @@ pub struct View {
     /// The garages have been read.
     pub ready: bool,
     pub cars: Vec<Car>,
+    /// The free spots in his garages, and all.
+    pub spots: (usize, usize),
 }
 
 static VIEW: Mutex<Option<Arc<View>>> = Mutex::new(None);
@@ -70,11 +74,23 @@ pub fn watch(on: bool) {
     WATCHED.store(on, Ordering::Release);
     if !on {
         *REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        take_call();
     }
 }
 
 pub fn watched() -> bool {
     WATCHED.load(Ordering::Acquire) && super::phone_page_open()
+}
+
+static CALL: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Have the game's Scooter Bros opened at this one (its item).
+pub fn call(spec: u32) {
+    *CALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec);
+}
+
+pub fn take_call() -> Option<u32> {
+    CALL.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Sell this one for this much.

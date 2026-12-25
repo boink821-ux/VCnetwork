@@ -154,6 +154,12 @@ impl Marker {
         Self { pin, name, status }
     }
 
+    /// Not his yet: a lawful business so is not on the map at all; its page in
+    /// the app sets a waypoint (the owner's word, 2026-12-24).
+    pub(crate) fn for_sale(&self) -> bool {
+        matches!(self.status, Status::ForSale | Status::Locked)
+    }
+
     fn same_pin(&self, other: &Self) -> bool {
         self.pin.key == other.pin.key && self.pin.at == other.pin.at && self.pin.sprite == other.pin.sprite && self.style() == other.style()
     }
@@ -161,7 +167,7 @@ impl Marker {
     fn style(&self) -> u32 {
         // The marked bay is a single explicit selection. The six possible
         // buyers shown while carrying a load are alternatives, not six goals.
-        if self.status == Status::Destination && (self.pin.key == crate::shoprooms::lot::LOT || pickup(self.pin.key) || crate::shoprooms::grouper::is_marker(self.pin.key)) {
+        if self.status == Status::Destination && (self.pin.key == crate::shoprooms::lot::LOT || pickup(self.pin.key) || crate::shoprooms::grouper::is_marker(self.pin.key) || crate::shoprooms::alley::is_marker(self.pin.key)) {
             OBJECTIVE_STYLE
         } else {
             PROPERTY_STYLE
@@ -173,7 +179,7 @@ impl Marker {
             Status::Locked | Status::ForSale => Some(crate::shop::joaat(b"blip_modifier_pause_map_only")),
             Status::Destination if self.style() == OBJECTIVE_STYLE => None,
             // (On the minimap from any distance: that is where he is to go.)
-            Status::Destination if crate::shopempire::is_buyer(self.pin.key) => None,
+            Status::Destination if crate::shopempire::is_buyer(self.pin.key) || crate::shopempire::is_acid_lab(self.pin.key) => None,
             Status::Owned | Status::Destination => Some(crate::shop::joaat(b"blip_modifier_short_range")),
         }
     }
@@ -222,8 +228,8 @@ fn home_markers(owned: &[Want]) -> Vec<Marker> {
 
 fn airfield_marker(owned: bool) -> Marker {
     use crate::shoprooms::hangar::{AIRFIELD, PICKUP};
-    let pin = Want { key: AIRFIELD, at: PICKUP, sprite: crate::business::SPRITE, label: 0 };
-    Marker::new(pin, "Northern Airfield & Hangar", if owned { Status::Owned } else { Status::ForSale })
+    let pin = Want { key: AIRFIELD, at: PICKUP, sprite: crate::shop::joaat(b"blip_plane"), label: 0 };
+    Marker::new(pin, "Southpoint Airfield", if owned { Status::Owned } else { Status::ForSale })
 }
 
 // Keep the island pin distinct from the pilot's waypoint. Only read the deed
@@ -563,6 +569,7 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
             wanted.extend(crate::business::wanted_blips());
             wanted.extend(crate::shopempire::wanted_blips());
             wanted.extend(crate::shoprooms::grouper::markers());
+            wanted.extend(crate::shoprooms::alley::markers());
             if let Some(pin) = crate::shoprooms::lot::marked_bay() {
                 if let Some(name) = crate::shoprooms::lot::marked_name() {
                     wanted.push(Marker::new(pin, &name, Status::Destination));
@@ -573,7 +580,7 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
         }
         if now >= s.pickup_at && crate::modsave::ready() {
             s.pickup_at = now + 300;
-            let mut pins = pickup_markers(crate::shoprooms::dock::marker().or_else(crate::shopvalet::pickup_marker));
+            let mut pins = pickup_markers(crate::shoprooms::dock::marker().or_else(crate::shoprooms::depot::marker).or_else(crate::shopvalet::pickup_marker));
             pins.extend(friend_markers());
             update_pickups(s, pins);
         }

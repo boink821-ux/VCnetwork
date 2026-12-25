@@ -26,7 +26,7 @@ const CASH: u32 = 0x7c40_7083;
 
 /// The groups in the order the app lists them, with their symbols
 /// (Segoe UI Symbol).
-const GROUPS: [(&str, char); 15] = [
+const GROUPS: [(&str, char); 16] = [
     ("Cars", '\u{1F697}'),
     ("Motorcycles & bicycles", '\u{1F3CD}'),
     ("Trucks, vans & service", '\u{1F69A}'),
@@ -43,13 +43,14 @@ const GROUPS: [(&str, char); 15] = [
     ("Bribes", '\u{1F46E}'),
     ("My Vehicles", ' '),
     ("Buyers", '\u{1F4B5}'),
+    ("Surplus State Vehicle Auctions", '\u{1F528}'),
 ];
 
 // The phone's three model queries can be masked while My Vehicles is
 // open. Use the same catalogue for display, checkout and physical parking.
 const HELIS: &[&str] = &["buzzard", "cargobob", "maverick", "polmav", "seasparrow", "supervolito", "swift", "valkyrie", "volatus"];
 const PLANES: &[&str] = &["dodo", "duster", "jet", "lazer", "mammatus", "nimbus", "shamal"];
-pub(crate) const AIRCRAFT_UNAVAILABLE: &str = "Aircraft cannot use a road garage or valet. Use the hangar at Northern Airfield.";
+pub(crate) const AIRCRAFT_UNAVAILABLE: &str = "Aircraft cannot use a road garage or valet. Get it at Southpoint Airfield.";
 
 /// Full entity model hash. The native phone list uses only its low 32 bits.
 pub(crate) fn aircraft_model(model: u64) -> bool {
@@ -82,7 +83,7 @@ fn aircraft_live(spec: u32, airfield: bool, stored: bool) -> (menu::Live, Option
         return (menu::Live::default(), None);
     }
     let mut listing = locked("Owned");
-    listing.lines.push("Stand on foot at the Northern Airfield map icon to request this aircraft.".into());
+    listing.lines.push("Go to Southpoint Airfield on foot and press Request aircraft.".into());
     let request = menu::Live {
         button: Some("Request aircraft".into()), price: Some("No charge".into()), ..Default::default()
     };
@@ -96,7 +97,7 @@ fn airfield_live(owned: bool, fleet: &[u32], catalog: &[menu::Entry]) -> menu::L
         .map(|e| (e.key, menu::shown(e))).collect();
     links.sort_by_key(|(_, name)| name.to_lowercase());
     let line = if links.is_empty() {
-        "Your hangar is empty. Buy a plane or helicopter under Vehicles.".into()
+        "Your hangar is empty. Buy a plane or helicopter in Market.".into()
     } else {
         format!("Aircraft in hangar: {}.", links.len())
     };
@@ -172,8 +173,8 @@ fn class_of(model: &str) -> usize {
         "scorcher", "tribike", "verus", "zombieb",
     ];
     const SERVICE: &[&str] = &[
-        "airbus", "airtug", "ambulance", "benson", "biff", "boxville", "bulldozer", "burrito", "caddy", "coach", "dump", "firetruk",
-        "forklift", "hauler", "journey", "mule", "packer", "rhino", "riot", "ripley", "rubble", "rumpo", "speedo", "stockade", "tiptruck",
+        "airbus", "airtug", "ambulance", "apc", "benson", "biff", "boxville", "bulldozer", "burrito", "caddy", "coach", "dump", "firetruk",
+        "forklift", "hauler", "journey", "mule", "packer", "rhino", "ridgway", "riot", "ripley", "rubble", "rumpo", "speedo", "stockade", "tiptruck",
         "towtruck", "youga2",
     ];
     if BIKES.contains(&model) {
@@ -238,7 +239,7 @@ fn listing_photo(dir: &Path, folder: &str, key: u32, parent: Option<u32>, strict
         }
         return None;
     }
-    let optional = key == menu::PANDAMART || key == crate::shoprooms::guards::SUMMARY || crate::shoprooms::bribes::is_ours(key);
+    let optional = key == menu::PANDAMART || crate::shoprooms::bribes::is_ours(key);
     photo(dir, folder, key, strict && !optional)
 }
 
@@ -283,8 +284,10 @@ pub(crate) fn install() {
         }
         if let Some(car) = crate::shopvalet::vehicle_key(e.key) {
             let boat = crate::shoprooms::yacht::water::boat_spec(car);
-            let (group, action) = if boat {
-                (3, "Dock Tease")
+            let (group, action) = if crate::shoprooms::depot::ours(car) {
+                (15, "Bring it to me")
+            } else if boat {
+                (3, "Call it")
             } else if aircraft_spec(car) {
                 let group = menu::catalog().iter().find(|entry| entry.key == car).map_or(5, |entry| class_of(&entry.name));
                 (group, "Request aircraft")
@@ -292,6 +295,10 @@ pub(crate) fn install() {
                 (0, "Call valet")
             };
             details.push((group, Detail { key: e.key, group: GROUPS[group].0.into(), icon: ' ', about: String::new(), picture: None, parent: Some(car), name: Some(action.into()), picture2: None }));
+            continue;
+        }
+        if let Some(car) = crate::shop::surplus::buy_now(e.key) {
+            details.push((15, Detail { key: e.key, group: GROUPS[15].0.into(), icon: ' ', about: String::new(), picture: None, parent: Some(car), name: Some("Buy now".into()), picture2: None }));
             continue;
         }
         let mut parent = None;
@@ -305,6 +312,8 @@ pub(crate) fn install() {
                 parent = Some(e.key & !0xf);
             }
             let about = match crate::shopempire::OPS.get(op) {
+                Some(o) if op == crate::shopempire::ACID => format!("Fill the supplies and it makes {} by itself. Collect them in the lab in Key Lento, then take them to the buyer.", o.product),
+                Some(o) if let Some(l) = crate::shopempire::lab(op) => format!("Get supplies, {} at the {}, then pick up the {} and take them to the buyer in Key Lento.", if op == crate::shopempire::LAB { "cook" } else { "make a batch" }, l.bench, o.product),
                 Some(o) if !summary => format!(
                     "Load {} here and take them to the buyer in Key Lento.",
                     o.product
@@ -345,16 +354,12 @@ pub(crate) fn install() {
             (12, about, "bribes")
         } else if e.key == hangar::AIRFIELD {
             initial.push((e.key, menu::Live { disabled: true, price: Some("Loading".into()), ..Default::default() }));
-            (6, "Store one of each eligible plane or helicopter. Request free pickup on foot at the Northern Airfield marker. Includes runway access at Vice City Airport.".into(), "buildings")
+            // (With the garages, not the planes: the owner, 2026-12-25.)
+            (6, "Keep one of each plane and helicopter here. They come out on the runway for free when you're there. Runway access at Vice City Airport comes with it.".into(), "buildings")
         } else if let Some((page, _, about)) = crate::shoprooms::lot::detail(e.key) {
             // The parking lot, with the garages (shoplot.rs).
             parent = page;
             (6, about, "buildings")
-        } else if let Some((page, _, about)) = crate::shoprooms::guards::detail(e.key) {
-            // Bodyguards: the summary and the tiers listed, the dismiss rows
-            // as buttons on the summary's page (shopguards.rs).
-            parent = page;
-            (10, about, "guards")
         } else if e.key == menu::PANDAMART {
             initial.push((e.key, crate::business::company_live(None)));
             (8, crate::business::company_terms(), "buildings")
@@ -408,19 +413,24 @@ pub(crate) fn install() {
             let about = if matches!(class, 4 | 5) {
                 initial.push((e.key, menu::Live { disabled: true, price: Some("Loading".into()), ..Default::default() }));
                 if hangar::supported(e.key) {
-                    "Northern Airfield & Hangar holds one of each model.".to_owned()
+                    "Southpoint Airfield holds one of each model.".to_owned()
                 } else {
                     "This aircraft is too large for the hangar.".to_owned()
                 }
             } else if class == 3 {
-                "A boat. It takes no garage spot: Dock Tease keeps it and puts it in the water nearest to you.".to_owned()
+                "A boat. It takes no garage spot. Call it from the Garage app and it's put in the water nearest to you.".to_owned()
             } else {
                 format!(
                     "{}. It parks in a free spot in one of your garages and shows in My Vehicles at once.",
                     ["A car", "A motorcycle or bicycle", "A truck, van or service vehicle", "A boat"][class]
                 )
             };
-            (class, about, "vehicles")
+            if crate::shop::surplus::is_lot(e.key) {
+                let about = if matches!(class, 4 | 5) { about } else if crate::shoprooms::depot::ours(e.key) { "Too big to park, so VC Network keeps it for you. You still need a free garage spot to buy it. Call it and our driver brings it.".to_owned() } else { "It parks in your garage and shows in My Vehicles like any other.".to_owned() };
+                (15, about, "vehicles")
+            } else {
+                (class, about, "vehicles")
+            }
         };
         let picture = listing_photo(&dir, folder, e.key, parent, strict);
         // The names without the panel's prefixes and prices.
@@ -434,7 +444,7 @@ pub(crate) fn install() {
         } else if let Some((_, name, _)) = crate::shoppacks::detail(e.key).or_else(|| crate::shopstash::detail(e.key)).or_else(|| crate::shoplease::detail(e.key)).or_else(|| crate::business::privacy_detail(e.key)).or_else(|| crate::shoprooms::yacht::detail(e.key)).or_else(|| crate::shoprooms::cruise::pack_detail(e.key)).or_else(|| crate::shoprooms::cruise::dest_detail(e.key)) {
             Some(name)
         } else {
-            crate::business::BUSINESSES.iter().find(|b| b.key == e.key).map(|b| b.name.to_owned()).or_else(|| crate::shoprooms::guards::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::lot::detail(e.key).map(|d| d.1)).or_else(|| crate::business::upgrades::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::bribes::detail(e.key).map(|d| d.0))
+            crate::business::BUSINESSES.iter().find(|b| b.key == e.key).map(|b| b.name.to_owned()).or_else(|| crate::shoprooms::lot::detail(e.key).map(|d| d.1)).or_else(|| crate::business::upgrades::detail(e.key).map(|d| d.1)).or_else(|| crate::shoprooms::bribes::detail(e.key).map(|d| d.0))
         };
         // The broker's line first (shopvoice.rs), the item's own text after it.
         let about = match crate::shopvoice::pitch(e.key, group, name.as_deref().unwrap_or(&e.name)) {
@@ -611,14 +621,6 @@ pub(crate) fn tick(image: usize, handler: usize) {
         // The cruise ship likewise (shopcruise.rs).
         if crate::shoprooms::cruise::is_ship(e.key) {
             prices.push((e.key, u64::from(crate::shoprooms::cruise::price())));
-            continue;
-        }
-        // The bodyguards: a tier's own fee, never the Sultan's lent price
-        // (run 730: a full Doorman page read $5,400).
-        if crate::shoprooms::guards::is_ours(e.key) {
-            if let Some(fee) = crate::shoprooms::guards::fee_of(e.key) {
-                prices.push((e.key, u64::from(fee)));
-            }
             continue;
         }
         // The parking lot and its 50 more bays: their own prices.
@@ -940,7 +942,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
     let airfield = hangar::owned();
     let fleet = hangar::aircraft();
     for e in menu::catalog() {
-        if crate::shop::garage_ui::is_ours(e.key) || crate::shopvalet::vehicle_key(e.key).is_some() { continue; }
+        if crate::shop::garage_ui::is_ours(e.key) || crate::shopvalet::vehicle_key(e.key).is_some() || crate::shop::surplus::buy_now(e.key).is_some() { continue; }
         if crate::shopempire::is_ours(e.key) || crate::business::is_business(e.key) || crate::shoppacks::is_ours(e.key) || crate::shoprooms::yacht::is_ours(e.key) {
             continue;
         }
@@ -965,6 +967,16 @@ fn live_tick(image: usize, handler: usize, now: u64) {
             live.push((e.key, listing));
             continue;
         }
+        if crate::shoprooms::depot::ours(e.key) {
+            let Some(k) = crate::shopvalet::action_key(e.key) else { continue };
+            if crate::shoprooms::depot::contains(e.key) {
+                live.push((k, menu::Live { button: Some("Bring it to me".into()), price: Some(match crate::shoprooms::depot::fee() { 0 => "No charge".to_owned(), n => larp_i18n::money(n.into()) }), ..Default::default() }));
+                live.push((e.key, menu::Live { tag: Some("Owned".into()), button: Some("Owned".into()), disabled: true, price: Some("Owned".into()), ..Default::default() }));
+            } else {
+                valet_hidden.push(k);
+            }
+            continue;
+        }
         let boat = crate::shoprooms::yacht::water::boat_spec(e.key);
         // SAFETY: as above.
         let n = if boat && crate::shoprooms::dock::contains(e.key) {
@@ -981,7 +993,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
         owned.push(e.key);
         if boat && crate::shoprooms::dock::contains(e.key) {
             if let Some(k) = crate::shopvalet::action_key(e.key) { valet_hidden.push(k); }
-            live.push((e.key, menu::Live { tag: Some("Owned".into()), lines: vec!["Call it from Dock Tease in VC Network.".into()], button: Some("Owned".into()), disabled: true, price: Some("Owned".into()), ..Default::default() }));
+            live.push((e.key, menu::Live { tag: Some("Owned".into()), lines: vec!["Call it from the Garage app in VC Network.".into()], button: Some("Owned".into()), disabled: true, price: Some("Owned".into()), ..Default::default() }));
             continue;
         }
         let l = if crate::shop::HOUSES.contains(&e.key) || crate::shopentry::is_deed(e.key) {
@@ -1001,7 +1013,7 @@ fn live_tick(image: usize, handler: usize, now: u64) {
             // (A yacht's text says how to have it brought: not twice, run 1091.)
             let mut lines = vec![if n > 1 { format!("You own {n} of these.") } else { "You own one of these.".to_owned() }];
             if boat {
-                lines.push("Call it from Dock Tease in VC Network.".into());
+                lines.push("Call it from the Garage app in VC Network.".into());
                 if let Some(k) = crate::shopvalet::action_key(e.key) { valet_hidden.push(k); }
             } else if let Some(k) = crate::shopvalet::action_key(e.key) {
                 let mut action = crate::shopvalet::live(e.key);
@@ -1094,12 +1106,17 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                     ("Stock".into(), op.stock, op.cap, format!("{}/{}  {}", op.stock, op.cap, money(op.value))),
                 ];
                 let product = crate::shopempire::OPS.get(index).map_or("units", |o| o.product);
-                l.lines = vec![format!("Makes {} {product} per in-game hour while supplies last.", (op.rate * 10.0).round() / 10.0)];
+                l.lines = vec![if let Some(l) = crate::shopempire::lab(index) { format!("Nothing gets made here until you {} it at the {}.", if index == crate::shopempire::LAB { "cook" } else { "make" }, l.bench) } else { format!("Makes {} {product} per in-game hour while supplies last.", (op.rate * 10.0).round() / 10.0) }];
+                if op.rented {
+                    (l.tag, l.disabled) = (Some("Rented".into()), false);
+                    (l.button, l.price) = (Some("Buy it".into()), Some(money(crate::shopempire::OPS[index].price())));
+                }
             } else if !v.gate_open {
                 l.button = Some("For sale to business owners".into());
                 l.tag = Some("Locked".into());
                 l.disabled = true;
             }
+            l.lines.splice(0..0, op.words.iter().cloned());
             l.lines.extend(crate::business::upgrades::op_line(index));
             live.push((op.key, l));
             for (key, what, price, done) in &op.actions {
@@ -1160,21 +1177,24 @@ fn live_tick(image: usize, handler: usize, now: u64) {
     let (lease, hidden) = crate::shoplease::live();
     live.retain(|l| !lease.iter().any(|x| x.0 == l.0));
     live.extend(lease);
+    crate::shoplease::dress(&mut live);
     menu::set_hidden_part("lease", hidden);
+    // The acid lab, let by Brian.
+    if let Some((buttons, hidden)) = crate::shopempire::rent_live() {
+        live.extend(buttons);
+        menu::set_hidden_part("lab_rent", hidden);
+    }
     // The upgrades: buttons on owned businesses' and operations' pages.
     let (ups, hidden) = crate::business::upgrades::live();
     live.extend(ups);
     menu::set_hidden_part("upgrades", hidden);
-    // The bodyguards' rows; dismiss rows of empty slots hidden.
-    let (guards, hidden) = crate::shoprooms::guards::live();
-    live.extend(guards);
-    menu::set_hidden_part("guards", hidden);
     // The parking lot's rows; 50 more bays hidden until it is owned.
     let (lot, hidden) = crate::shoprooms::lot::live();
     live.extend(lot);
     menu::set_hidden_part("lot", hidden);
     // The bribes' price for the stars now and the look-away's time left.
     live.extend(crate::shoprooms::bribes::live());
+    menu::set_hidden_part("surplus", crate::shop::surplus::dress(&mut live));
     crate::shop::waypoint::live(&mut live);
     let payable = MONEY.load(Ordering::Relaxed);
     menu::set_live(live, (payable != u64::MAX).then_some(payable as i64));

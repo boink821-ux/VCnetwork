@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 const MY_VEHICLES: Screen = Screen::App(0x824b_06cf);
 pub const FIRST: u32 = 0x5641_0000;
 
-pub(super) fn is_action(key: u32) -> bool {
+pub(in crate::settings) fn is_action(key: u32) -> bool {
     key & 0xffff_0000 == FIRST
 }
 

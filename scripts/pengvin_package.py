@@ -71,6 +71,12 @@ def package(release):
         raise ValueError("use a clean release checkout")
     version, notice = validate_release(release, revision)
     env = os.environ.copy()
+    if env.get("PANDAKEA_PHOTOS"):
+        gallery = Path(env["PANDAKEA_PHOTOS"]).resolve(strict=True)
+        verify_gallery(gallery)
+        env["PANDAKEA_PHOTOS"] = str(gallery)
+    else:
+        print("No PANDAKEA_PHOTOS set. This build omits the optional embedded furniture gallery.")
 
     workspace = ROOT / "pengvin"
     env["CARGO_BUILD_TARGET"] = "x86_64-unknown-linux-gnu"

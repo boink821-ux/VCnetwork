@@ -1,6 +1,5 @@
-//! The texts of the Crew app: Mandy and Cal, free friends who come armed and
-//! stay with him (guards' slots of their own, shopguards.rs), and an ex he
-//! blocked. This writes both sides of the threads from the lines below, does
+//! The texts of the Messages app: Mandy and Cal, free friends who come armed and
+//! stay with him (guards' slots of their own, shopguards.rs). This writes both sides of the threads from the lines below, does
 //! what he sends, and has them write of what happened. Kept with the save
 //! (modsave tag `chat`) as numbers into these lists: new lines go at the end
 //! of a list, new kinds at the end of the kinds.
@@ -11,7 +10,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub(super) const FRIENDS: usize = CAP - HIRED;
-const KINDS: usize = 29;
+const KINDS: usize = 33;
 
 const ME_HI: usize = 0;
 const HI: usize = 1;
@@ -37,6 +36,12 @@ const ME_DRESS: usize = 19;
 /// Small talk: four, each with its answer after it. Two are offered at a time.
 const TALK: usize = 21;
 const TALKS: usize = 4;
+/// Cal's word about the acid lab (shopempire.rs); the others say nothing of it.
+pub(crate) const LAB_COPS: usize = 29;
+pub(crate) const LAB_THIEVES: usize = 30;
+pub(crate) const LAB_SAFE: usize = 31;
+pub(crate) const LAB_LOST: usize = 32;
+const CAL: usize = 1;
 
 type Said = &'static [(&'static str, Sticker)];
 
@@ -73,6 +78,10 @@ const LINES: [[Said; KINDS]; FRIENDS] = [
         &[("you texted first today. im writing it down", Heart), ("i keyed the right car this time", Lips), ("your credit card still works", Eyes), ("nobody has shot at us in hours", Kiss), ("im prettier than yesterday. science", Lips)],
         &[("You vs a gator, who wins?", No)],
         &[("me. and i get a matching bag out of it", Lips), ("depends. did he flirt with you", Eyes), ("gator. i just did my nails", Kiss), ("i dated worse", Lips), ("hold my earrings", Eyes)],
+        &[],
+        &[],
+        &[],
+        &[],
     ],
     [
         &[("Yo you up?", No)],
@@ -104,6 +113,10 @@ const LINES: [[Said; KINDS]; FRIENDS] = [
         &[("they put the fries on TOP of the burger bro", Laugh), ("i got called sir today. by a cop. but still", Laugh), ("found out im allergic to nothing. i checked", Beer), ("you and me. gas station nachos. tonight", Beer), ("i beat a kid at air hockey. he was 9. a win is a win", Laugh)],
         &[("You vs a gator, who wins?", No)],
         &[("we become friends. i got a plan for this", Laugh), ("bro i already lost one shoe finding out", Laugh), ("me. i run zig zag. he runs zig", Laugh), ("whats his cardio like", No), ("gator. but its close. in my heart", Beer)],
+        &[("yo your lab is about to get raided. go get your stuff out", Eyes), ("bro cops are about to hit your lab. grab the acid and go", No)],
+        &[("theyre robbing the lab in key lento bro hurry", No), ("bro some dudes are robbing your lab right now. go go", Eyes)],
+        &[("bro you good?? ok good. beers on you", Beer), ("lets gooo. still in business", Laugh)],
+        &[("damn bro. they got all of it", No), ("its all gone man. sorry bro", Eyes)],
     ],
     [
         &[("Dunk. You alive?", No)],
@@ -135,6 +148,10 @@ const LINES: [[Said; KINDS]; FRIENDS] = [
         &[("my court date got moved. nobody told me where", Laugh), ("i found my other shoe. different shoe. but shoe", Laugh), ("peaches learned sit. she sits on the evidence", Heart), ("nobody followed me today. i think", Eyes), ("im down to only two storage units", Beer)],
         &[("You vs a gator, who wins?", No)],
         &[("gator. put money on it. i already did", Laugh), ("one of em got my cousin. just the hat tho", Eyes), ("id sell him something before he got to me", Laugh), ("me. he cant climb a vending machine", Laugh), ("is he a kolt gator", Eyes)],
+        &[],
+        &[],
+        &[],
+        &[],
     ],
     [
         &[("Hey Vicki", No)],
@@ -154,7 +171,7 @@ const LINES: [[Said; KINDS]; FRIENDS] = [
         &[("Vicki joined you", No)],
         &[("ive had worse shifts honestly", Laugh), ("nobody touches my friends. nobody", Heart), ("ok my hands are shaking but that was sick", Eyes), ("i broke a nail and his nose. fair trade", Laugh), ("that was for every table that never tipped", Eyes), ("did we win. it feels like we won", Beer), ("im too old for this. im also amazing at this", Laugh)],
         &[("they got my good shirt. im gonna kill somebody", No), ("im ok. been through childbirth this is nothing", Laugh), ("not in front of my tattoos man come on", Laugh), ("im up. who did that. i just wanna talk", Eyes), ("ow. ok. add it to your tab", Laugh)],
-        &[("dunk is outside my door again. come get him", Laugh), ("the ice machine is broken again. welcome to paradise", No), ("bored. do a crime with me", Eyes), ("got a new tattoo idea. its a bat. another one", Laugh), ("kid asked what you do for work. i said weather", Laugh), ("dunk tried to pay me back in batteries", Laugh), ("somebody is singing in room 9. badly. send help", No), ("my car made a new noise. it has a rhythm", Laugh), ("lucia still owes me a lighter. just saying", Eyes), ("the pool is green again. more green", No), ("a guy flirted with me using a coupon. i kept the coupon", Laugh), ("found a gator behind the motel. named him rent", Laugh), ("baby daddy called. i let it ring. felt great", Eyes), ("i cut my own bangs. do not say anything", No), ("if i win the lotto you never met me. ok maybe lunch", Laugh)],
+        &[("dunk is outside my door again. come get him", Laugh), ("the ice machine is broken again. welcome to paradise", No), ("bored. do a crime with me", Eyes), ("got a new tattoo idea. its a bat. another one", Laugh), ("kid asked what you do for work. i said weather", Laugh), ("dunk tried to pay me back in batteries", Laugh), ("somebody is singing in room 9. badly. send help", No), ("my car made a new noise. it has a rhythm", Laugh), ("dunk still owes me a lighter. just saying", Eyes), ("the pool is green again. more green", No), ("a guy flirted with me using a coupon. i kept the coupon", Laugh), ("found a gator behind the motel. named him rent", Laugh), ("baby daddy called. i let it ring. felt great", Eyes), ("i cut my own bangs. do not say anything", No), ("if i win the lotto you never met me. ok maybe lunch", Laugh)],
         &[("Vicki went home", No)],
         &[("Change your outfit", No)],
         &[("this is the outfit", No)],
@@ -166,224 +183,49 @@ const LINES: [[Said; KINDS]; FRIENDS] = [
         &[("the ice machine worked. once. i was there", Laugh), ("the kid said a nice thing. then a bad one. but still", Heart), ("i made rent. early. by an hour", Beer), ("dunk wasnt home all day. so peaceful", Laugh), ("found a twenty in my winter coat. its leonida. huh", Laugh)],
         &[("You vs a gator, who wins?", No)],
         &[("me. i got a kid. im not scared of teeth", Laugh), ("gator taps out when i start talking about my week", Laugh), ("i already fight one for my parking spot", No), ("depends if he owes child support", Eyes), ("put it on tv. i need the money", Laugh)],
+        &[],
+        &[],
+        &[],
+        &[],
+    ],
+    [
+        &[("Yo DWNPLY", No)],
+        &[("yo who gave you this number. nah im playing", Laugh), ("whats good. im in the studio", No), ("talk to me. i got like four minutes", No), ("you caught me between fittings", Eyes), ("my guy. what we doing", Beer)],
+        &[("I need backup, bring a gun", No)],
+        &[("say less. this is going on the album", Eyes), ("omw. tell em who is coming", No), ("bet. bush said dont go so im going", Laugh), ("who is it. do they know my music", Laugh), ("sending the car. the car is me", No)],
+        &[("Come hang out", No)],
+        &[("pull up on you in a sec", No), ("bet. no cameras. ok one camera", Laugh), ("omw. is there food. real food", Beer), ("yeah i need to get out this studio", No), ("cool but if fans come we run", Laugh)],
+        &[("Your new track is fire", No)],
+        &[("which one. they all fire", Laugh), ("i know. say it louder tho", Eyes), ("appreciate you. for real", Heart), ("tell the dimez that", Laugh), ("you got taste. rare in this city", Beer)],
+        &[("Wait here", No)],
+        &[("i dont wait. ok i can wait", Laugh), ("cool ill sign some shoes", No), ("aight writing a verse real quick", No), ("make it quick people are staring", Eyes), ("ten minutes. i bill by the hour", Laugh)],
+        &[("Let's go", No)],
+        &[("finally. some kid had me sign his cast", Laugh), ("right behind you", No), ("bet. im done here", No), ("yep. got two verses out of that", Beer), ("lets move before they post it", Eyes)],
+        &[("Head home DWNPLY", No)],
+        &[("aight. hit me when its a movie", No), ("cool. studio time anyway", Beer), ("later. stay out the blogs", Laugh), ("bet. next one is on you", No), ("peace. dont sell my number", Eyes)],
+        &[("DWNPLY joined you", No)],
+        &[("thats the music video right there", Eyes), ("nobody saw that. everybody saw that", Laugh), ("my heart is at like 160 bpm. good tempo", Laugh), ("they scuffed my shoes. my own shoes", No), ("i got a hook out of that. wrote it down", Beer)],
+        &[("they hit me. they actually hit ME", No), ("im good. chain took most of it", Laugh), ("im down. tell em i was winning", Laugh), ("ok im up. nobody post that", Eyes)],
+        &[("new shoes drop friday. i got you a pair", Eyes), ("cant sleep. wrote six songs. two are good", Laugh), ("if the dimez ask you dont know me", Eyes), ("come by the studio. bring wings", Beer), ("they put my face on a bus. wrong side", Laugh)],
+        &[("DWNPLY went home", No)],
+        &[("Change your clothes", No)],
+        &[("this fit costs more than your car", Laugh)],
+        &[("What are you doing?", No)],
+        &[("signing shoes. my hand is gone", Laugh), ("arguing with a producer. im winning", No), ("sitting in a car worth more than my school", Laugh), ("reading comments. bad idea", Eyes), ("nothing. looking expensive", Laugh)],
+        &[("You hungry?", No)],
+        &[("always. rider says wings", Beer), ("i got a chef. i want a gas station hot dog", Laugh), ("yeah but we eat in the back", Eyes), ("if you paying im starving", Laugh)],
+        &[("Tell me something good", No)],
+        &[("sold out the show. bush cried", Laugh), ("my mom likes the new song. first time", Heart), ("got a plaque today. its heavy", Beer), ("a kid knew every word. every one", Heart)],
+        &[("You vs a gator, who wins?", No)],
+        &[("me. gator got no flow", Laugh), ("depends. is he signed", Laugh), ("i wear gator. i win", Eyes), ("bush vs a gator. i film it", Laugh)],
+        &[],
+        &[],
+        &[],
+        &[],
     ],
 ];
 
-const NAMES: [(&str, &str); FRIENDS + 1] = [("Mandy", "42470004"), ("Cal", "42470005"), ("Dunk", "dunk"), ("Vicki", "vicki"), ("Lucia", "lucia")];
-
-/// What he can throw at her, and what comes back. Kept with the save by their
-/// numbers: new ones go at the end.
-const SPATS: [(&str, [&str; 3]); 12] = [
-    ("You drive like you're blindfolded", ["says the man who parked in a LAKE", "i drove 11 getaways. you drove us into a burger shot", "i will drive over your foot. slowly. with my eyes OPEN"]),
-    ("Mandy is a better shot than you", ["put her on the phone. put her on the phone RIGHT NOW", "tell mandy i said good luck and a roll of quarters", "better shot?? i shot the gun out of a mans HAND jason"]),
-    ("Your cooking is a crime", ["you cried when i made that rice. HAPPY tears. liar", "your last meal was gas station eggs. PLURAL", "good. choke. on somebody elses cooking"]),
-    ("I kept the good couch", ["i peed on that couch. enjoy", "i know where the couch lives jason", "that couch was stolen anyway. i stole it. its MINE"]),
-    ("Prison was more fun than you", ["then go BACK. ill call. i have the number", "you lasted one weekend and cried about the pillows", "you visited me TWICE jason. TWICE"]),
-    ("You snore like an airboat", ["i was awake jason. that was me SCREAMING", "you talk in your sleep. want me to tell mandy what you say", "at least i dont drool like a dog with a job"]),
-    ("New phone who dis", ["your worst nightmare with good hair", "the reason your tires are flat", "you texted ME you absolute parking cone"]),
-    ("I never liked your music", ["you SANG. in the car. with the hand moves. i have video", "your playlist is one song and an ad", "i hope your radio gets stuck on the traffic report"]),
-    ("You still owe me 40 bucks", ["i took a BULLET for you. thats 40 bucks", "come get it. bring a helmet", "deduct it from the car i put in the canal"]),
-    ("I deleted all our pictures", ["i didnt. im making a calendar. guess which one is january", "good. your forehead was in all of them", "i sent mine to your boss. all your bosses"]),
-    ("Even Cal liked me more", ["cal liked the DOG more and we didnt have one", "cal texts me every sunday. ask him. ASK HIM", "cal thinks a lizard is his cousin jason"]),
-    ("Bet you miss me", ["i miss my toaster. you i would run over", "i miss the quiet before you started breathing", "like a mosquito misses a windshield"]),
-];
-/// What she adds now and then.
-const MORE: [&str; 5] = ["and ANOTHER thing. never mind. you wouldnt get it", "im not done. im just reloading", "blocking you. unblocking you. so i can be mad", "tell your mother i said hi. SHE is lovely", "dont text me. ...what did you say"];
-/// As she sets out.
-const COMING: [&str; 12] = ["im coming for you jason. youre cooked", "putting my hair up. you know what that means jason", "dont move. actually RUN. its more fun", "i know where you are. you post EVERYTHING", "tying my shoes. double knots. pray", "im outside. ok not yet. ok NOW im outside", "thats it. im getting in the car. YOUR car", "say goodbye to your knees jason", "im on my way and i skipped lunch. im ANGRY", "turn around. not yet. ok now", "youre done jason. DONE. well done. burnt", "i hope that text was worth it. see you in ten seconds"];
-/// After he beat her.
-const BEATEN: [&str; 3] = ["im in the HOSPITAL jason. they gave me JELLO", "you put me in the hospital. the gown has DUCKS on it", "guess where i am. ill give you a hint. BEEPING"];
-/// From her bed, and once she is out of it.
-const WARD: [&str; 7] = ["the doctor says no stress. so stop EXISTING", "my roommate snores WORSE than you. a miracle", "im writing your name on my cast. then hitting it", "the nurse asked for my emergency contact. i said NOBODY", "when i get out of this bed its over for you", "they took my shoes so i cant leave. SMART", "im on so much medicine i almost forgave you. almost"];
-const OUT: [&str; 3] = ["guess who got discharged. sleep with one eye open", "im out. they gave me a lollipop and a REASON TO LIVE", "back on my feet. both of them have your name on them"];
-/// After she lost him.
-const GONE: [&str; 3] = ["you RAN. i saw you. everybody saw you", "my shoes were wrong. next time different shoes", "go ahead. hide. ill wait. i got snacks"];
-/// Kinds after the spats' own (a hundred on, to leave them room).
-const MORE_AT: usize = 200;
-const COMING_AT: usize = 201;
-const BEATEN_AT: usize = 202;
-const GONE_AT: usize = 203;
-const WARD_AT: usize = 204;
-const OUT_AT: usize = 205;
-
-fn extra(kind: usize) -> Option<&'static [&'static str]> {
-    match kind {
-        MORE_AT => Some(&MORE),
-        COMING_AT => Some(&COMING),
-        BEATEN_AT => Some(&BEATEN),
-        GONE_AT => Some(&GONE),
-        WARD_AT => Some(&WARD),
-        OUT_AT => Some(&OUT),
-        _ => None,
-    }
-}
-
-/// How her visit ended.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in super::super) enum Rage {
-    Beaten,
-    Gone,
-}
-
-/// Insults it takes.
-const ENOUGH: u32 = 1;
-/// In the hospital after he beat her, of the game's time.
-const WARD_STAY: i64 = 3 * 86_400;
-/// The game's clock, as the maker thread last read it.
-pub(in super::super) static EPOCH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-fn epoch() -> i64 {
-    EPOCH.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Between two visits, and from the last insult to one.
-const RAGE_APART: Duration = Duration::from_secs(3 * 60);
-const RAGE_AFTER: u64 = 8;
-
-/// Whether she is on her way to him now (until `rage_over`).
-pub(in super::super) fn rage_due() -> bool {
-    CHATS.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.lucia.rage.is_some_and(|at| Instant::now() >= at)))
-}
-
-pub(in super::super) fn rage_over(how: Rage) {
-    with(|c| {
-        let l = &mut c.lucia;
-        (l.rage, l.heat, l.calm) = (None, 0, Some(Instant::now() + RAGE_APART));
-        l.due.retain(|d| d.1 != COMING_AT);
-        if how == Rage::Beaten {
-            l.ward = Some(epoch() + WARD_STAY);
-            l.due.push((Instant::now() + Duration::from_secs(45), BEATEN_AT));
-            l.due.push((Instant::now() + Duration::from_secs(150), WARD_AT));
-        } else {
-            l.due.push((Instant::now() + Duration::from_secs(40), GONE_AT));
-        }
-    });
-}
-const INSULTS: usize = 4;
-
-/// The thread with her: (kind, which line): his at twice the spat's number,
-/// hers after it, and `MORE_AT`.
-#[derive(Clone, Debug, Default)]
-struct Spat {
-    log: Vec<(u8, u8)>,
-    unread: u32,
-    due: Vec<(Instant, usize)>,
-    turn: usize,
-    /// Insults since she last came; when she does; not before this again.
-    heat: u32,
-    rage: Option<Instant>,
-    calm: Option<Instant>,
-    /// In the hospital until then, by the game's clock (saved).
-    ward: Option<i64>,
-}
-
-impl Spat {
-    /// The insults offered now.
-    fn offers(&self) -> [usize; INSULTS] {
-        std::array::from_fn(|i| (self.turn + i) % SPATS.len())
-    }
-
-    fn say(&mut self, kind: usize) {
-        let n = extra(kind).map_or(if kind % 2 == 1 { 3 } else { 1 }, <[_]>::len);
-        let mut v = (luck() % n as u32) as u8;
-        // (Not the answer she gave to it the last time.)
-        if n > 1 && self.log.iter().rev().find(|l| l.0 == kind as u8).is_some_and(|l| l.1 == v) {
-            v = (v + 1) % n as u8;
-        }
-        self.log.push((kind as u8, v));
-        if kind % 2 == 1 || extra(kind).is_some() {
-            self.unread += 1;
-        }
-        let over = self.log.len().saturating_sub(KEEP);
-        self.log.drain(..over);
-    }
-
-    fn sent(&mut self, reply: usize) -> bool {
-        let Some(at) = self.offers().iter().position(|&o| o == reply) else { return false };
-        self.turn = (self.turn + at + 1) % SPATS.len();
-        self.say(reply * 2);
-        self.due.push((Instant::now() + ANSWER, reply * 2 + 1));
-        if self.ward.is_some() {
-            // (She can only write.)
-            if luck() % 5 < 3 {
-                self.due.push((Instant::now() + ANSWER * 3, WARD_AT));
-            }
-            return true;
-        }
-        if luck() % 5 < 2 {
-            self.due.push((Instant::now() + ANSWER * 3, MORE_AT));
-        }
-        self.heat += 1;
-        if self.rage.is_none() && self.calm.is_none_or(|t| Instant::now() >= t) && self.heat >= ENOUGH {
-            // (No word of it on the screen: only her text, after her answer.)
-            let after = RAGE_AFTER + u64::from(luck() % 4);
-            self.rage = Some(Instant::now() + Duration::from_secs(after));
-            self.due.push((Instant::now() + Duration::from_secs(after - 4), COMING_AT));
-            tracing::info!("chat: Lucia comes in {after} s");
-        }
-        true
-    }
-
-    /// Out of the hospital once it is time.
-    fn heals(&mut self, epoch: i64) {
-        // (A clock from before she went in is an older save's: out as well.)
-        if self.ward.is_some_and(|w| epoch > 0 && (epoch >= w || epoch < w - WARD_STAY - 86_400)) {
-            (self.ward, self.heat, self.calm) = (None, 0, None);
-            self.due.push((Instant::now(), OUT_AT));
-        }
-    }
-
-    fn text(k: u8, v: u8) -> Option<(Who, &'static str)> {
-        let (k, v) = (usize::from(k), usize::from(v));
-        if let Some(all) = extra(k) {
-            return Some((Who::Friend, *all.get(v)?));
-        }
-        let spat = SPATS.get(k / 2)?;
-        if k % 2 == 0 { Some((Who::Me, spat.0)) } else { Some((Who::Friend, spat.1.get(v)?)) }
-    }
-
-    fn lines(&self) -> Vec<Line> {
-        let mut all = if self.log.len() < KEEP { ex() } else { Vec::new() };
-        if !self.log.is_empty() && self.log.len() < KEEP {
-            all.push(Line { who: Who::Note, text: "You unblocked Lucia", sticker: No });
-        }
-        all.extend(self.log.iter().filter_map(|&(k, v)| Spat::text(k, v)).map(|(who, text)| Line { who, text, sticker: No }));
-        all
-    }
-
-    fn save(&self) -> Option<String> {
-        (!self.log.is_empty()).then(|| format!("chat ex {} {} {}{}", self.unread, self.turn, self.ward.map_or_else(String::new, |w| format!("h={w} ")), self.log.iter().map(|(k, v)| format!("{k}.{v}")).collect::<Vec<_>>().join(" ")))
-    }
-
-    fn parse(lines: &[String]) -> Spat {
-        let Some(w) = crate::modsave::tagged(lines, "chat").find(|w| w.first() == Some(&"ex")) else { return Spat::default() };
-        let n = |i: usize| w.get(i).and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
-        Spat {
-            unread: n(1).min(9) as u32,
-            turn: n(2) % SPATS.len(),
-            ward: w.iter().find_map(|x| x.strip_prefix("h=")?.parse().ok()),
-            log: w.iter().skip(3).filter_map(|p| {
-                let (k, v) = p.split_once('.')?;
-                let (k, v) = (k.parse().ok()?, v.parse().ok()?);
-                Spat::text(k, v).map(|_| (k, v))
-            }).take(KEEP).collect(),
-            ..Spat::default()
-        }
-    }
-}
-
-fn ex() -> Vec<Line> {
-    let l = |who, text| Line { who, text, sticker: No };
-    vec![
-        l(Who::Me, "its over lucia. im breaking up with you"),
-        l(Who::Friend, "excuse me??"),
-        l(Who::Friend, "over TEXT jason. TEXT"),
-        l(Who::Friend, "after i did TIME for you"),
-        l(Who::Me, "take care of yourself"),
-        l(Who::Friend, "ill take care of ur car. keys are in the canal btw"),
-        l(Who::Note, "You blocked Lucia"),
-    ]
-}
+const NAMES: [(&str, &str); FRIENDS] = [("Mandy", "42470004"), ("Cal", "42470005"), ("Dunk", "dunk"), ("Vicki", "vicki"), ("DWNPLY", "dwnply")];
 
 /// Lines kept of a thread.
 const KEEP: usize = 14;
@@ -393,7 +235,7 @@ const FIGHTS_APART: Duration = Duration::from_secs(150);
 /// Out of nowhere, while not with him.
 const RANDOM_APART: Duration = Duration::from_secs(45 * 60);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Thread {
     log: Vec<(u8, u8)>,
     unread: u32,
@@ -408,10 +250,16 @@ struct Thread {
     fought: Option<Instant>,
 }
 
+// (By hand: more kinds than an array's own default goes to.)
+impl Default for Thread {
+    fn default() -> Self {
+        Self { log: Vec::new(), unread: 0, due: Vec::new(), said: [0; KINDS], begun: [false; KINDS], turn: 0, expected: false, fought: None }
+    }
+}
+
 #[derive(Default)]
 struct Chats {
     all: [Thread; FRIENDS],
-    lucia: Spat,
     random: Option<Instant>,
     /// How often each wrote out of nowhere.
     wrote: [u32; FRIENDS],
@@ -428,7 +276,7 @@ fn who(kind: usize) -> Who {
     match kind {
         JOINED | LEFT => Who::Note,
         ME_HI | ME_FIGHT | ME_HANG | ME_NICE | ME_WAIT | ME_FOLLOW | ME_HOME | ME_DRESS => Who::Me,
-        TALK.. if (kind - TALK).is_multiple_of(2) => Who::Me,
+        TALK..LAB_COPS if (kind - TALK).is_multiple_of(2) => Who::Me,
         _ => Who::Friend,
     }
 }
@@ -478,6 +326,15 @@ fn replies(friend: usize, hired: bool, waits: bool, turn: usize) -> [usize; 5] {
     [a, b, c, TALK + turn % TALKS * 2, TALK + (turn + 1) % TALKS * 2]
 }
 
+/// Cal writes about the lab, now: his words, for the line on the screen.
+pub(crate) fn lab(kind: usize) -> &'static str {
+    with(|c| {
+        let t = &mut c.all[CAL];
+        t.say(CAL, kind);
+        t.log.last().map_or("", |&(k, v)| LINES[CAL][usize::from(k)][usize::from(v)].0)
+    })
+}
+
 pub(super) fn fought(friend: usize) {
     with(|c| {
         let t = &mut c.all[friend];
@@ -494,15 +351,20 @@ pub(super) fn down(friend: usize) {
 
 /// On the hook's thread, ten times a second, with the save read.
 pub(super) fn tick(s: &mut State) {
-    // (Pete is the first in the list: shopgrouper.rs has his side.)
+    // (Brian is the first in the list: shopgrouper.rs has his side.)
     let sent = chat::take_sent().and_then(|(to, reply)| {
         if to == 0 {
             super::super::grouper::sent(reply);
         }
+        // (And Juan the last: shopalley.rs.)
+        if to == FRIENDS + 1 {
+            super::super::alley::sent(reply);
+        }
         Some((to.checked_sub(1)?, reply))
     });
     let shown = chat::shown();
-    let pete = super::super::grouper::contact(shown == Some(0));
+    let brian = super::super::grouper::contact(shown == Some(0));
+    let juan = super::super::alley::contact(shown == Some(FRIENDS + 1));
     let shown = shown.and_then(|i| i.checked_sub(1));
     with(|c| {
         if let Some((to, reply)) = sent.filter(|x| x.0 < FRIENDS) {
@@ -538,19 +400,6 @@ pub(super) fn tick(s: &mut State) {
                 tracing::info!("chat: {}: he sent {reply} ({}); with him {}", NAMES[to].0, LINES[to][reply][0].0, s.hired[slot].is_some());
             }
         }
-        if let Some((_, reply)) = sent.filter(|x| x.0 == FRIENDS) {
-            let took = c.lucia.sent(usize::from(reply));
-            tracing::info!("chat: Lucia: he sent {reply}: {took}");
-        }
-        c.lucia.heals(epoch());
-        c.lucia.due.sort_by_key(|d| d.0);
-        while c.lucia.due.first().is_some_and(|d| d.0 <= Instant::now()) {
-            let kind = c.lucia.due.remove(0).1;
-            c.lucia.say(kind);
-        }
-        if shown == Some(FRIENDS) {
-            c.lucia.unread = 0;
-        }
         for i in 0..FRIENDS {
             let slot = HIRED + i;
             let t = &mut c.all[i];
@@ -565,7 +414,7 @@ pub(super) fn tick(s: &mut State) {
                 let kind = t.due.remove(0).1;
                 t.say(i, kind);
                 if kind == RANDOM {
-                    s.notices.push(format!("{} texted you. Open Crew in VC Network.", NAMES[i].0));
+                    s.notices.push(format!("{} texted you. Open Messages in VC Network.", NAMES[i].0));
                 }
             }
             if shown == Some(i) {
@@ -583,7 +432,8 @@ pub(super) fn tick(s: &mut State) {
             }
         }
         let mut all = view(c, s);
-        all.insert(0, pete);
+        all.insert(0, brian);
+        all.push(juan);
         chat::publish(all);
     });
 }
@@ -593,14 +443,14 @@ fn view(c: &mut Chats, s: &State) -> chat::View {
         let dir = crate::shopphone::pictures().join("guards");
         NAMES.iter().map(|n| Some(dir.join(format!("{}.png", n.1))).filter(|p| p.is_file())).collect()
     }).clone();
-    let mut all: chat::View = (0..FRIENDS).map(|i| {
+    (0..FRIENDS).map(|i| {
         let t = &c.all[i];
         let slot = HIRED + i;
         let hired = s.hired[slot].is_some();
         let now = Instant::now();
         Contact {
             name: NAMES[i].0,
-            photo: photos[i].clone(),
+            photo: crate::shopcontacts::photo(["mandy", "cal", "dunk", "vicki", "dwnply"][i]).or_else(|| photos[i].clone()),
             status: status(s, slot, s.friend_waits[i]),
             near: hired,
             lines: t.log.iter().filter_map(|&(k, v)| {
@@ -611,19 +461,7 @@ fn view(c: &mut Chats, s: &State) -> chat::View {
             unread: t.unread,
             typing: t.due.iter().any(|d| who(d.1) == Who::Friend && d.0 < now + ANSWER),
         }
-    }).collect();
-    let l = &c.lucia;
-    all.push(Contact {
-        name: NAMES[FRIENDS].0,
-        photo: photos[FRIENDS].clone(),
-        status: if l.ward.is_some() { "In the hospital" } else { "Mad at you" },
-        near: false,
-        lines: l.lines(),
-        replies: l.offers().map(|k| (k as u8, SPATS[k].0)).into(),
-        unread: l.unread,
-        typing: l.due.iter().any(|d| d.0 < Instant::now() + ANSWER),
-    });
-    all
+    }).collect()
 }
 
 fn status(s: &State, slot: usize, waits: bool) -> &'static str {
@@ -650,7 +488,7 @@ pub(super) fn save_lines(waits: &[bool; FRIENDS]) -> Vec<String> {
             return None;
         }
         Some(format!("chat {i} {} {}{}", u8::from(waits[i]), t.unread, t.log.iter().map(|(k, v)| format!(" {k}.{v}")).collect::<String>()))
-    }).chain(c.lucia.save()).collect())
+    }).collect())
 }
 
 type Kept = (bool, u32, Vec<(u8, u8)>);
@@ -683,7 +521,6 @@ pub(super) fn restore(lines: &[String]) -> [bool; FRIENDS] {
             *t = Thread { log: k.2.clone(), unread: k.1, said, ..Thread::default() };
         }
         c.random = None;
-        c.lucia = Spat::parse(lines);
     });
     kept.map(|k| k.0)
 }
@@ -705,7 +542,7 @@ mod tests {
     fn every_text_has_an_answer_and_fits() {
         for (i, all) in LINES.iter().enumerate() {
             for (k, said) in all.iter().enumerate() {
-                assert!(!said.is_empty(), "{i} {k}");
+                assert!(!said.is_empty() || k >= LAB_COPS && i != CAL, "{i} {k}");
                 assert!(said.iter().all(|l| l.0.len() <= 60 && l.0.is_ascii()));
                 if who(k) == Who::Me {
                     assert_eq!((said.len(), who(k + 1)), (1, Who::Friend));
@@ -714,60 +551,6 @@ mod tests {
         }
         for (hired, waits) in [(false, false), (true, false), (true, true)] {
             assert!((0..FRIENDS * TALKS).all(|i| replies(i / TALKS, hired, waits, i).iter().all(|&k| who(k) == Who::Me && who(k + 1) == Who::Friend)));
-        }
-    }
-
-    #[test]
-    fn she_has_an_answer_to_all_of_it() {
-        assert!(SPATS.len() * 2 < MORE_AT);
-        for (me, hers) in &SPATS {
-            assert!(hers.iter().chain([me]).all(|t| t.len() <= 60 && t.is_ascii()));
-        }
-        let mut s = Spat::default();
-        assert!(s.save().is_none() && s.lines().len() == ex().len());
-        // Only what is offered, and then others are.
-        assert!(!s.sent(INSULTS + 1));
-        for _ in 0..30 {
-            let k = s.offers()[1];
-            assert!(s.sent(k) && !s.offers().contains(&k));
-            for (_, kind) in std::mem::take(&mut s.due) {
-                s.say(kind);
-            }
-        }
-        assert!(s.log.len() == KEEP && s.lines().len() == KEEP);
-        let back = Spat::parse(&[s.save().unwrap()]);
-        assert_eq!((back.log, back.turn, back.unread), (s.log, s.turn, 9));
-    }
-
-    #[test]
-    fn she_comes_after_enough_of_them_and_not_at_once_again() {
-        let mut s = Spat::default();
-        for _ in 0..ENOUGH {
-            assert!(s.sent(s.offers()[0]));
-        }
-        assert!(s.rage.is_some() && s.due.iter().filter(|d| d.1 == COMING_AT).count() == 1);
-        (s.rage, s.heat, s.calm) = (None, 0, Some(Instant::now() + RAGE_APART));
-        for _ in 0..20 {
-            assert!(s.sent(s.offers()[0]));
-        }
-        assert!(s.rage.is_none());
-        // Beaten: three days in which she only writes, also after a load.
-        (s.ward, s.calm) = (Some(1_000 + WARD_STAY), None);
-        s.due.clear();
-        for _ in 0..20 {
-            assert!(s.sent(s.offers()[0]));
-        }
-        assert!(s.rage.is_none() && s.due.iter().any(|d| d.1 == WARD_AT));
-        assert_eq!(Spat::parse(&[s.save().unwrap()]).ward, s.ward);
-        s.heals(1_000 + WARD_STAY - 1);
-        assert!(s.ward.is_some());
-        s.heals(1_000 + WARD_STAY);
-        assert!(s.ward.is_none() && s.due.last().is_some_and(|d| d.1 == OUT_AT));
-        assert!(s.sent(s.offers()[0]) && s.rage.is_some());
-        for kind in [COMING_AT, BEATEN_AT, GONE_AT, WARD_AT, OUT_AT] {
-            s.say(kind);
-            let (k, v) = *s.log.last().unwrap();
-            assert!(Spat::text(k, v).is_some_and(|t| t.0 == Who::Friend));
         }
     }
 

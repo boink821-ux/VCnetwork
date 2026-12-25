@@ -17,7 +17,7 @@ fn new_listings_respect_the_property_spacing_policy() {
         ("Persistence Road Garage", [-1709.16, 2633.99], false),
         ("Diablo Roofing", [-1364.96, -378.16], false),
         ("Pegassi Residences Garage", [-2.88, -1002.5], false),
-        ("Northern Airfield", [hangar::PICKUP[0], hangar::PICKUP[1]], false),
+        ("Southpoint Airfield", [hangar::PICKUP[0], hangar::PICKUP[1]], false),
         // Fixed berths, home port, jetty and first bay from shopyacht,
         // shopcruise and shoplot. A player's actual ships and cars move.
         ("Dalton Island marina", [-1092.30, -2292.80], false),
@@ -54,6 +54,8 @@ fn new_listings_respect_the_property_spacing_policy() {
             let minimum = match (name, other) {
                 ("Riverbank Waterside Bar", "Little Cuba Upstairs") => 340.,
                 ("The Vault", "Little Cuba Upstairs") => 440.,
+                // The owner's place (2026-12-24), in the same small town as the trailer.
+                ("Acid Lab", _) => 200.,
                 _ => 500.,
             };
             assert!(metres >= minimum, "{name} and {other} are only {metres:.1} m apart");
