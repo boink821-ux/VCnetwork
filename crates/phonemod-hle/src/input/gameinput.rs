@@ -5,13 +5,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    GetModuleHandleExW,
+    GetModuleHandleExW, GetModuleHandleW,
 };
 use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
 
 use super::{GamepadState, give, note_walk};
 use crate::settings::menu;
 use crate::title;
+
+#[path = "native_import.rs"]
+mod native_import;
 
 const CURRENT: usize = 4;
 const NEXT: usize = 5;
@@ -121,6 +124,25 @@ fn native_bridge_does_not_replace_a_changed_factory() {
 /// Wraps the title's input once the loader has bound its GameInput import.
 pub fn install(title_base: usize) -> Result<(), String> {
     if let Some(slot) = title::import_slot_or(title_base, "gameinput.dll", "GameInputCreate", Some(1)) {
+        return wrap(title_base, slot);
+    }
+    // Tequila Native hides GameInput from Windows' rewritten PE imports.
+    // Require its native library and the process title; never apply this
+    // fallback on Vodka/the classic port or an unknown native image.
+    let native = unsafe {
+        !GetModuleHandleW(windows_sys::core::w!("tequila_native.dll")).is_null()
+            && GetModuleHandleW(std::ptr::null()) as usize == title_base
+    };
+    if native {
+        let rva = native_import::gameinput_slot_rva(|rva, out| {
+            let Some(at) = title_base.checked_add(rva as usize) else { return false };
+            if at.checked_add(out.len()).is_none() || !title::readable(at, out.len()) { return false }
+            // SAFETY: this is the mapped title and the checked range is readable.
+            unsafe { std::ptr::copy_nonoverlapping(at as *const u8, out.as_mut_ptr(), out.len()) };
+            true
+        }).ok_or("Tequila Native's original GameInput import metadata is missing, malformed, or unsupported")?;
+        let slot = title_base.checked_add(rva as usize).ok_or("Tequila Native GameInput slot address overflow")?;
+        tracing::info!("input: Tequila Native original GameInput import found in the kept PE table");
         return wrap(title_base, slot);
     }
     let (dll, slot) = title::import_slot_any(title_base, "GameInputCreate").ok_or("the title imports no GameInputCreate")?;
