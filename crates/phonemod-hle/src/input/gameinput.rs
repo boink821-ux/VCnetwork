@@ -3,9 +3,18 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use windows_sys::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleHandleExW, GetModuleHandleW,
+};
+use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+
 use super::{GamepadState, give, note_walk};
 use crate::settings::menu;
 use crate::title;
+
+#[path = "native_import.rs"]
+mod native_import;
 
 const CURRENT: usize = 4;
 const NEXT: usize = 5;
@@ -28,11 +37,113 @@ type Timestamp = unsafe extern "system" fn(*mut c_void) -> u64;
 type Count = unsafe extern "system" fn(*mut c_void) -> u32;
 type Keys = unsafe extern "system" fn(*mut c_void, u32, *mut c_void) -> u32;
 type State = unsafe extern "system" fn(*mut c_void, *mut GamepadState) -> bool;
+type Create = unsafe extern "system" fn(*mut *mut c_void) -> i32;
+
+// Tequila Native polls its GameInput shim from the frame thread only when
+// the title's GameInputCreate import points to an external factory. Merely
+// wrapping the shim's vtable as below is not sufficient on that renderer.
+static ORIGINAL_FACTORY: AtomicUsize = AtomicUsize::new(0);
+
+fn is_tequila_native_module(name: &str) -> bool {
+    name.eq_ignore_ascii_case("tequila_native.dll") || name.eq_ignore_ascii_case("tequila-native.exe")
+}
+
+/// Restrict this bridge to Tequila's own factory, not other ports or a
+/// factory already installed by another input mod. Native 0.8.1 puts the
+/// shim in tequila_native.dll (native/apps/game/Cargo.toml).
+fn is_tequila_native_factory(factory: usize) -> bool {
+    let mut module = std::ptr::null_mut();
+    // SAFETY: FROM_ADDRESS treats the second argument as an address, not a string.
+    let found = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            factory as _,
+            &mut module,
+        )
+    };
+    found != 0 && crate::runtime::image_path(module as usize)
+        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .is_some_and(|name| is_tequila_native_module(&name))
+}
+
+unsafe extern "system" fn native_factory(out: *mut *mut c_void) -> i32 {
+    let original = ORIGINAL_FACTORY.load(Ordering::Acquire);
+    if original == 0 || original == native_factory as *const () as usize {
+        return 0x80004005_u32 as i32; // E_FAIL
+    }
+    // SAFETY: the stored factory is the original GameInputCreate, with this ABI.
+    // The existing vtable wrappers handle input and release; no extra refcount.
+    unsafe { std::mem::transmute::<usize, Create>(original)(out) }
+}
+
+fn replace_factory(slot: &AtomicUsize, original: usize, replacement: usize) -> bool {
+    slot.compare_exchange(original, replacement, Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
+
+fn native_bridge(slot: usize, original: usize) {
+    if !is_tequila_native_factory(original) || slot % std::mem::align_of::<AtomicUsize>() != 0 {
+        return;
+    }
+    // The caller has already resolved and used this import slot. Leave it
+    // writable, like title::swap_slot, since other mods may chain it too.
+    let mut old = 0;
+    // SAFETY: slot is the aligned, process-lifetime GameInputCreate import.
+    if unsafe { VirtualProtect(slot as *const _, size_of::<usize>(), PAGE_READWRITE, &mut old) } == 0 {
+        tracing::warn!("input: Tequila Native GameInput factory slot is not writable");
+        return;
+    }
+    ORIGINAL_FACTORY.store(original, Ordering::Release);
+    // SAFETY: the aligned writable import slot is a pointer-sized value. Do
+    // not replace a factory that changed while our vtable wrappers installed.
+    let slot = unsafe { &*(slot as *const AtomicUsize) };
+    if replace_factory(slot, original, native_factory as *const () as usize) {
+        tracing::info!("input: Tequila Native external GameInput bridge enabled");
+    } else {
+        tracing::info!("input: GameInput factory changed; leaving the other input hook in place");
+    }
+}
+
+#[test]
+fn native_bridge_targets_only_tequila_native_modules() {
+    assert!(is_tequila_native_module("tequila_native.dll"));
+    assert!(is_tequila_native_module("TEQUILA-NATIVE.EXE"));
+    assert!(!is_tequila_native_module("tequila.exe"));
+    assert!(!is_tequila_native_module("vodka.exe"));
+    assert!(!is_tequila_native_module("truekeys.dll"));
+}
+
+#[test]
+fn native_bridge_does_not_replace_a_changed_factory() {
+    let slot = AtomicUsize::new(1);
+    assert!(replace_factory(&slot, 1, 3));
+    assert_eq!(slot.load(Ordering::Acquire), 3);
+    assert!(!replace_factory(&slot, 1, 4));
+    assert_eq!(slot.load(Ordering::Acquire), 3);
+}
 
 /// Wraps the title's input once the loader has bound its GameInput import.
 pub fn install(title_base: usize) -> Result<(), String> {
     super::engine::watch(title_base);
     if let Some(slot) = title::import_slot_or(title_base, "gameinput.dll", "GameInputCreate", Some(1)) {
+        return wrap(title_base, slot);
+    }
+    // Tequila Native hides GameInput from Windows' rewritten PE imports.
+    // Require its native library and the process title; never apply this
+    // fallback on Vodka/the classic port or an unknown native image.
+    let native = unsafe {
+        !GetModuleHandleW(windows_sys::core::w!("tequila_native.dll")).is_null()
+            && GetModuleHandleW(std::ptr::null()) as usize == title_base
+    };
+    if native {
+        let rva = native_import::gameinput_slot_rva(|rva, out| {
+            let Some(at) = title_base.checked_add(rva as usize) else { return false };
+            if at.checked_add(out.len()).is_none() || !title::readable(at, out.len()) { return false }
+            // SAFETY: this is the mapped title and the checked range is readable.
+            unsafe { std::ptr::copy_nonoverlapping(at as *const u8, out.as_mut_ptr(), out.len()) };
+            true
+        }).ok_or("Tequila Native's original GameInput import metadata is missing, malformed, or unsupported")?;
+        let slot = title_base.checked_add(rva as usize).ok_or("Tequila Native GameInput slot address overflow")?;
+        tracing::info!("input: Tequila Native original GameInput import found in the kept PE table");
         return wrap(title_base, slot);
     }
     let (dll, slot) = title::import_slot_any(title_base, "GameInputCreate").ok_or("the title imports no GameInputCreate")?;
@@ -53,9 +164,9 @@ pub fn install(title_base: usize) -> Result<(), String> {
 }
 
 fn wrap(title_base: usize, slot: usize) -> Result<(), String> {
-    let create = title::bound(title_base, slot, 600).ok_or("GameInputCreate was not bound within 10 minutes")?;
+    let original = title::bound(title_base, slot, 600).ok_or("GameInputCreate was not bound within 10 minutes")?;
     // SAFETY: the loader's GameInputCreate, as the title calls it.
-    let create: unsafe extern "system" fn(*mut *mut c_void) -> i32 = unsafe { std::mem::transmute(create) };
+    let create: Create = unsafe { std::mem::transmute(original) };
     let mut input: *mut c_void = std::ptr::null_mut();
     // SAFETY: as above; `input` receives the object.
     let hr = unsafe { create(&mut input) };
@@ -77,6 +188,7 @@ fn wrap(title_base: usize, slot: usize) -> Result<(), String> {
         let release: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*table.add(2));
         release(input);
     }
+    native_bridge(slot, original);
     tracing::info!("input: the title's GameInput is wrapped (object {input:p}): the pad reaches the shop menu first");
     Ok(())
 }
