@@ -58,6 +58,8 @@ fn apply_settings(dir: &Path) {
         let path = dir.join(name);
         if path.exists() { pairs.push((key.into(), path.to_string_lossy().into_owned())); }
     }
+    // Where the DLL is, for a port that names no data folder (shopcontacts.rs).
+    pairs.push(("PHONEMOD_DIR".into(), dir.to_string_lossy().into_owned()));
     // Known from the start, however late that mod itself gets going (shopstory.rs).
     if dir.join("TheWorldIsYours.dll").exists() { pairs.push(("LARP_THE_WORLD_IS_YOURS".into(), "1".into())); }
     if let Ok(text) = std::fs::read_to_string(dir.join("phonemod.ini")) {

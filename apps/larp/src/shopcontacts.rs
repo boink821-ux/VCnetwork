@@ -247,13 +247,19 @@ fn png(side: usize, rgb: &[u8]) -> Vec<u8> {
 
 fn data_dir() -> Option<PathBuf> {
     std::env::var_os("LARP_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("data"))).filter(|d| d.is_dir())
+        // (VIctory Bogdy names no such folder: beside the DLL, as the log.)
+        .or_else(|| std::env::var_os("PHONEMOD_DIR").map(PathBuf::from).filter(|d| d.is_dir()))
 }
 
 /// The game's store of small pictures: in the folder the launcher names.
 fn store_path() -> Option<PathBuf> {
     let in_ = |d: &Path| ["", "game", "GTA6", "content"].iter().map(|s| d.join(s).join("data").join("ttdb").join("ui").join("ttdb_ui.ttpf")).find(|p| p.is_file());
-    let named = std::env::var_os("LARP_GAME_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
-    named.iter().find_map(|d| in_(d)).or_else(|| {
+    let named = ["LARP_GAME_DIR", "BOGDY_GAME_DIR"].into_iter().filter_map(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from);
+    named.into_iter().find_map(|d| in_(&d)).or_else(|| {
+        // VIctory Bogdy: <launcher>\config.json, above versions\<tag>\native\<exe>.
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().skip(1).take(5).find_map(|d| in_(&game_dir(&std::fs::read_to_string(d.join("config.json")).ok()?)?))
+    }).or_else(|| {
         let file = PathBuf::from(std::env::var_os("APPDATA")?).join("app.skuza.vodka").join("launcher-config.json");
         in_(&game_dir(&std::fs::read_to_string(file).ok()?)?)
     })
