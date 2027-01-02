@@ -12,11 +12,6 @@ GPL-3.0-or-later.
 ViceHook 0.31.0 (ViceHook.dll) is included unchanged from its official release,
 https://github.com/0x000NULL/vicehook. Its LICENSE and NOTICE.md are beside it.
 
-Leonida Law (mods/LeonidaLaw.dll, source in apps/leonidalaw) is a mod of its own too,
-made from the police part of VC Network. What is where in a car's drivetrain
-(speedo.rs) follows Kerosene by ACDevkit and its contributors (MIT). It is under the
-GPL-3.0-or-later.
-
 The licence files named below are in the licenses folder of the mod's zip and in
 the top folder of its source.
 
@@ -54,7 +49,7 @@ VICEHUSTLING by sylvester. None of its code is used.
 
 The playing cards of blackjack are drawn after svg-cards (LGPL-2.1,
 LICENSE-svg-cards.txt). How the game's own wardrobe is opened (shopcloset.rs) and what
-is where in a car's drivetrain (apps/leonidalaw/src/speedo.rs) follow Kerosene by ACDevkit and its
+is where in a car's drivetrain (shopspeedo.rs) follow Kerosene by ACDevkit and its
 contributors (MIT, LICENSE-Kerosene-MIT.txt).
 
 The whole work is under the GPL-3.0-or-later (LICENSE-GPL-3.0.txt). Its
