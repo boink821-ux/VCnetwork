@@ -23,6 +23,9 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::title;
 
+#[cfg(windows)]
+pub mod wrappers;
+
 #[derive(Clone, Debug)]
 pub struct SaveSeen {
     pub name: String,
@@ -126,6 +129,17 @@ fn seen(name: &str, version: u64) -> SaveSeen {
 pub fn install(title_base: usize, mod_dir: PathBuf) -> Result<(), String> {
     let _ = std::fs::create_dir_all(&mod_dir);
     let _ = MOD_DIR.set(mod_dir);
+    // VIctory Bogdy answers the title's save calls elsewhere, and only later.
+    #[cfg(windows)]
+    if wrappers::port_is_here() {
+        std::thread::Builder::new().name("phonemod saves".into()).spawn(move || {
+            match wrappers::watch(title_base, std::time::Duration::from_secs(BIND_SECS)) {
+                Ok(()) => tracing::info!("saves: the port's own game-save calls are watched; the mod's files go in {}", MOD_DIR.get().map(|d| d.display().to_string()).unwrap_or_default()),
+                Err(e) => tracing::warn!("saves: {e}; businesses and the empire are not kept per save"),
+            }
+        }).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let loader = "api-ms-win-core-libraryloader-l1-2-0.dll";
     let load = title::import_slot(title_base, loader, "LoadLibraryExA").ok_or("the title imports no LoadLibraryExA")?;
     let proc = title::import_slot(title_base, loader, "GetProcAddress").ok_or("the title imports no GetProcAddress")?;
