@@ -14,6 +14,10 @@ A phone network for GTA VI story mode on PC, for the unofficial ports VODKA and 
 
 This source also holds **Chapter 1 Forever** 1.2 (`apps/chapter1forever`), a separate mod that opens later features on a Chapter 1 save. It needs [ViceHook](https://github.com/0x000NULL/vicehook) 0.31.0 or newer.
 
+## Leonida Law
+
+This source also holds **Leonida Law** 1.0.0 (`apps/leonidalaw`), a separate police mod: traffic stops with tickets, the Highway Patrol with rolling speed traps, tougher chases, and a jail you can break out of. It works on its own or with VC Network 2.0.0 or newer. It needs [ViceHook](https://github.com/0x000NULL/vicehook) 0.31.0. Build it with `-p leonidalaw` in place of `-p phonemod`.
+
 ## New in 2.0.0
 
 - **Ranks and respect**, Prospect to Kingpin. Higher ranks pay better.
