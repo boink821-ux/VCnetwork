@@ -117,12 +117,12 @@ unsafe fn eligible(image: usize, inv: u32, item: Item, property: u32) -> Result<
         if !get_item(image, inv, item.guid).is_some_and(|v| same_item(item, v)) { return Err("The garage is changing."); }
         let data = super::data_of(image, inv, item.guid).ok_or("The game has no papers for it.")?;
         note_state(item, property, &data);
-        if data[4] >> 32 & OUT != 0 { return Err("It is out. Park it first."); }
+        if data[4] >> 32 & OUT != 0 { return Err(OUT_NOW); }
         if !stands_here(item, property, &data) { return Err("The game's record of it is not complete."); }
         let mut key = [0u32; 8];
         key[..4].copy_from_slice(&item.guid);
         if call(image + registration::IS_PERSONAL, &[u64::from(inv), key.as_ptr() as u64])[0] & 255 != 0 {
-            return Err("It is out. Park it first.");
+            return Err(OUT_NOW);
         }
         Ok(trunk_of(item.guid, &children(image, inv, item.guid)))
     }
@@ -195,6 +195,7 @@ pub(crate) struct Found {
     pub(crate) car: Result<Candidate, &'static str>,
 }
 
+pub(crate) const OUT_NOW: &str = "It is out. Park it first.";
 pub(crate) const NOT_YET: &str = "Wait for your save to load.";
 pub(crate) const IMPOUNDED: &str = "The police have it. Get it back at the impound.";
 

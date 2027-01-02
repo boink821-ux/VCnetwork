@@ -10,7 +10,7 @@
 use super::{TASK_PIN, TASK_UNPIN};
 use crate::modaddr::Addr;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 type Holder = [u64; 4];
 
@@ -67,9 +67,13 @@ pub(crate) fn holds(holder: &Holder) -> bool {
     held().contains(holder)
 }
 
+/// How often a save was closed.
+pub(crate) static CLOSED: AtomicU64 = AtomicU64::new(0);
+
 extern "win64" fn scripts_end(what: u32) {
     let image = IMAGE.load(Ordering::Relaxed);
     if what == 8 {
+        CLOSED.fetch_add(1, Ordering::Release);
         let all = std::mem::take(&mut *held());
         let unpin = image + TASK_UNPIN;
         if !all.is_empty() && unpin != 0 {
@@ -87,6 +91,11 @@ extern "win64" fn scripts_end(what: u32) {
     // SAFETY: the function as it was (the detour's trampoline).
     let original: extern "win64" fn(u32) = unsafe { std::mem::transmute(ORIGINAL.load(Ordering::Acquire)) };
     original(what);
+}
+
+/// Whether [`install`] could place its hook.
+pub(crate) fn watched() -> bool {
+    ORIGINAL.load(Ordering::Acquire) != 0
 }
 
 /// # Safety

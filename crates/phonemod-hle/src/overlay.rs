@@ -12,6 +12,12 @@ use std::sync::Mutex;
 
 /// The speedometer, in a small window of its own.
 pub mod speedo;
+/// Picking a lock, in one of its own too.
+pub mod lockpick;
+/// The bank's money under the game's two lines, in one of its own too.
+pub mod bankline;
+/// His respect under the game's bars, in one of its own too.
+pub mod respectbar;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]

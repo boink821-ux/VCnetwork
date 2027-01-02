@@ -128,15 +128,19 @@ unsafe fn loot_of(image: usize, inventory: u32, bags: &[Item]) -> Vec<Item> {
     bags.iter().flat_map(|b| unsafe { children(image, inventory, b.guid) }).filter(|l| l.slot == LOOT_SLOT && l.count > 0).collect()
 }
 
-/// What the stash on him is worth; none if there is none.
+fn value(loot: &[Item]) -> i64 {
+    loot.iter().map(|l| l.count * pays(l.id)).sum()
+}
+
+/// What the stash on him and the bag of a job (shopcargo.rs) are worth; none if
+/// there is neither.
 ///
 /// # Safety
 /// As `worn`.
 pub(crate) unsafe fn worth(image: usize, inventory: u32) -> Option<i64> {
     // SAFETY: by contract.
     unsafe {
-        let loot = loot_of(image, inventory, &worn(image, inventory));
-        let v: i64 = loot.iter().map(|l| l.count * pays(l.id)).sum();
+        let v = value(&loot_of(image, inventory, &worn(image, inventory))) + crate::shopcargo::worth();
         (v > 0).then_some(v)
     }
 }
@@ -194,10 +198,19 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// # Safety
 /// As `worn`.
 pub(crate) unsafe fn on_back(image: usize, me: [u64; 2]) -> Vec<[u64; 2]> {
+    // SAFETY: by contract.
+    unsafe { hung(image, me, ON_BACK) }
+}
+
+/// The same at another of his places.
+///
+/// # Safety
+/// As `worn`.
+pub(crate) unsafe fn hung(image: usize, me: [u64; 2], place: u32) -> Vec<[u64; 2]> {
     let mut out: Vec<[u64; 2]> = Vec::new();
     for kind in 0..8u64 {
         // SAFETY: by contract; the native reads.
-        let list = unsafe { call(image + CARRIED_LIST, &[me[0], me[1], kind, u64::from(ON_BACK)]) }[0] as usize;
+        let list = unsafe { call(image + CARRIED_LIST, &[me[0], me[1], kind, u64::from(place)]) }[0] as usize;
         let (Some(n), Some(stride)) = (read_u32(list + 8), read_u32(list + 0x10)) else { continue };
         if n > 6 || stride != 16 {
             continue;
@@ -251,14 +264,16 @@ pub(crate) unsafe fn start(image: usize, me: [u64; 2], inventory: u32) -> Result
     unsafe {
         let bags = worn(image, inventory);
         let left = loot_of(image, inventory, &bags);
-        let worth: i64 = left.iter().map(|l| l.count * pays(l.id)).sum();
+        let worth = value(&left) + crate::shopcargo::worth();
         if worth <= 0 {
             return Err("There is nothing in your bag.".into());
         }
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let seen = on_back(image, me);
         tracing::info!("fence: #{id}: {} kinds of loot in {} bags, ${worth}; on his back {seen:x?}", left.len(), bags.len());
-        *drop = Some(Drop { id, me, seen, inventory, bags, left, out: None, paid: 0 });
+        // (The job's bag is the mod's own: sold at once.)
+        let paid = crate::shopcargo::take();
+        *drop = Some(Drop { id, me, seen, inventory, bags, left, out: None, paid });
         Ok((id, worth))
     }
 }

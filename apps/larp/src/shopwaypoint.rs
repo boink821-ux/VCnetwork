@@ -32,8 +32,8 @@ fn destination(key: u32) -> Option<[f32; 3]> {
         shopentry::jasons::FRONT
     } else if key == lot::LOT {
         lot::ORIGIN
-    } else if key == shopempire::BUYER_ROW {
-        shopempire::SELL_POINTS[0].spot
+    } else if let Some(b) = shopempire::buyer_of(key) {
+        b.spot
     } else if key == crate::shoprooms::trap::KEY {
         crate::shoprooms::trap::place_of()
     } else if shopempire::is_ours(key) {

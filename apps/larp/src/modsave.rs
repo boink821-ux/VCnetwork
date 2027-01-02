@@ -165,9 +165,13 @@ fn owners_lines() -> Vec<String> {
     lines.extend(crate::shoprooms::alley::save_lines());
     lines.extend(crate::shoprooms::lucia::save_lines());
     lines.extend(crate::shoprooms::books::save_lines());
+    lines.extend(crate::shoprooms::stranger::save_lines());
     lines.extend(crate::shoprooms::hits::save_lines());
     lines.extend(crate::shoprooms::casita::save_lines());
+    lines.extend(crate::shoprooms::respect::save_lines());
+    lines.extend(crate::shop::first_cars::save_lines());
     lines.extend(crate::shoprooms::trap::save_lines());
+    lines.extend(crate::shoprooms::dealer::save_lines());
     lines.extend(crate::shopchips::save_lines());
     lines.extend(crate::shopsale::save_lines());
     lines.extend(crate::shopshillow::save_lines());
@@ -559,9 +563,13 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     crate::shoprooms::alley::restore(if valid { &lines } else { &[] });
     crate::shoprooms::lucia::restore(if valid { &lines } else { &[] });
     crate::shoprooms::books::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::stranger::restore(if valid { &lines } else { &[] });
     crate::shoprooms::hits::restore(if valid { &lines } else { &[] });
     crate::shoprooms::casita::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::respect::restore(if valid { &lines } else { &[] });
+    crate::shop::first_cars::restore(if valid { &lines } else { &[] });
     crate::shoprooms::trap::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::dealer::restore(if valid { &lines } else { &[] });
     crate::shopchips::restore(if valid { &lines } else { &[] });
     crate::shopsale::restore(if valid { &lines } else { &[] });
     crate::shopshillow::restore(if valid { &lines } else { &[] });
@@ -609,7 +617,9 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
         .map(|l| strip(l)).filter(|l| l != "s amount 0").collect();
     // ("trailer seen" is new to a save from before dev185.)
     let held: Vec<String> = owners_lines().iter().filter(|l| *l != "trailer seen" && !l.starts_with("box ")).map(|l| strip(l)).collect();
-    let same = read.iter().collect::<std::collections::BTreeSet<_>>() == held.iter().collect::<std::collections::BTreeSet<_>>();
+    // (Only the kinds compared above: "yard", "slept" and the jackpots made
+    // this say NOT the same at every load.)
+    let same = read.iter().collect::<std::collections::BTreeSet<_>>() == held.iter().filter(|l| tags.iter().any(|t| l.starts_with(t))).collect::<std::collections::BTreeSet<_>>();
     tracing::info!("mod state: applied; the owners hold {} lines, {} the lines taken: {}", held.len(), if same { "the same as" } else { "NOT the same as" }, held.join("; "));
     if valid && seen.is_some() {
         crate::shopsale::give_back(cut);

@@ -103,13 +103,20 @@ const BEAKER: &str = "prop_am_lsd_beaker_01a";
 /// The hot plates along the bench (of half its length, west is plus).
 const PLATES: [f32; 2] = [-0.35, 0.08];
 const BAG: &str = "prop_am_crack_bag_01a";
+/// The crate with the house's stock, the same as in Brian's big jobs (the owner,
+/// 2027-01-01: "add a crate same asset as coast guard mission drug crate", "it
+/// will house la casitas stock", "walk to it pack bag"): where he stood. It goes
+/// against the wall it is nearest to, if one is this near.
+const CRATE_AT: Pos = [-2869.50, -3347.13, FLOOR];
+const CRATE_WALL: f32 = 1.2;
+const CRATE_NEAR: f32 = 1.5;
 /// The cash on the bench, more of it from one to the next, and where along it.
 const CASH: [&str; 4] = ["prop_am_com_cash_pile_used_01a", "prop_am_com_cash_pile_used_02a", "prop_am_com_cash_pile_used_03a", "prop_am_com_cash_pile_used_04a"];
 /// Tyrone's cash, on the kitchen counter: where the owner put it (his log,
 /// 2026-12-29 00:12 UTC).
 const CASH_ON: Pos = [-2864.24, -3340.79, 7.69];
 /// So near to Tyrone he is spoken to.
-const TALKS_AT: f32 = 1.7;
+const TALKS_AT: f32 = 2.2;
 
 pub(crate) const COOK_MS: u64 = 20_000;
 /// A cook at a flat grill; the bagging one if none of them plays here.
@@ -142,7 +149,7 @@ fn line(step: Step, faces: bool, bags: u32, [supplies, coming]: [u32; 2], now: u
     match step {
         Step::Idle if !faces => None,
         Step::Idle if bags >= BAGS_MOST => Some(format!("{bags} bags of crack. There's no room for more.")),
-        Step::Idle if supplies == 0 && coming > 0 => Some("Out of supplies. Juan is bringing more to Tyrone.".into()),
+        Step::Idle if supplies == 0 && coming > 0 => Some("Out of supplies. Juan is bringing more to Raymond.".into()),
         Step::Idle if supplies == 0 => Some("Out of supplies. Order more from Juan.".into()),
         Step::Idle => Some(format!("Hold Y   Cook a batch of crack ({BAG_GRAMS}g)")),
         Step::Cooks(t) => Some(format!("Cooking crack. {} seconds left. Press B to stop.", (t + COOK_MS).saturating_sub(now).div_ceil(1000))),
@@ -209,6 +216,18 @@ fn at_radio(pos: Pos) -> bool {
 
 /// Where the prompt hangs: over the bench's front edge.
 static SIGN: Mutex<Option<Pos>> = Mutex::new(None);
+
+/// He hands him what was packed.
+pub(crate) const TAKES: &str = "Hold Y   Take the backpack";
+/// Or has it back from him.
+pub(crate) const GIVES: &str = "Hold Y   Give the backpack back";
+
+/// Tyrone, while the line is the one to talk to him.
+static TALKS: Mutex<Option<[u64; 2]>> = Mutex::new(None);
+
+pub(crate) fn talks_to() -> Option<[u64; 2]> {
+    *TALKS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub(crate) fn sign() -> Option<Pos> {
     *SIGN.lock().unwrap_or_else(|e| e.into_inner())
@@ -311,9 +330,11 @@ struct State {
     again: bool,
     /// Where the lamp touches its wall, once felt for.
     wall: Option<[f32; 2]>,
+    /// The crate, once its place is known, and the middle of its lid.
+    stock: Option<(Extra, Pos)>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { next: 0, step: Step::Idle, bags: 0, bench: None, top: None, came: None, said: None, plays: None, kind: 0, asked: 0, held: false, again: false, wall: None });
+static STATE: Mutex<State> = Mutex::new(State { next: 0, step: Step::Idle, bags: 0, bench: None, top: None, came: None, said: None, plays: None, kind: 0, asked: 0, held: false, again: false, wall: None, stock: None });
 
 /// The bags on the tray, for those who can't wait for the state.
 static ON_TRAY: AtomicU32 = AtomicU32::new(0);
@@ -358,7 +379,7 @@ pub(crate) fn restore(lines: &[String]) {
     ON_TRAY.store(s.bags, Ordering::Relaxed);
     // (The second was the acid lab's bench, the third the radio's own prompt.)
     (s.step, s.bench, s.top, s.said) = (Step::Idle, None, None, None);
-    (s.came, s.plays) = (None, None);
+    (s.came, s.plays, s.stock) = (None, None, None);
     drop(s);
     // What stands there is of the save before.
     super::set_site(SITE, STOOD, 0.0);
@@ -496,6 +517,66 @@ fn along_the_wall(south: Option<f32>) -> f32 {
     south.map_or(LAMP_WALL[1], |y| y + BAG_CORNER).clamp(-3338.75, -3338.15)
 }
 
+/// Where the crate of this size goes: `walls` is how far from his place the map
+/// is to the west, east, south and north. Its long side along the wall it
+/// stands at, and clear of those beside it. Its middle, and its turn (degrees).
+fn crate_place(size: Pos, walls: [Option<f32>; 4]) -> (Pos, f32) {
+    let long_x = size[0] >= size[1];
+    let (long, deep) = (size[0].max(size[1]), size[0].min(size[1]));
+    let near = (0..4).filter_map(|i| Some((i, walls[i].filter(|d| *d < CRATE_WALL)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+    // (At no wall: along the house.)
+    let beside_x = near.is_none_or(|(i, _)| i < 2);
+    let half = if beside_x { [deep / 2.0, long / 2.0] } else { [long / 2.0, deep / 2.0] };
+    let mut at = CRATE_AT;
+    for axis in 0..2 {
+        let [low, high] = [walls[axis * 2], walls[axis * 2 + 1]].map(|w| w.map(|d| d - half[axis] - 0.03));
+        let back = near.is_some_and(|n| n.0 / 2 == axis);
+        at[axis] += match (low, high) {
+            (Some(l), _) if back && near.is_some_and(|n| n.0 % 2 == 0) => -l,
+            (_, Some(h)) if back => h,
+            (Some(l), _) if l < 0.0 => -l,
+            (_, Some(h)) if h < 0.0 => h,
+            _ => 0.0,
+        };
+    }
+    (at, if long_x == beside_x { 90.0 } else { 0.0 })
+}
+
+/// The crate in its place, and the middle of its lid. Not while he stands there.
+///
+/// # Safety
+/// As `call`.
+unsafe fn find_crate(image: usize, pos: Pos) -> Option<(Extra, Pos)> {
+    if (pos[0] - CRATE_AT[0]).hypot(pos[1] - CRATE_AT[1]) < 1.4 {
+        return None;
+    }
+    // SAFETY: by contract. (1: the map only.)
+    unsafe {
+        let (name, ..) = super::grouper::crate_model(image)?;
+        let size = true_size(image, name).ok()??;
+        let [x, y, z] = CRATE_AT;
+        let up = z + 0.5;
+        let walls = [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]].map(|d| ray(image, [x, y, up], [x + d[0], y + d[1], up], 1).map(|h| h.0));
+        let (mut at, heading) = crate_place(size.s, walls);
+        // (Before he is in, so that he does not see it come; once the rooms are there.)
+        let floor = ray(image, [at[0], at[1], z + 0.9], [at[0], at[1], z - 0.6], 1).map(|h| h.1[2]).filter(|f| (f - z).abs() < 0.35);
+        if floor.is_none() && !inside() {
+            return None;
+        }
+        at[2] = floor.unwrap_or(z);
+        tracing::info!("la casita: the stock's crate {name} ({:.2?}) at {at:.2?}, turned {heading}, walls {walls:.2?}", size.s);
+        Some((put(name, size, at, heading), [at[0], at[1], at[2] + size.s[2]]))
+    }
+}
+
+fn crate_line([lies, fits]: [u32; 2]) -> String {
+    match (lies, fits) {
+        (0, _) => "The crate is empty. What you cook here goes in it.".into(),
+        (_, 0) => "Your backpack is full. Sell some of it first.".into(),
+        _ => format!("Hold Y   Pack the backpack ({}g of crack)", lies.min(fits)),
+    }
+}
+
 /// Turns the radio on.
 ///
 /// # Safety
@@ -569,7 +650,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                 super::set_site(SITE, STOOD, 0.0);
                 shopprompt::offer(Source::Casita, None);
             }
-            (s.top, s.came, s.plays, s.said) = (None, None, None, None);
+            (s.top, s.came, s.plays, s.said, s.stock) = (None, None, None, None, None);
             return;
         }
         if !floored() {
@@ -577,7 +658,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
             // (1: the map only.)
             if ray(image, [x, y, z + 1.2], [x, y, z - 0.5], 1).is_some_and(|h| (h.1[2] - z).abs() < 0.25) {
                 FLOORED.store(true, Ordering::Relaxed);
-                tracing::info!("la casita: Tyrone's floor is there, he is {far:.0} m from the bench");
+                tracing::info!("la casita: Raymond's floor is there, he is {far:.0} m from the bench");
             }
         }
         let Some(b) = s.bench else {
@@ -595,10 +676,14 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         super::set_site(SITE, STOOD, SHOWN + 5.0);
         // (Nothing new is put there before all of it is loaded.)
         let waits = std::cell::Cell::new(false);
-        let all = layout(&b, s.top, [s.bags, super::trap::cash()], s.wall.unwrap_or(LAMP_WALL), &|n| true_size(image, n).unwrap_or_else(|()| {
+        if s.stock.is_none() && floored() {
+            s.stock = find_crate(image, pos);
+        }
+        let mut all = layout(&b, s.top, [s.bags, super::trap::cash()], s.wall.unwrap_or(LAMP_WALL), &|n| true_size(image, n).unwrap_or_else(|()| {
             waits.set(true);
             None
         }));
+        all.extend(s.stock.as_ref().map(|c| c.0.clone()));
         if !waits.get() {
             super::set_site_extras(SITE, all);
         }
@@ -655,7 +740,10 @@ unsafe fn works(image: usize, me: [u64; 2], s: &mut State, b: &Bench, pos: Pos, 
         let yes = |native: Addr, args: &[u64]| call(image + native, args)[0] & 0xff != 0;
         let well = !yes(DEAD_OR_DYING, &[me[0], me[1], 1]) && !yes(IN_ANY_VEHICLE, &[me[0], me[1], 0, 0, 0]);
         let heading = f32::from_bits(call(image + GET_HEADING, &[me[0], me[1]])[0] as u32);
-        let faces = before(b, pos, heading) && well && s.top.is_some();
+        let at_bench = before(b, pos, heading) && well && s.top.is_some();
+        // (A cook of his has the stove; what Jason began he ends.)
+        let hired = super::cooks::there(0) && s.step == Step::Idle;
+        let faces = at_bench && !hired;
         *SIGN.lock().unwrap_or_else(|e| e.into_inner()) = s.top.map(|t| [cooks[0], cooks[1], t + 0.1]);
         if pressed && faces && s.step == Step::Idle && s.bags < BAGS_MOST && super::trap::supplies() > 0 {
             tracing::info!("la casita: he cooks a batch, {off:.2} m from his place");
@@ -690,14 +778,36 @@ unsafe fn works(image: usize, me: [u64; 2], s: &mut State, b: &Bench, pos: Pos, 
             let n = super::trap::picks_up();
             s.said = Some((format!("{} picked up. It's in your bank.", crate::shopmoney::money(n.into())), now + TOLD_MS));
         }
-        // Tyrone, by the graffiti wall.
-        let him = super::staff::tyrone();
-        let talk = s.step == Step::Idle && well && (pos[0] - him[0]).hypot(pos[1] - him[1]) < TALKS_AT && (pos[2] - STOOD[2]).abs() < 1.0;
+        // The stock's crate. (What lies on the bench's tray goes along.)
+        let lid = s.stock.as_ref().map(|c| c.1).filter(|c| !faces && !tray && cash == 0 && s.step == Step::Idle && well && self::faces(pos, heading, [c[0], c[1], pos[2]], CRATE_NEAR));
+        let packs = lid.map(|c| {
+            *SIGN.lock().unwrap_or_else(|e| e.into_inner()) = Some([c[0], c[1], c[2] + 0.1]);
+            let [lies, fits] = super::alley::in_the_crate();
+            crate_line([lies + s.bags * BAG_GRAMS, fits])
+        });
+        if pressed && packs.as_deref().is_some_and(|t| t.starts_with("Hold Y")) {
+            if s.bags > 0 {
+                s.bags -= super::alley::takes_crack(s.bags, BAG_GRAMS).unwrap_or(0);
+                ON_TRAY.store(s.bags, Ordering::Relaxed);
+            }
+            s.said = Some((super::alley::packs_crate(), now + TOLD_MS));
+        }
+        // Tyrone, wherever he stands now; not in a shootout, and not with
+        // something else to do right there.
+        let ped = super::staff::tyrone_ped().filter(|_| !super::doormen::tyrone_busy());
+        let him = ped.map_or(super::staff::tyrone(), |e| {
+            let p = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
+            [p[0], p[1], p[2] - 1.0]
+        });
+        let talk = ped.is_some() && !faces && !tray && cash == 0 && packs.is_none() && s.step == Step::Idle && well && (pos[0] - him[0]).hypot(pos[1] - him[1]) < TALKS_AT && (pos[2] - him[2] - 1.0).abs() < 1.2;
         if talk {
             *SIGN.lock().unwrap_or_else(|e| e.into_inner()) = Some([him[0], him[1], him[2] + 1.1]);
         }
+        // (The owner, 2027-01-01: "hold lt and y on tyrone to collect backpack".)
+        let hands = super::alley::waits_at(0).filter(|_| talk);
+        let gives = talk && hands.is_none() && super::alley::wears_bag();
         if pressed && talk {
-            s.said = Some((super::trap::talks(), now + TOLD_MS));
+            s.said = Some((if hands.is_some() { super::alley::takes_bag(0) } else if gives { super::alley::gives_back(super::trap::NAME) } else { super::trap::talks() }, now + TOLD_MS));
         }
         if s.step != Step::Idle {
             let using = yes(USING_SCENARIO, &[me[0], me[1], 0]);
@@ -746,7 +856,11 @@ unsafe fn works(image: usize, me: [u64; 2], s: &mut State, b: &Bench, pos: Pos, 
             _ => {}
         }
         s.said = s.said.take().filter(|x| now < x.1);
-        let text = s.said.as_ref().map(|x| x.0.clone()).or_else(|| line(s.step, faces, s.bags, [super::trap::supplies(), super::trap::coming()], now)).or_else(|| (tray && s.bags > 0).then(|| picks(s.bags))).or_else(|| (cash > 0).then(|| format!("Hold Y   Pick up {}", crate::shopmoney::money(cash.into())))).or_else(|| talk.then(|| format!("Hold Y   Talk to {}", super::trap::NAME)));
+        let text = s.said.as_ref().map(|x| x.0.clone()).or_else(|| line(s.step, faces, s.bags, [super::trap::supplies(), super::trap::coming()], now)).or_else(|| (tray && s.bags > 0).then(|| picks(s.bags))).or_else(|| (cash > 0).then(|| format!("Hold Y   Pick up {}", crate::shopmoney::money(cash.into())))).or(packs).or_else(|| hands.map(|_| TAKES.to_owned())).or_else(|| gives.then(|| GIVES.to_owned())).or_else(|| talk.then(|| format!("Hold Y   Talk to {}", super::trap::NAME))).or_else(|| (at_bench && hired).then(|| "Your cook has the stove.".to_owned()));
+        // (By how far off he is: a place of the bench's would lose him to the chair.)
+        let talks = talk && text.as_deref().is_some_and(|t| t.starts_with("Hold Y   Talk to") || t == TAKES || t == GIVES);
+        *TALKS.lock().unwrap_or_else(|e| e.into_inner()) = ped.filter(|_| talks);
+        let off = if talks { (pos[0] - him[0]).hypot(pos[1] - him[1]) } else { off };
         shopprompt::offer(Source::Casita, text.map(|t| (off, t)));
     }
 }
@@ -754,6 +868,25 @@ unsafe fn works(image: usize, me: [u64; 2], s: &mut State, b: &Bench, pos: Pos, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_crate_stands_at_the_wall_he_stood_by() {
+        // A wall to the west, a hand's breadth off: its long side along it.
+        let (at, turn) = crate_place([1.2, 0.8, 0.7], [Some(0.3), None, None, None]);
+        assert!((at[0] - (CRATE_AT[0] - 0.3 + 0.4 + 0.03)).abs() < 0.01 && at[1] == CRATE_AT[1] && turn == 90.0);
+        // In the corner: clear of both.
+        let (at, _) = crate_place([1.2, 0.8, 0.7], [Some(0.3), None, None, Some(0.4)]);
+        assert!((at[1] - (CRATE_AT[1] + 0.4 - 0.6 - 0.03)).abs() < 0.01);
+        // To the north, and a model that is long the other way.
+        let (at, turn) = crate_place([0.8, 1.2, 0.7], [None, None, None, Some(0.5)]);
+        assert!((at[1] - (CRATE_AT[1] + 0.5 - 0.4 - 0.03)).abs() < 0.01 && at[0] == CRATE_AT[0] && turn == 90.0);
+        assert_eq!(crate_place([1.2, 0.8, 0.7], [None; 4]), (CRATE_AT, 90.0));
+        assert_eq!(crate_line([250, 1_000]), "Hold Y   Pack the backpack (250g of crack)");
+        assert_eq!(crate_line([250, 100]), "Hold Y   Pack the backpack (100g of crack)");
+        assert!(!crate_line([0, 100]).starts_with("Hold Y") && !crate_line([5, 0]).starts_with("Hold Y"));
+        // None of the others' places is in its way.
+        assert!((CRATE_AT[1] - RADIO_AT[1]).abs() > CRATE_NEAR + TUNES_AT);
+    }
 
     const BOX: Size = Size { lo: [-0.9, -0.35, 0.0], s: [1.8, 0.7, 0.9] };
 

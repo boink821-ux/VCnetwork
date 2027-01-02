@@ -823,10 +823,6 @@ fn work(original: usize) {
         step(&"shopalley");
         // SAFETY: as above.
         unsafe { crate::shoprooms::alley::tick(image, original) };
-        // The street pickups (shopstreet.rs).
-        step(&"shopstreet");
-        // SAFETY: as above.
-        unsafe { crate::shoprooms::street::tick(image, original) };
         // La Casita (shopcasita.rs).
         step(&"shopcasita");
         // SAFETY: as above.
@@ -847,10 +843,19 @@ fn work(original: usize) {
         step(&"shoptrap");
         // SAFETY: as above.
         unsafe { crate::shoprooms::trap::tick(image, original) };
+        step(&"shopdealer");
+        // SAFETY: as above.
+        unsafe { crate::shoprooms::dealer::tick(image, original) };
         // The Accountant's text of the day (shopbooks.rs).
         step(&"shopbooks");
         // SAFETY: as above.
         unsafe { crate::shoprooms::books::tick(image) };
+        step(&"shoprespect");
+        crate::shoprooms::respect::tick();
+        // The IAA Agent (shopstranger.rs).
+        step(&"shopstranger");
+        // SAFETY: as above.
+        unsafe { crate::shoprooms::stranger::tick(image, original) };
         // The Assassination Market (shophits.rs).
         step(&"shophits");
         // SAFETY: as above.
@@ -1307,7 +1312,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         // SAFETY: as above.
         unsafe {
             crate::shoprooms::spawn::install(image);
-            crate::shoprooms::police::install(image);
+            crate::shoprooms::law::install(image);
         }
     }
     if shop {
@@ -1512,6 +1517,8 @@ pub(crate) mod removal;
 pub(crate) mod surplus;
 #[path = "shopgarageui.rs"]
 pub(crate) mod garage_ui;
+#[path = "shopfirstcars.rs"]
+pub(crate) mod first_cars;
 #[path = "shopwaypoint.rs"]
 pub(crate) mod waypoint;
 
@@ -1823,6 +1830,11 @@ fn buy_tick() {
     // A pending removal exclusively owns this dispatch slot. Poll without
     // holding BUY, HOUSE or PREPAY, as for the payment request above.
     if unsafe { garage_ui::tick(image, ORIGINAL.load(Ordering::Acquire), now) } {
+        BUY_NEXT_MS.store(now + 50, Ordering::Relaxed);
+        return;
+    }
+    // SAFETY: as above; no sale of the phone's is under way.
+    if unsafe { first_cars::tick(image, ORIGINAL.load(Ordering::Acquire), now) } {
         BUY_NEXT_MS.store(now + 50, Ordering::Relaxed);
         return;
     }

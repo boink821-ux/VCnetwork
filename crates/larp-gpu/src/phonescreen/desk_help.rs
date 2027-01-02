@@ -126,8 +126,8 @@ mod tests {
         ].map(|t| Topic { icon: t.0, name: t.1.into(), about: t.2.into() }).to_vec();
         let open = Lesson {
             icon: Underworld, name: "Selling in Key Lento".into(), about: "Underworld".into(), page: (5, 11),
-            steps: ["In Silk Alley, open Crack or Meth. Press Wholesale.", "A bag waits there. Hold Y to pick it up.", "Drive to the garage in Key Lento. It's on your map.", "Hold Y at the door. The money goes to your bank."].map(Into::into).to_vec(),
-            tip: "Acid is on the lab's page. You can get a star. RydeMe and taxis won't take you with drugs.".into(),
+            steps: ["In Silk Alley, open My bag. Press Waypoint.", "Drive to the garage in Key Lento with your backpack on.", "Hold Y at the door. They take the whole bag.", "The money goes to your bank."].map(Into::into).to_vec(),
+            tip: "It pays less than the street. You can get a star. RydeMe and taxis won't take you with drugs.".into(),
         };
         // (Twice as long: another language's.)
         let long = Lesson { steps: open.steps.iter().map(|s| format!("{s} {s}")).collect(), tip: open.tip.repeat(2), ..open.clone() };

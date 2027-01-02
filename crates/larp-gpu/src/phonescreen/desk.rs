@@ -336,7 +336,10 @@ fn foot(page: &Page) -> Vec<String> {
     if let Some(s) = &page.shillow {
         return of(&s.hints);
     }
-    let own = page.bank.as_ref().map(|v| &v.hints).or(page.help.as_ref().map(|v| &v.hints)).or(page.chat.as_ref().map(|v| &v.hints)).or(page.alley.as_ref().map(|v| &v.hints)).or(page.hits.as_ref().map(|v| &v.hints)).or(page.empire.as_ref().map(|v| &v.hints)).or(page.quit.as_ref().map(|v| &v.hints));
+    if let Some(a) = &page.alley {
+        return of(&a.hints);
+    }
+    let own = page.bank.as_ref().map(|v| &v.hints).or(page.help.as_ref().map(|v| &v.hints)).or(page.chat.as_ref().map(|v| &v.hints)).or(page.hits.as_ref().map(|v| &v.hints)).or(page.ranks.as_ref().map(|v| &v.hints)).or(page.empire.as_ref().map(|v| &v.hints)).or(page.quit.as_ref().map(|v| &v.hints));
     if let Some(h) = own {
         return of(h);
     }
@@ -419,6 +422,7 @@ fn window(c: &mut Canvas, page: &Page, icon: AppIcon, name: &str) {
         Some(View::Weather(v)) => wweather::paint(c, v, body),
         Some(View::Alley(v)) => walley::paint(c, v, body),
         Some(View::Hits(v)) => whits::paint(c, v, body),
+        Some(View::Ranks(v)) => super::ranks::desk(c, v, body),
         Some(View::Empire(v)) => wempire::paint(c, v, body),
         None => pane(c, page, body),
     }
@@ -438,6 +442,7 @@ enum View<'a> {
     Weather(&'a super::Network),
     Alley(&'a super::Alley),
     Hits(&'a super::Hits),
+    Ranks(&'a super::Ranks),
     Empire(&'a super::empire::Empire),
 }
 
@@ -466,6 +471,9 @@ fn wide(page: &Page) -> Option<View<'_>> {
     }
     if let Some(v) = &page.hits {
         return Some(View::Hits(v));
+    }
+    if let Some(v) = &page.ranks {
+        return Some(View::Ranks(v));
     }
     if let Some(v) = &page.empire {
         return Some(View::Empire(v));

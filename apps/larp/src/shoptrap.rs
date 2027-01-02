@@ -30,14 +30,33 @@ fn order_name(p: usize) -> String {
     format!("{n} {} from Juan", if n == 1 { "batch" } else { "batches" })
 }
 
+/// The guards at the door come with this, as every operation has one (the
+/// owner, 2027-01-01: "the guard in la casita are with the security upgrade").
+/// It costs the same share of the price as theirs.
+const SECURITY: u32 = KEY | 5;
+const SECURITY_NAME: &str = "Security (3 guards)";
+
+static GUARDED: AtomicBool = AtomicBool::new(false);
+
+/// He owns it and its security: its guards stand there.
+pub(super) fn guarded() -> bool {
+    owned() && GUARDED.load(Ordering::Relaxed)
+}
+
+fn security_price() -> u32 {
+    shopempire::security_of(PRICE.into()).clamp(0, i64::from(u32::MAX)) as u32
+}
+
 /// The order `key` is for.
 fn order_of(key: u32) -> Option<usize> {
     key.checked_sub(ORDER).map(|p| p as usize).filter(|p| *p < ORDERS)
 }
 pub(crate) const HOUSE: &str = "La Casita";
 /// (The owner's name for him, 2026-12-28.)
-pub(crate) const NAME: &str = "Tyrone";
-pub(crate) const ABOUT: &str = "Cook crack at the bench and it goes into your stock. Pick who sells it: Tyrone, who leaves the cash on the counter, or you, on Silk Alley: at the front door, or bring it to buyers (Distribute). Or both.";
+/// (Renamed by the owner, 2027-01-01, for the game has a Tyrone of its own, the
+/// fence. In the code and its comments he keeps the old name, and his picture.)
+pub(crate) const NAME: &str = "Raymond";
+pub(crate) const ABOUT: &str = "Cook crack at the bench, or hire a cook in Silk Alley, and it goes into your stock. Pick who sells it: Raymond, who leaves the cash on the counter, or you, on Silk Alley: at the front door, or out of your backpack to buyers on the map. Or both. Security puts three guards at the house.";
 /// Where the icon is: before the front door.
 const DOOR: [f32; 3] = [-2872.6, -3336.8, 6.4];
 /// What it costs (less than the other two labs: rocks are small money).
@@ -66,14 +85,14 @@ pub(crate) fn owned() -> bool {
 /// and the bench ask with their own locked.)
 static SUPPLIES: AtomicU32 = AtomicU32::new(0);
 static COMING: AtomicU32 = AtomicU32::new(0);
-pub(super) const SUPPLY_CAP: u32 = 20;
+pub(crate) const SUPPLY_CAP: u32 = 20;
 /// There when he buys the house (and in a save from before there were any).
 const FIRST: u32 = 3;
 /// So long after he is paid Juan is at the house.
 const BRINGS_MS: u64 = 60_000;
 
 /// Cooks there are supplies for.
-pub(super) fn supplies() -> u32 {
+pub(crate) fn supplies() -> u32 {
     SUPPLIES.load(Ordering::Relaxed)
 }
 
@@ -83,8 +102,27 @@ pub(super) fn coming() -> u32 {
 }
 
 /// One cook is done.
-pub(super) fn uses_one() {
+pub(crate) fn uses_one() {
     let _ = SUPPLIES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+}
+
+/// Tyrone was hurt fighting beside him: he is in the hospital as long as a
+/// friend is, and neither sells nor fights till he is out ("if he dies he wont
+/// be able to until he gets out of the hospital", the owner, 2026-12-31).
+static ILL: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn in_hospital() -> bool {
+    ILL.load(Ordering::Relaxed)
+}
+
+pub(super) fn hurt(clock: i64) {
+    ILL.store(true, Ordering::Relaxed);
+    DEALS.store(false, Ordering::Relaxed);
+    let mut s = state();
+    s.kept.ill = (clock + super::guards::WARD_S).max(1);
+    s.due.clear();
+    s.due.push((crate::shop::now_ms() + 40_000, "im in the hospital. they got me good. nobody sells till im out".into()));
+    tracing::info!("trap: Raymond is in the hospital until {} (now {clock})", s.kept.ill);
 }
 
 /// Tyrone sells, for the alley (which never asks for the state here); and he is
@@ -162,9 +200,9 @@ impl Seller {
     fn words(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Seller::Nobody => ("Nobody", "Not selling", "Nobody is selling it. Pick who sells."),
-            Seller::Tyrone => ("Tyrone", "Tyrone is selling", "Tyrone sells it. Cash goes on the counter."),
+            Seller::Tyrone => ("Raymond", "Raymond is selling", "Raymond sells it. Cash goes on the counter."),
             Seller::You => ("You", "You are selling", "Buyers text you on Silk Alley."),
-            Seller::Both => ("Both", "Both are selling", "Tyrone sells, and buyers text you too."),
+            Seller::Both => ("Both", "Both are selling", "Raymond sells, and buyers text you too."),
         }
     }
 }
@@ -177,6 +215,10 @@ struct Kept {
     cash: u32,
     /// Grams he sold in all.
     sold: u32,
+    /// Tyrone is in the hospital until then by the game's clock, else 0.
+    ill: i64,
+    /// The guards are paid for.
+    security: bool,
 }
 
 impl Kept {
@@ -184,13 +226,13 @@ impl Kept {
         if !self.owned {
             return Vec::new();
         }
-        vec![format!("trap s owned 1 deals {} cash {} sold {}", u8::from(self.deals), self.cash, self.sold)]
+        vec![format!("trap s owned 1 deals {} cash {} sold {}{}{}", u8::from(self.deals), self.cash, self.sold, if self.ill != 0 { format!(" ill {}", self.ill) } else { String::new() }, if self.security { " security 1" } else { "" })]
     }
 
     fn parse(lines: &[String]) -> Kept {
         let Some(w) = modsave::tagged(lines, "trap").next() else { return Kept::default() };
         let n = |name: &str| field::<u32>(&w, name).unwrap_or(0);
-        Kept { owned: n("owned") == 1, deals: n("deals") == 1, cash: n("cash").min(CASH_MOST), sold: n("sold") }
+        Kept { owned: n("owned") == 1, deals: n("deals") == 1, cash: n("cash").min(CASH_MOST), sold: n("sold"), ill: field::<i64>(&w, "ill").unwrap_or(0), security: n("security") == 1 }
     }
 }
 
@@ -205,7 +247,8 @@ enum Told {
 struct State {
     kept: Kept,
     asked: Vec<u32>,
-    paying: Option<u64>,
+    /// The ticket, and whether it is for the security.
+    paying: Option<(u64, bool)>,
     next: u64,
     /// The title's time he has sold up to, and what is over of it.
     epoch: i64,
@@ -226,7 +269,7 @@ static STATE: Mutex<State> = Mutex::new(State::new());
 
 impl State {
     const fn new() -> State {
-        State { kept: Kept { owned: false, deals: false, cash: 0, sold: 0 }, asked: Vec::new(), paying: None, next: 0, epoch: 0, told: Told::Nothing, log: Vec::new(), due: Vec::new(), unread: 0, said: 0, turn: 0, chats: 0, photo: None, brings: None }
+        State { kept: Kept { owned: false, deals: false, cash: 0, sold: 0, ill: 0, security: false }, asked: Vec::new(), paying: None, next: 0, epoch: 0, told: Told::Nothing, log: Vec::new(), due: Vec::new(), unread: 0, said: 0, turn: 0, chats: 0, photo: None, brings: None }
     }
 }
 
@@ -247,7 +290,7 @@ const RICH: &[&str] = &["Your money's on the counter. Go get it before I get ide
 const BENCHED: &[&str] = &["You said you're selling it yourself. So I'm chilling.", "I'm off the clock. Text me when you want me on the corner.", "You handle the door, I handle the vibes."];
 
 // What he writes.
-const WELCOME: [&str; 4] = ["yo its tyrone. heard you got the casita", "i know everybody on this block. you cook, i sell. i keep 20 percent", "cash goes on the counter. come get it when you want", "i got supplies here for 3 batches. a batch is 28g. need more, text juan. he drops it off with me"];
+const WELCOME: [&str; 4] = ["yo its raymond. heard you got the casita", "i know everybody on this block. you cook, i sell. i keep 20 percent", "cash goes on the counter. come get it when you want", "i got supplies here for 3 batches. a batch is 28g. need more, text juan. he drops it off with me"];
 const NO_SUPPLIES: &[&str] = &["we out of supplies too. text juan", "no product and no supplies. hit up juan", "cant cook air boss. order supplies from juan"];
 const BROUGHT: &[&str] = &["juan came by. dude dont smile. we got", "supplies just landed. juan said dont call him at night. we got", "juan dropped it off and left without a word. we got", "got the supplies from juan. i signed for it with a fake name. we got"];
 const EMPTY: &[&str] = &["we out. come cook", "shelf empty boss. people asking", "nothing left to sell. need you on that stove", "im turning people away out here. cook something"];
@@ -303,6 +346,9 @@ impl State {
     /// How it goes, for him who asks.
     fn report(&self, grams: u32) -> String {
         let k = &self.kept;
+        if k.ill != 0 {
+            return "still in the hospital. food is bad. ill be back on the corner soon".into();
+        }
         let cash = if k.cash > 0 { format!("{} on the counter", money(k.cash.into())) } else { "no cash on the counter yet".into() };
         let cash = format!("{}. {cash}", match (supplies(), coming()) {
             (0, 0) => "no supplies, text juan".into(),
@@ -348,7 +394,7 @@ impl State {
 
     /// The time that went by: grams gone, cash there. What he has to say of it.
     fn works(&mut self, epoch: i64, stock: u32) -> u32 {
-        if self.epoch == 0 || epoch < self.epoch || !self.kept.deals {
+        if self.epoch == 0 || epoch < self.epoch || !self.kept.deals || self.kept.ill != 0 {
             self.epoch = epoch;
             return 0;
         }
@@ -364,7 +410,7 @@ impl State {
 
     /// What there is to write home about now.
     fn news(&mut self, stock: u32) -> Option<String> {
-        if !self.kept.deals {
+        if !self.kept.deals || self.kept.ill != 0 {
             return None;
         }
         let now = if self.kept.cash >= CASH_MOST { Told::Full } else if stock == 0 { Told::Empty } else { Told::Nothing };
@@ -398,7 +444,9 @@ pub(crate) fn restore(lines: &[String]) {
     SUPPLIES.store(there, Ordering::Relaxed);
     COMING.store(on_the_way, Ordering::Relaxed);
     OWNED.store(kept.owned, Ordering::Relaxed);
-    DEALS.store(kept.owned && kept.deals, Ordering::Relaxed);
+    GUARDED.store(kept.owned && kept.security, Ordering::Relaxed);
+    ILL.store(kept.owned && kept.ill != 0, Ordering::Relaxed);
+    DEALS.store(kept.owned && kept.deals && kept.ill == 0, Ordering::Relaxed);
     FLIP.store(false, Ordering::Relaxed);
     let photo = s.photo.take();
     // (What he said before the save he does not say again at every load.)
@@ -427,7 +475,12 @@ pub(crate) fn is_ours(key: u32) -> bool {
 pub(crate) fn rows() -> Vec<menu::Entry> {
     let all = [(KEY, "Empire: La Casita (crack)".to_owned()), (SELLER, "  La Casita who sells".to_owned())];
     let orders = (0..ORDERS).map(|p| (ORDER + p as u32, format!("  La Casita {}", order_name(p))));
-    all.into_iter().chain(orders).map(|(key, name)| menu::Entry { key, name }).collect()
+    all.into_iter().chain(orders).chain([(SECURITY, "  La Casita security (guards)".to_owned())]).map(|(key, name)| menu::Entry { key, name }).collect()
+}
+
+/// Its buttons that Silk Alley has rows of its own for.
+pub(crate) fn on_alley() -> Vec<u32> {
+    std::iter::once(SELLER).chain((0..ORDERS).map(|p| ORDER + p as u32)).collect()
 }
 
 pub(crate) fn price() -> u32 {
@@ -448,7 +501,7 @@ pub(crate) fn live() -> Vec<(u32, menu::Live)> {
         if !shopempire::for_sale() {
             (buy.button, buy.tag, buy.disabled) = (Some("For sale to business owners".into()), Some("Locked".into()), true);
         }
-        return [(KEY, buy), (SELLER, after("Who sells"))].into_iter().chain((0..ORDERS).map(|p| (ORDER + p as u32, after(&order_name(p))))).collect();
+        return [(KEY, buy), (SELLER, after("Who sells"))].into_iter().chain((0..ORDERS).map(|p| (ORDER + p as u32, after(&order_name(p))))).chain([(SECURITY, after(SECURITY_NAME))]).collect();
     }
     let room = SUPPLY_CAP.saturating_sub(supplies() + coming());
     let orders = (0..ORDERS).map(|p| {
@@ -462,6 +515,11 @@ pub(crate) fn live() -> Vec<(u32, menu::Live)> {
     ]
     .into_iter()
     .chain(orders)
+    .chain([(SECURITY, if s.kept.security {
+        menu::Live { tag: Some("Owned".into()), button: Some(SECURITY_NAME.into()), price: Some("Owned".into()), disabled: true, ..Default::default() }
+    } else {
+        menu::Live { button: Some(SECURITY_NAME.into()), price: Some(money(security_price().into())), ..Default::default() }
+    })])
     .collect()
 }
 
@@ -490,6 +548,7 @@ pub(crate) fn page() -> empire::Op {
             (0, 0, 0) => "Out of stock. Order supplies.",
             (0, 0, _) => "Out of stock. Supplies are coming.",
             (0, ..) => "Out of stock. Cook.",
+            _ if k.ill != 0 && k.deals => "Raymond is in the hospital",
             _ => seller.words().1,
         }.into()),
         note: k.owned.then(|| match (supplies(), coming()) {
@@ -582,7 +641,7 @@ pub(crate) fn contact(shown: bool) -> Option<Contact> {
     Some(Contact {
         name: NAME,
         photo,
-        status: if s.kept.deals { "Selling at La Casita" } else { "At La Casita" },
+        status: if s.kept.ill != 0 { "In the hospital" } else if s.kept.deals { "Selling at La Casita" } else { "At La Casita" },
         near: false,
         lines: s.log.iter().map(|(who, t)| Line { who: *who, text: alley::kept(t.clone()), sticker: Sticker::None }).collect(),
         replies: s.replies(),
@@ -626,17 +685,31 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
     let mut s = state();
     if FLIP.swap(false, Ordering::Relaxed) {
         (s.kept.deals, s.told) = (!s.kept.deals, Told::Nothing);
-        tracing::info!("trap: Tyrone sells: {}", s.kept.deals);
+        tracing::info!("trap: Raymond sells: {}", s.kept.deals);
     }
-    DEALS.store(s.kept.deals, Ordering::Relaxed);
+    let clock = epoch_now(image);
+    if s.kept.ill != 0 && super::guards::discharged(s.kept.ill, clock) {
+        s.kept.ill = 0;
+        s.told = Told::Nothing;
+        ILL.store(false, Ordering::Relaxed);
+        tracing::info!("trap: Raymond is out of the hospital");
+        let t = if s.kept.deals { "im out the hospital. back at the casita selling" } else { "im out the hospital. back at the casita" };
+        s.write(Who::Friend, t.into());
+    }
+    DEALS.store(s.kept.deals && s.kept.ill == 0, Ordering::Relaxed);
+    if super::doormen::tyrone_busy() {
+        // (Nobody buys in a shootout; that time is not made up for.)
+        s.epoch = clock;
+    }
     let sold = s.works(epoch_now(image), alley::crack_free());
-    if sold > 0 && alley::sells_crack(sold) {
-        s.kept.cash += brings(sold);
+    if let Some(h) = (sold > 0).then(|| alley::sells_crack(sold)).flatten() {
+        // (The cook's share goes straight to the cook.)
+        s.kept.cash += brings(sold) - h.cut(brings(sold).into()).clamp(0, brings(sold).into()) as u32;
         s.kept.sold += sold;
-        tracing::info!("trap: Tyrone sold {sold}g, {} on the counter", s.kept.cash);
+        tracing::info!("trap: Raymond sold {sold}g, {} on the counter", s.kept.cash);
     }
     // Juan at the door, with what was paid for.
-    if coming() > 0 && now >= *s.brings.get_or_insert(now + BRINGS_MS) {
+    if coming() > 0 && s.kept.ill == 0 && now >= *s.brings.get_or_insert(now + BRINGS_MS) {
         s.brings = None;
         let n = COMING.swap(0, Ordering::Relaxed);
         SUPPLIES.fetch_add(n, Ordering::Relaxed);
@@ -650,7 +723,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
     // Now and then he writes about nothing at all.
     if s.chats == 0 {
         s.chats = now + 15 * 60_000;
-    } else if now >= s.chats {
+    } else if now >= s.chats && s.kept.ill == 0 {
         s.chats = now + (22 + now % 16) * 60_000;
         if s.unread < 3 {
             let t = s.way(SMALL);
@@ -670,11 +743,16 @@ fn epoch_now(image: usize) -> i64 {
 /// As `tick`.
 unsafe fn presses(image: usize, inventory: u32, now: u64) {
     let mut s = state();
-    if let Some(ticket) = s.paying {
+    if let Some((ticket, security)) = s.paying {
         let Some(o) = shopmoney::take(ticket) else { return };
         s.paying = None;
-        if o.charged() {
+        if o.charged() && security {
+            secured(&mut s);
+        } else if o.charged() {
             bought(&mut s, now);
+        } else if security {
+            tracing::info!("trap: security not bought: {}", o.why());
+            menu::status(format!("Security wasn't bought. It costs {}.", money(security_price().into())));
         } else {
             tracing::info!("trap: not bought: {}", o.why());
             menu::status(format!("La Casita wasn't bought. It costs {}.", money(PRICE.into())));
@@ -690,7 +768,7 @@ unsafe fn presses(image: usize, inventory: u32, now: u64) {
         KEY if shopmoney::idle() => {
             // SAFETY: by contract.
             match unsafe { shopmoney::start(image, inventory, Money::Charge(PRICE), HOUSE) } {
-                Ok(t) => s.paying = Some(t),
+                Ok(t) => s.paying = Some((t, false)),
                 Err(why) => {
                     tracing::info!("trap: not bought: {why}");
                     menu::status(format!("La Casita wasn't bought. It costs {}.", money(PRICE.into())));
@@ -705,6 +783,19 @@ unsafe fn presses(image: usize, inventory: u32, now: u64) {
             s.told = Told::Nothing;
             tracing::info!("trap: who sells: {next:?}");
         }
+        SECURITY if !s.kept.owned || s.kept.security => {}
+        SECURITY if menu::free() => secured(&mut s),
+        SECURITY if shopmoney::idle() => {
+            // SAFETY: by contract.
+            match unsafe { shopmoney::start(image, inventory, Money::Charge(security_price()), HOUSE) } {
+                Ok(t) => s.paying = Some((t, true)),
+                Err(why) => {
+                    tracing::info!("trap: security not bought: {why}");
+                    menu::status(format!("Security wasn't bought. It costs {}.", money(security_price().into())));
+                }
+            }
+        }
+        SECURITY => menu::status("Try again in a moment."),
         // (He answers by text, as when he is asked by text.)
         _ if s.kept.owned && let Some(p) = order_of(key) => {
             if !alley::orders_supplies(p) {
@@ -715,8 +806,16 @@ unsafe fn presses(image: usize, inventory: u32, now: u64) {
     }
 }
 
+fn secured(s: &mut State) {
+    s.kept.security = true;
+    GUARDED.store(true, Ordering::Relaxed);
+    tracing::info!("trap: La Casita has its security");
+    menu::status("La Casita has security now. Three guards watch the house.");
+}
+
 fn bought(s: &mut State, now: u64) {
-    s.kept = Kept { owned: true, deals: true, cash: 0, sold: 0 };
+    GUARDED.store(false, Ordering::Relaxed);
+    s.kept = Kept { owned: true, deals: true, cash: 0, sold: 0, ill: 0, security: false };
     s.epoch = 0;
     s.told = Told::Empty;
     OWNED.store(true, Ordering::Relaxed);
@@ -735,7 +834,20 @@ mod tests {
     use super::*;
 
     fn his() -> State {
-        State { kept: Kept { owned: true, deals: true, cash: 0, sold: 0 }, epoch: 1_000_000, ..State::new() }
+        State { kept: Kept { owned: true, deals: true, cash: 0, sold: 0, ill: 0, security: false }, epoch: 1_000_000, ..State::new() }
+    }
+
+    #[test]
+    fn he_sells_nothing_from_the_hospital() {
+        let mut s = his();
+        s.kept.ill = 2_000_000;
+        assert_eq!(s.works(1_100_000, 100), 0);
+        assert!(s.news(0).is_none() && s.report(5).contains("hospital"));
+        assert_eq!(Kept::parse(&s.kept.lines()), s.kept);
+        s.kept.ill = 0;
+        // (The time away is not made up for.)
+        assert_eq!((s.epoch, s.works(1_103_600, 100)), (1_100_000, 10));
+        assert_eq!(Kept::parse(&s.kept.lines()), s.kept);
     }
 
     #[test]
@@ -789,21 +901,25 @@ mod tests {
     fn who_sells_goes_round() {
         let mut s = Seller::Nobody;
         let seen: Vec<_> = (0..4).map(|_| { s = s.next(); s.words().0 }).collect();
-        assert_eq!(seen, ["Tyrone", "You", "Both", "Tyrone"]);
+        assert_eq!(seen, ["Raymond", "You", "Both", "Raymond"]);
         assert_eq!((Seller::now(true, false), Seller::now(false, true)), (Seller::Tyrone, Seller::You));
     }
 
     #[test]
     fn it_is_kept_with_the_save() {
         assert!(Kept::default().lines().is_empty() && Kept::parse(&[]) == Kept::default());
-        let k = Kept { owned: true, deals: false, cash: 720, sold: 31 };
+        let k = Kept { owned: true, deals: false, cash: 720, sold: 31, ill: 0, security: false };
         assert_eq!(Kept::parse(&k.lines()), k);
         // A save from before the supplies has the first ones; never too many.
         let with = |t: &str| vec![format!("{}{t}", k.lines()[0])];
         assert_eq!((supplies_in(&[]), supplies_in(&k.lines()), supplies_in(&with(" supplies 0 coming 5")), supplies_in(&with(" supplies 18 coming 10"))), ((0, 0), (FIRST, 0), (0, 5), (18, 2)));
         assert_eq!(Kept::parse(&with(" supplies 0 coming 5")), k);
         assert_eq!((order_of(ORDER), order_of(ORDER + 2), order_of(ORDER + 3), order_of(SELLER), order_name(0), order_name(1)), (Some(0), Some(2), None, None, "1 batch from Juan".into(), "5 batches from Juan".into()));
-        assert_eq!(rows().len(), 5);
+        assert_eq!(rows().len(), 6);
+        // (The guards are bought; an older save has none.)
+        let g = Kept { security: true, ill: 7, ..k.clone() };
+        assert!(Kept::parse(&g.lines()) == g && !Kept::parse(&k.lines()).security && order_of(SECURITY).is_none() && is_ours(SECURITY));
+        assert_eq!(security_price(), 9_000);
         assert!(rows().iter().all(|r| is_ours(r.key)));
         assert!(is_ours(KEY) && is_ours(SELLER) && !is_ours(KEY - 1) && shopempire::is_ours(KEY));
         assert!(((KEY >> 4 & 0xfff) as usize) >= shopempire::OPS.len());

@@ -254,20 +254,70 @@ const GET_ENTITY_HEADING: Addr = Addr(0x3c0_9ed0);
 pub(crate) struct SellPoint {
     pub(crate) name: &'static str,
     pub(crate) spot: [f32; 3],
+    /// The way to the door from there (radians), if the prompt goes on it.
+    faces: Option<f32>,
+    pub(crate) town: &'static str,
+    pub(crate) about: &'static str,
+}
+
+/// The buyer nearest to `pos`.
+pub(crate) fn nearest_buyer(pos: [f32; 3]) -> [f32; 3] {
+    SELL_POINTS.iter().map(|p| p.spot).min_by(|a, b| km(*a, pos).total_cmp(&km(*b, pos))).unwrap_or(SELL_POINTS[0].spot)
+}
+
+/// Whose row `key` is, among the buyers.
+pub(crate) fn buyer_of(key: u32) -> Option<&'static SellPoint> {
+    is_buyer(key).then(|| SELL_POINTS.get((key & 0xf) as usize)).flatten()
+}
+
+/// Where buyer `j`'s prompt hangs: on the door he looks at from the spot, as
+/// soon as the map there answers.
+///
+/// # Safety
+/// As `call`.
+unsafe fn buyers_door(image: usize, j: usize) -> [f32; 3] {
+    static DOOR: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+    let p = &SELL_POINTS[j];
+    let Some(way) = p.faces else { return p.spot };
+    let mut door = DOOR.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(d) = *door {
+        return d;
+    }
+    let (s, c) = way.sin_cos();
+    let ahead = |m: f32| [p.spot[0] - s * m, p.spot[1] + c * m, p.spot[2]];
+    // SAFETY: by contract; against the map only.
+    match unsafe { crate::shoprooms::ray(image, ahead(0.0), ahead(3.5), 1) } {
+        Some((_, hit)) => {
+            let off = (hit[0] - p.spot[0]).hypot(hit[1] - p.spot[1]);
+            tracing::info!("empire: the {}'s door is {off:.2} m from the spot", p.name);
+            *door = Some(ahead((off - 0.1).max(0.0)));
+            door.unwrap_or(p.spot)
+        }
+        None => ahead(0.8),
+    }
+}
+
+/// The page of operation `op`, by which its photo is called.
+pub(crate) fn page_key(op: usize) -> u32 {
+    key(op, 0)
 }
 
 /// The buyer: one, before the shutter of the Scuttlebutt Drive garage in Key
 /// Lento (the owner's place, 2026-12-23, read off his map to a few metres; the
 /// door is the garage's mark in shopentry.rs). There were six, on the game's
-/// "Criminal Front" points: gangs stand on those, and shot him as he sold.
-pub(crate) const SELL_POINTS: [SellPoint; 1] = [
-    SellPoint { name: "Key Lento buyer", spot: [-2327.05, -5701.24, 4.37] },
+/// "Criminal Front" points: gangs stand on those, and shot him as he sold. And
+/// one in Port Gellhorn ("where im standing is going to be the port gellhorn
+/// buyer", "same as keylento buyer", "just door prompt", 2027-01-01 09:47 UTC,
+/// read with the game's console there): the same prices.
+pub(crate) const SELL_POINTS: [SellPoint; 2] = [
+    SellPoint { name: "Key Lento buyer", spot: [-2327.05, -5701.24, 4.37], faces: None, town: "Key Lento", about: BUYER_ABOUT },
+    SellPoint { name: "Port Gellhorn buyer", spot: [-6358.64, 4466.12, 12.82], faces: Some(3.17259), town: "Port Gellhorn", about: "The cartel's drop-off in Port Gellhorn. Bring your backpack or Stash Bag to the door and hold Y to leave everything in it. It pays the same as the buyer in Key Lento." },
 ];
 /// How near the buyer's place the line shows.
 const BUYER_NEAR: f32 = 5.0;
 /// The buyer's row under Underworld: where he is, and his waypoint.
 pub(crate) const BUYER_ROW: u32 = SELL_KEY;
-pub(crate) const BUYER_ABOUT: &str = "The cartel uses this garage on Scuttlebutt Drive in Key Lento as a drop-off. Bring your Stash Bag to the shutter door and hold Y to leave everything in it. They'll wire you the money. They take jewelry and marked bills too, and they keep the bag.";
+const BUYER_ABOUT: &str = "The cartel uses this garage on Scuttlebutt Drive in Key Lento as a drop-off. Bring your Stash Bag to the shutter door and hold Y to leave everything in it. They'll wire you the money. They take jewelry and marked bills too, and they keep the bag.";
 
 // The shares, effects, raids and heat below are shopconfig's (section
 // "empire"); each reads its key.
@@ -282,6 +332,10 @@ fn equipment_share() -> f64 { cfg::share(K::EQUIPMENT_PRICE_PERCENT) }
 fn equipment_rate() -> f32 { cfg::share(K::EQUIPMENT_RATE_PERCENT) as f32 }
 fn staff_share() -> f64 { cfg::share(K::STAFF_PRICE_PERCENT) }
 fn staff_cap() -> f32 { cfg::share(K::STAFF_ROOM_PERCENT) as f32 }
+/// What the security of a place of that price costs.
+pub(crate) fn security_of(price: i64) -> i64 {
+    (price as f64 * security_share()).round() as i64
+}
 fn security_share() -> f64 { cfg::share(K::SECURITY_PRICE_PERCENT) }
 /// A raid when stock has been full this many in-game hours: it takes this
 /// share of the stock (never with security).
@@ -399,14 +453,10 @@ pub(crate) fn rows() -> Vec<menu::Entry> {
             v.push(menu::Entry { key: key(i, a), name: format!("  {} {what}", op.name) });
         }
         if i == ACID {
-            v.push(menu::Entry { key: key(i, whole::ACTION), name: format!("  {} sell wholesale", op.name) });
-            v.push(menu::Entry { key: key(i, whole::NORTH), name: format!("  {} fly it north", op.name) });
-        }
-        if i == ACID {
             v.extend([(RENT, "rent"), (LEAVE, "give back"), (SELL, "sell")].map(|(a, what)| menu::Entry { key: key(i, a), name: format!("  {} {what}", op.name) }));
         }
     }
-    v.push(menu::Entry { key: BUYER_ROW, name: format!("Buyer: {}", SELL_POINTS[0].name) });
+    v.extend(SELL_POINTS.iter().enumerate().map(|(j, p)| menu::Entry { key: BUYER_ROW | j as u32, name: format!("Buyer: {}", p.name) }));
     v
 }
 
@@ -525,13 +575,15 @@ impl OpState {
         }
     }
 
-    /// The line at the acid lab's bench. The sheets lie on the floor as they are
-    /// made; with a bag on him, Y is the game's, to pick them up.
-    fn bench_line(&self, op: &Op, bag: bool) -> String {
+    /// The line at the acid lab's bench. He packs what is made in the backpack,
+    /// as at the meth lab ("same with acid lab no more in ground", the owner,
+    /// 2027-01-01); `room`: the sheets that go in.
+    fn bench_line(&self, op: &Op, room: u32) -> String {
         match self.stock {
-            1.. if !bag => "Hold Y   Take a Stash Bag".to_owned(),
-            1.. => String::new(),
+            1.. if room > 0 => format!("{} ({} of acid)", cook::PACKS, match self.stock.min(room) { 1 => "1 sheet".to_owned(), n => format!("{n} sheets") }),
+            1.. => cook::FULL.to_owned(),
             0 if self.shut > 0 => format!("The cops shut your lab down. It opens again in {}.", self.shut_text()),
+            0 if crate::shoprooms::cooks::there(2) => "Your cook is making acid.".to_owned(),
             0 if self.supplies > 0 => format!("Making acid. The next sheet takes {} seconds.", self.wait(op, 1)),
             0 => "You're out of supplies. Order more on your phone.".to_owned(),
         }
@@ -649,15 +701,17 @@ struct Empire {
     call_at: [Option<u32>; LABS.len()],
     cops_at: [Option<u64>; LABS.len()],
     blast: Option<Blast>,
-    /// What lies in a bag at each place, to be sold wholesale (shopwhole.rs).
+    /// What lay in a bag at each place, for the wholesale there was: put back in
+    /// the stock (shopwhole.rs).
     waits: [u32; whole::PLACES],
+    cooks: [crate::shoprooms::cooks::Cook; whole::PLACES],
+    /// The acid lab's stock at the last look, and the cook's part of it.
+    acid: crate::shoprooms::alley::Heap,
+    /// What he carries of that.
+    acid_out: u32,
     /// Crack he carried may lie in a bag off him: looked for once after a
     /// load, at this time (0: not set yet).
     strays: Option<u64>,
-    /// The bag at place `.0` waits for the duffle on his back, since then.
-    wears: Option<(usize, u64)>,
-    /// Until then it is watched whether the goods stay in it.
-    wore: u64,
     /// The batch he cooks at the meth lab (shopcook.rs).
     work: Option<cook::Work>,
     /// The acid lab's: what comes now, how long till the next (ms), the title's
@@ -695,7 +749,6 @@ struct Empire {
 #[derive(Clone, Copy)]
 enum BagJob {
     /// The bag at place `w` of the wholesale (shopwhole.rs).
-    Whole { w: usize },
     /// Meth out of his bag into Silk Alley's stock, `floor` bags of the lab's floor there already.
     List { asked: u32, floor: u32 },
     Load { op: usize, asked: u32 },
@@ -773,9 +826,10 @@ impl Empire {
             blast: None,
             work: None,
             waits: [0; whole::PLACES],
+            cooks: Default::default(),
+            acid: Default::default(),
+            acid_out: 0,
             strays: None,
-            wears: None,
-            wore: 0,
             trouble: None,
             trouble_in: None,
             trouble_epoch: 0,
@@ -797,8 +851,8 @@ impl Empire {
     fn clear(&mut self) {
         self.ops = [OpState::default(); OPS.len()];
         self.waits = [0; whole::PLACES];
+        (self.cooks, self.acid, self.acid_out) = Default::default();
         self.strays = None;
-        (self.wears, self.wore) = (None, 0);
         self.load = None;
         self.restored = None;
         self.lost = None;
@@ -865,6 +919,17 @@ impl Empire {
         self.sales_seed as u32 % 100
     }
 
+    /// The cook's share of the sheets of his he had on him, sold for `paid`.
+    fn cooks_cut(&mut self, paid: i64, sold: u32) {
+        let his = self.acid_out.min(sold);
+        self.acid_out -= his;
+        let cut = crate::shoprooms::cooks::share(paid, sold, his);
+        if cut > 0 {
+            crate::shopbank::charge(cut, "Your cook's cut");
+            tracing::info!("cooks: {cut} of the acid's {paid} is the cook's");
+        }
+    }
+
     fn stock_value(&self, i: usize) -> i64 {
         i64::from(self.ops[i].stock) * whole::share(i, crate::business::upgrades::unit(&OPS[i]))
     }
@@ -874,7 +939,8 @@ impl Empire {
     /// a zero price in pandamart.ini keeps its stock.
     fn island_prices(&self) -> [i64; OPS.len()] {
         std::array::from_fn(|i| {
-            if self.ops[i].owned && self.ops[i].stock > 0 { (self.stock_value(i) * 4 + 2) / 5 } else { 0 }
+            let all = if self.ops[i].owned && self.ops[i].stock > 0 { (self.stock_value(i) * 4 + 2) / 5 } else { 0 };
+            if i == ACID { all - crate::shoprooms::cooks::share(all, self.ops[i].stock, self.acid.cook) } else { all }
         })
     }
 
@@ -979,7 +1045,8 @@ fn km(a: [f32; 3], b: [f32; 3]) -> f64 {
     (f64::from(a[0] - b[0]).powi(2) + f64::from(a[1] - b[1]).powi(2)).sqrt() / 1000.0
 }
 
-/// What `load` fetches at buyer `sell`: units x unit price x (1 + bonus).
+/// What `load` fetches at buyer `sell`: units x unit price x (1 + bonus). The
+/// bonus is by the way to the first one for all: the same price everywhere.
 fn sale_value(load: Load, sell: usize) -> (i64, f64) {
     let op = &OPS[load.op];
     if load.op == whole::BRICK {
@@ -988,7 +1055,7 @@ fn sale_value(load: Load, sell: usize) -> (i64, f64) {
         return (i64::from(load.units) * crate::shopfence::pays(crate::shopbag::PRODUCT_ITEMS[load.op]), d);
     }
     let d = km([op.spot[0], op.spot[1], op.spot[2]], SELL_POINTS[sell].spot);
-    let bonus = (d * bonus_per_km()).min(bonus_most());
+    let bonus = (km([op.spot[0], op.spot[1], op.spot[2]], SELL_POINTS[0].spot) * bonus_per_km()).min(bonus_most());
     ((f64::from(load.units) * whole::share(load.op, crate::business::upgrades::unit(op)) as f64 * (1.0 + bonus)).round() as i64, d)
 }
 
@@ -1082,7 +1149,7 @@ pub(crate) fn save_lines() -> Vec<String> {
     if let Some(l) = e.load {
         v.push(format!("e load op {} units {} # {}", l.op + 1, l.units, OPS[l.op].product));
     }
-    v.extend(whole::save_line(e));
+    v.extend(whole::save_lines(e));
     v.push(format!("e clock last_minute {}", e.last_minute));
     v.push(format!("e stats earned {} spent {} sales {} owed {}", e.earned, e.spent, e.sales, e.owed));
     if e.island_safe > 0 {
@@ -1179,8 +1246,8 @@ fn only_operations_that_work_are_sold() {
     let on: Vec<&str> = (0..OPS.len()).filter(|&i| listed(i)).map(|i| OPS[i].name).collect();
     assert_eq!(on, ["Cottonmouth Meth Lab", "Acid Lab"]);
     // Nothing on the phone or the map for the others.
-    assert!(rows().iter().all(|r| r.key == SUMMARY || r.key == BUYER_ROW || listed((r.key >> 4 & 0xfff) as usize)));
-    assert_eq!(rows().len(), 2 + 2 * ACTIONS.len() + 2 + 3);
+    assert!(rows().iter().all(|r| r.key == SUMMARY || is_buyer(r.key) || listed((r.key >> 4 & 0xfff) as usize)));
+    assert_eq!(rows().len(), 2 + 2 * ACTIONS.len() + 2 + SELL_POINTS.len());
     assert_eq!(empire_markers(true, false, |_| false).len(), 2 + SELL_POINTS.len());
     assert!(empire_markers(true, false, |_| true).iter().filter(|m| !is_buyer(m.pin.key)).all(|m| m.pin.sprite == if is_acid_lab(m.pin.key) { crate::shop::joaat(b"blip_mission_acid") } else { crate::shop::joaat(b"blip_tips_drugs") }));
     assert_eq!(empire_markers(true, false, |_| true)[0].pin.at, pile_at(LAB));
@@ -1246,6 +1313,7 @@ pub(crate) fn restore(lines: &[String]) {
                     e.ops[i] = OpState::default();
                 }
             }
+            Some("load") if crate::shop::first_cars::came_with_it(lines) => tracing::info!("empire: what he carries came with the new start: it goes"),
             Some("load") => {
                 let op = field::<usize>(&w, "op").and_then(|n| n.checked_sub(1)).filter(|i| *i < OPS.len());
                 let units = field::<u32>(&w, "units").unwrap_or(0).min(100_000);
@@ -1255,6 +1323,7 @@ pub(crate) fn restore(lines: &[String]) {
                 e.restored = e.load.map(|l| (l, 0));
             }
             Some("wholesale") => e.waits = whole::restore(&w),
+            Some("cooks") => whole::restore_cooks(e, &w),
             Some("retest") => RETEST.store(w.get(1).and_then(|n| n.parse().ok()).unwrap_or(0), Ordering::Relaxed),
             Some("clock") => e.last_minute = field(&w, "last_minute").unwrap_or(-1),
             Some("stats") => {
@@ -1542,12 +1611,11 @@ const PILES: [Pile; OPS.len()] = [
     Pile { pickup: None, show: "prop_am_brick_01a", offset: [3.5, 0.0] },
     // On the camper's floor a step back from the stove (they lay outside at first). Right before it, the first row
     // was under the oven, out of reach (the owner's log, 2026-12-27: those five were left over).
-    // The game's own pickups again (the owner, 2026-12-29: "drops bags of meth in the floor and you pick it up",
-    // "like orignial 1.7.1 version").
-    Pile { pickup: Some("prop_am_com_drugs_meth_bagged_01a"), show: "prop_am_drugs_bag_crystals_01a", offset: [0.55, 0.25] },
-    // Where the owner stood on the lab's open floor (-2949.33 -6367.40, off his picture of the map, 2026-12-24).
-    // The first ones lay under the long counter, unseen.
-    Pile { pickup: Some("prop_am_com_drugs_acid_bagged_01a"), show: "prop_am_com_drugs_acid_bagged_01a", offset: [1.33, -1.87] },
+    // Not shown since 2027-01-01: packed at the stove (shopcook.rs).
+    Pile { pickup: None, show: "prop_am_drugs_bag_crystals_01a", offset: [0.55, 0.25] },
+    // Where the owner stood on the lab's open floor (-2949.33 -6367.40, off his picture of the map, 2026-12-24);
+    // not shown either, packed at the bench.
+    Pile { pickup: None, show: "prop_am_com_drugs_acid_bagged_01a", offset: [1.33, -1.87] },
 ];
 /// How long after a bag's sale the next one goes by itself.
 const NEXT_BAG_MS: u64 = 15_000;
@@ -1717,7 +1785,9 @@ unsafe fn piles(image: usize, inventory: u32, pos: [f32; 3], e: &mut Empire, now
         let d = ((pos[0] - c[0]).powi(2) + (pos[1] - c[1]).powi(2)).sqrt();
         // A pickup pile only for a player with a Stash Bag; one for show else.
         let pickup = PILES[i].pickup.filter(|_| bag);
-        let n = if s.owned { s.stock.min(PILE_MOST) } else { 0 };
+        // (None at the labs: "it shouldnt drop meth on the floor it should be
+        // internal", the owner, 2027-01-01.)
+        let n = if s.owned && i != LAB && i != ACID { s.stock.min(PILE_MOST) } else { 0 };
         crate::shoprooms::set_site(key, c, if n > 0 { PILE_SHOWN_M } else { 0.0 });
         let taken: Vec<u8> = crate::shoprooms::taken(key).iter().filter_map(|at| (0..PILE_MOST as u8).find(|&k| slot_at(i, k) == *at)).collect();
         // (Without pickups nothing is taken from it: no waiting there.)
@@ -1737,7 +1807,9 @@ unsafe fn piles(image: usize, inventory: u32, pos: [f32; 3], e: &mut Empire, now
             if have > was {
                 let picked = (have - was).min(i64::from(u32::MAX)) as u32;
                 let from_stock = picked.min(e.ops[i].stock);
+                let his = e.acid().cook;
                 e.ops[i].stock -= from_stock;
+                e.acid_out += his - e.acid().cook;
                 tracing::info!(
                     "empire: picked up {} from the pile at {}: stock {} -> {}; carried {was} -> {have}{}",
                     units(i, picked),
@@ -1856,7 +1928,6 @@ unsafe fn step(image: usize, handler: usize, e: &mut Empire, now: u64) {
 
         // The drug piles at the operations (job 5).
         piles(image, inventory, pos, e, now);
-        whole::wears(image, inventory, e, now);
         if now >= e.next_waits_ms {
             e.next_waits_ms = now + 500;
             whole::show(image, e);
@@ -1914,7 +1985,7 @@ unsafe fn step(image: usize, handler: usize, e: &mut Empire, now: u64) {
                             tracing::info!("empire: in a bag of his that is put away: {}", goods_text(&away));
                             e.stowed = Some((away, now + STOWED_MS, now + 10_000));
                             crate::shopmap::refresh();
-                            e.tell(now, &format!("You have a Stash Bag put away ({}). The buyer in Key Lento can get it.", goods_text(&away)));
+                            e.tell(now, &format!("You have a Stash Bag put away ({}). A buyer in Key Lento or Port Gellhorn can get it.", goods_text(&away)));
                         }
                     }
                 }
@@ -1925,19 +1996,6 @@ unsafe fn step(image: usize, handler: usize, e: &mut Empire, now: u64) {
                 carried_check(image, inventory, e);
                 stowed_check(image, inventory, e, had, now);
                 hired_ride(image, me, inventory, e, now);
-                // The duffle took them off him after all: without it, and back.
-                if let Some((g, ..)) = e.stowed.filter(|_| now < e.wore && crate::shoprooms::worn::on()) {
-                    crate::shoprooms::worn::refuse("the goods went off him with it on his back");
-                    e.wore = 0;
-                    if let Some(op) = (0..OPS.len()).find(|&k| g[k] > 0) {
-                        let item = crate::shopbag::PRODUCT_ITEMS[op];
-                        if let Some((bag, to)) = crate::shopbag::bag_away(image, inventory, Some(item))
-                            && let Ok(t) = crate::shopbag::fetch(image, inventory, bag, to, item)
-                        {
-                            e.bag = Some((t, BagJob::Fetch { load: Load { op, units: g[op] } }));
-                        }
-                    }
-                }
                 crate::shopfence::tell(image, inventory, now);
                 let worth = crate::shopfence::worth(image, inventory);
                 e.loot = worth.is_some();
@@ -2047,6 +2105,9 @@ fn ask_key(what: &str) -> Option<u32> {
     (i < OPS.len() && listed(i)).then(|| key(i, a))
 }
 
+/// So near to the acid lab's bench he is there and makes acid.
+const AT_LAB: f32 = 12.0;
+
 /// Production since the last count, in in-game minutes (times the test's
 /// scale): units made while supplies last, up to the cap; a raid on stock
 /// left full too long.
@@ -2069,6 +2130,7 @@ unsafe fn produce(image: usize, e: &mut Empire) {
         return;
     }
     e.last_minute = minute;
+    whole::cook(e, real as u64 * crate::shopclock::minute_ms() as u64);
     let scaled = real as f64 * e.scale + e.scaled_carry;
     let minutes = scaled.floor();
     e.scaled_carry = scaled - minutes;
@@ -2092,6 +2154,9 @@ unsafe fn produce(image: usize, e: &mut Empire) {
         if lab(i).is_some() {
             // (He cooks himself: shopcook.rs.)
             s.smoke = s.smoke.saturating_sub(minutes as u32);
+        } else if i == ACID && (e.cooks[2].hired || e.lab_far > AT_LAB) {
+            // (Its cook makes it, or he does while he is there.)
+            s.progress = 0;
         } else if s.supplies > 0 && s.stock < cap {
             let made = f64::from(s.progress) + f64::from(s.rate(op)) * minutes / 60.0 * 1000.0;
             let units = (made / 1000.0).floor().min(f64::from(u32::MAX)) as u32;
@@ -2138,7 +2203,7 @@ fn apply(e: &mut Empire, i: usize, action: usize, units: u32, paid: &str) -> Str
             e.ops[i] = OpState { owned: true, rent_day: 0, rent_owed: 0, paid: if paid == "free" { 1 } else { op.price().max(1) }, ..was };
             crate::shopmap::refresh();
             if let Some(l) = lab(i) {
-                return format!("{} is yours, for {paid}. Buy supplies, then go {} at the {}.", op.name, if i == LAB { "cook" } else { "make a batch" }, l.bench);
+                return format!("{} is yours, for {paid}. Buy {}, then go {} at the {}.", op.name, if i == LAB { "pseudoephedrine" } else { "supplies" }, if i == LAB { "cook" } else { "make a batch" }, l.bench);
             }
             if i < GANGS && !LESSONS {
                 return format!("{} is now yours, for {paid}, and its gang works for you. Buy supplies next: it makes {} while supplies last.", op.name, op.product);
@@ -2150,7 +2215,7 @@ fn apply(e: &mut Empire, i: usize, action: usize, units: u32, paid: &str) -> Str
         }
         1 => {
             e.ops[i].supplies = (e.ops[i].supplies + units).min(e.ops[i].supply_cap(op));
-            format!("Bought {units} supplies for {} for {paid}. Supplies {}/{}.", op.name, e.ops[i].supplies, e.ops[i].supply_cap(op))
+            format!("Bought {units} {} for {} for {paid}. {}/{} there now.", if i == LAB { "pseudoephedrine" } else { "supplies" }, op.name, e.ops[i].supplies, e.ops[i].supply_cap(op))
         }
         _ => {
             let what = ACTIONS[action];
@@ -2228,6 +2293,8 @@ fn brian(e: &mut Empire, a: usize) -> String {
     }
     e.ops[ACID] = OpState::default();
     e.waits[2] = 0;
+    // (A backpack of it that lies packed there, too.)
+    crate::shoprooms::alley::unpacks_sheets();
     crate::shopmap::refresh();
     if a == LEAVE {
         // (What he still owes is taken as far as it goes.)
@@ -2302,6 +2369,7 @@ fn rent(e: &mut Empire, now: u64) {
     let left = e.ops[ACID].rent_owed;
     if left > a_day * RENT_LATE && e.lab_far > DOOR_CLEAR && e.trouble.is_none() {
         e.ops[ACID] = OpState::default();
+        crate::shoprooms::alley::unpacks_sheets();
         e.waits[2] = 0;
         crate::shopmap::refresh();
         tracing::info!("empire: Brian took the acid lab back, {} owed", money(left));
@@ -2359,7 +2427,8 @@ unsafe fn act(image: usize, inventory: u32, e: &mut Empire, k: u32) {
         // (price, supply units) of what is asked, or why not.
         let wanted: Result<(i64, u32), String> = match a {
             RENT | LEAVE | SELL if i == ACID => Err(brian(e, a)),
-            whole::ACTION => Err(whole::press(e, i)),
+            whole::HIRE => Err(whole::hire(e, i)),
+            whole::PACK | whole::UNPACK => Err(whole::sheets(e, a == whole::PACK)),
             whole::NORTH => Err(whole::north(e, i)),
             // SAFETY: by contract.
             whole::LISTS if i == LAB => Err(unsafe { whole::lists(image, inventory, e) }),
@@ -2447,6 +2516,7 @@ unsafe fn finish(image: usize, me: [u64; 2], e: &mut Empire, what: Pending, o: &
             let place = buyer.map_or_else(|| format!("at {}", OPS[site].name), |j| format!("to the {}", SELL_POINTS[j].name));
             // The items left the bag before the payment (shopbag); what is
             // still carried is read from the game's items each second.
+            e.cooks_cut(paid[ACID], sold[ACID]);
             e.earned += value;
             e.sales += 1;
             crate::shopmap::refresh();
@@ -2468,7 +2538,7 @@ unsafe fn finish(image: usize, me: [u64; 2], e: &mut Empire, what: Pending, o: &
                 format!("Sold your load {place} for {}.{}", money(value), each.concat())
             };
             if rest > 0 {
-                format!("{what} Your bank is full: {} paid in, {} owed. Select the Empire summary on your phone to pay it in later.{heat}", money(got), money(rest))
+                format!("{what} Your bank is full: {} paid in, {} owed. Collect it in Silk Alley later.{heat}", money(got), money(rest))
             } else {
                 format!("{what}{heat}")
             }
@@ -2476,6 +2546,7 @@ unsafe fn finish(image: usize, me: [u64; 2], e: &mut Empire, what: Pending, o: &
         Pending::Stash { value, goods } => {
             let got = o.paid_in();
             let rest = value - got;
+            e.cooks_cut(whole::worth(2, goods[ACID]), goods[ACID]);
             e.earned += value;
             e.sales += 1;
             e.owed += rest;
@@ -2485,7 +2556,7 @@ unsafe fn finish(image: usize, me: [u64; 2], e: &mut Empire, what: Pending, o: &
             // SAFETY: by contract.
             let heat = (0..OPS.len()).find(|&k| goods[k] > 0).map(|k| unsafe { heat(image, me, e, Load { op: k, units: goods[k] }) }).unwrap_or_default();
             if rest > 0 {
-                format!("The cartel wired you {}. Your bank is full: {} is owed. Select the Empire summary on your phone to pay it in later.{heat}", money(got), money(rest))
+                format!("The cartel wired you {}. Your bank is full: {} is owed. Collect it in Silk Alley later.{heat}", money(got), money(rest))
             } else {
                 format!("The cartel wired you {}.{heat}", money(value))
             }
@@ -2529,7 +2600,7 @@ unsafe fn bag_done(image: usize, inventory: u32, e: &mut Empire, what: BagJob, d
                 0 => format!("Your bag is full. Nothing was loaded. Sell what you carry first.{bag}"),
                 n if n < asked => format!("Your bag is full. Loaded {n} of {}.{bag}", units(op, asked)),
                 n if e.ops[op].stock > 0 => format!("Loaded {} at {}. {} stay: you carry {} at most.{bag}", units(op, n), OPS[op].name, e.ops[op].stock, crate::shopbag::CARRY_MOST),
-                n => format!("Loaded {} at {}. Take them to the buyer in Key Lento.{bag}", units(op, n), OPS[op].name),
+                n => format!("Loaded {} at {}. Take them to the buyer in Key Lento or Port Gellhorn.{bag}", units(op, n), OPS[op].name),
             }
         }
         BagJob::Sell { asked, mut sold, values, km, buyer, site, now: k } => {
@@ -2570,23 +2641,6 @@ unsafe fn bag_done(image: usize, inventory: u32, e: &mut Empire, what: BagJob, d
             crate::shopmap::refresh();
             text
         }
-        BagJob::Whole { w } => {
-            // (Nothing goes in the duffle: without it, once more.)
-            if d.moved == 0 && crate::shoprooms::worn::on() {
-                crate::shoprooms::worn::refuse("the goods didn't go in it");
-                // SAFETY: by contract.
-                unsafe { whole::loads(image, inventory, e, w, now) };
-                return;
-            }
-            // SAFETY: by contract.
-            unsafe { carried_check(image, inventory, e) };
-            crate::shopmap::refresh();
-            let text = whole::taken(e, w, d.moved);
-            tracing::info!("wholesale: {text} ({d:?})");
-            e.tell(now, &text);
-            e.next_rows_ms = 0;
-            return;
-        }
         BagJob::Fetch { load } => {
             // SAFETY: by contract.
             unsafe { carried_check(image, inventory, e) };
@@ -2624,7 +2678,7 @@ unsafe fn bag_done(image: usize, inventory: u32, e: &mut Empire, what: BagJob, d
 }
 
 /// Drugs none of the operations makes: Purple Dank, Molly, Shrooms.
-const OTHER_DRUGS: [u32; 3] = [0x2344_ad8c, 0xf7e3_4c21, 0x849e_fa14];
+pub(crate) const OTHER_DRUGS: [u32; 3] = [0x2344_ad8c, 0xf7e3_4c21, 0x849e_fa14];
 
 /// A RydeMe or a taxi takes nobody who carries drugs ("if youre carrying a
 /// stash bag with drugs block ride me", the owner, 2026-12-29): the driver puts
@@ -3037,11 +3091,6 @@ unsafe fn trouble(image: usize, me: [u64; 2], pos: [f32; 3], e: &mut Empire, now
             end(e, None, "Cal: false alarm bro. youre good");
             return;
         }
-        if matches!(e.bag, Some((_, BagJob::Whole { .. }))) {
-            // (A bag is changing hands: whose it is, is settled first.)
-            e.trouble = Some(t);
-            return;
-        }
         let stock = e.ops[ACID].stock + e.waits[2];
         let lose = |e: &mut Empire| {
             e.waits[2] = 0;
@@ -3128,8 +3177,12 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
         let working = cook::works(image, me, pos, e, now);
         // The acid lab's keypad: shut until he has entered the code (the
         // owner's wish, 2026-12-24), unless the game's own shows there.
-        if !in_vehicle && e.ops[ACID].owned && crate::shoprooms::doors::keypad().is_some_and(|p| flat(p) < 1.6 && (pos[2] - p[2]).abs() < 2.5) && !crate::shophome::any_game_prompt_now(image) {
-            crate::shopprompt::offer(Source::Empire, Some((0.0, "Hold Y   Enter the code".to_owned())));
+        if !in_vehicle
+            && e.ops[ACID].owned
+            && let Some(pad) = crate::shoprooms::doors::keypad().filter(|p| flat(*p) < 1.6 && (pos[2] - p[2]).abs() < 2.5)
+            && !crate::shophome::any_game_prompt_now(image)
+        {
+            crate::shopprompt::offer_at(Source::Empire, Some((0.0, "Hold Y   Enter the code".to_owned())), Some(crate::shopprompt::Hang::At([pad[0], pad[1], pos[2] + 0.2])));
             if pressed {
                 crate::shoprooms::doors::enter_code();
             }
@@ -3153,7 +3206,7 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
             // A held Y from before this spot does not count here.
             pressed = false;
         }
-        *LINE_AT.lock().unwrap_or_else(|e| e.into_inner()) = spot.map(|(kind, i)| match kind { 0 => stand(e, i), 1 => SELL_POINTS[i].spot, _ => [OPS[i].spot[0], OPS[i].spot[1], OPS[i].spot[2]] });
+        *LINE_AT.lock().unwrap_or_else(|e| e.into_inner()) = spot.map(|(kind, i)| match kind { 0 => stand(e, i), 1 => buyers_door(image, i), _ => [OPS[i].spot[0], OPS[i].spot[1], OPS[i].spot[2]] });
         if e.notice.as_ref().is_some_and(|n| now >= n.1) {
             e.notice = None;
         }
@@ -3167,14 +3220,14 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
         }
         // (A bag to be sold wholesale, unless he looks at the stove or the flask.)
         let looks = f32::from_bits(call(image + GET_ENTITY_HEADING, &[me[0], me[1]])[0] as u32);
-        if let Some((w, d)) = whole::at(e, pos, looks).filter(|_| !in_vehicle) {
-            let line = whole::line(e, w);
+        if let Some((w, d)) = whole::at(pos, looks).filter(|_| !in_vehicle) {
+            let line = whole::line(w);
             // (Its sign on the bag: it was on the stove, where the cook's was; the owner's pictures, 2026-12-29.)
             *LINE_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(whole::lies_at(w));
-            let can = line.starts_with("Hold Y");
             crate::shopprompt::offer(Source::Empire, Some((d, line)));
-            if pressed && can && e.job.is_none() && e.bag.is_none() && e.drop.is_none() && e.wears.is_none() {
-                whole::takes(image, me, inventory, e, w, now);
+            if pressed {
+                let text = crate::shoprooms::alley::takes_bag(w);
+                e.tell(now, &text);
             }
             return;
         }
@@ -3194,30 +3247,20 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
             }
         }
         if kind == 2 && i == LAB {
-            cook::stove(image, me, inventory, pressed, e, now);
+            cook::stove(image, me, pressed, e, now);
             return;
         }
         if kind == 2 && i == ACID {
-            let line = if matches!(e.bag, Some((_, BagJob::Load { asked: 0, .. }))) { "Getting a Stash Bag.".to_owned() } else { e.ops[i].bench_line(&OPS[i], e.pile_bag) };
+            let line = e.ops[i].bench_line(&OPS[i], crate::shoprooms::alley::has_room(2));
             let can = line.starts_with("Hold Y");
             let line = if can { line } else { trouble_line(e).unwrap_or(line) };
-            crate::shopprompt::offer(Source::Empire, (!line.is_empty()).then_some((0.0, line)));
+            crate::shopprompt::offer(Source::Empire, Some((0.0, line)));
             if pressed && can {
-                let text = if e.job.is_some() || e.bag.is_some() || e.drop.is_some() {
-                    return;
-                } else {
-                    match crate::shopbag::load(image, inventory, crate::shopbag::PRODUCT_ITEMS[i], 0) {
-                        Ok(ticket) => {
-                            e.bag = Some((ticket, BagJob::Load { op: i, asked: 0 }));
-                            "Getting a Stash Bag.".to_owned()
-                        }
-                        Err(why) => format!("No bag: {why}"),
-                    }
-                };
-                tracing::info!("empire: {text}");
-                menu::status(text);
+                let mut h = e.acid();
+                let text = crate::shoprooms::alley::packs_here(2, &mut h, 1);
+                e.set_acid(h);
+                e.tell(now, &text);
                 e.next_rows_ms = 0;
-                frame(e, now + 500);
             }
             return;
         }
@@ -3246,9 +3289,9 @@ unsafe fn prompt(image: usize, me: [u64; 2], inventory: u32, pos: [f32; 3], e: &
                 // (No sale at the operation itself: taken out at the owner's
                 // word, 2026-12-23. Y there sold his load for little while he
                 // meant to get in his car.)
-                (true, Some(_)) if kinds(&g) > 1 => format!("Take your load to the buyer in Key Lento (up to {}).", money(goods_best(&g))),
-                (true, Some(l)) => format!("Take the {} to the buyer in Key Lento (up to {}).", units(l.op, l.units), money(best_sale(l))),
-                (true, None) if s.stock > 0 => format!("Hold Y   Load {} {} (up to {} in Key Lento)", s.stock, op.product, money(best_sale(Load { op: i, units: s.stock }))),
+                (true, Some(_)) if kinds(&g) > 1 => format!("Take your load to a buyer (up to {}).", money(goods_best(&g))),
+                (true, Some(l)) => format!("Take the {} to a buyer (up to {}).", units(l.op, l.units), money(best_sale(l))),
+                (true, None) if s.stock > 0 => format!("Hold Y   Load {} {} (up to {})", s.stock, op.product, money(best_sale(Load { op: i, units: s.stock }))),
                 (true, None) if s.supplies == 0 => format!("{} has no supplies. Buy supplies on your phone.", op.name),
                 (true, None) => format!("{} is making {}. Supplies {}/{}, stock 0/{}.", op.name, op.product, s.supplies, s.supply_cap(op), s.cap(op)),
             })
@@ -3698,6 +3741,16 @@ mod tests {
     }
 
     #[test]
+    fn both_buyers_pay_the_same() {
+        for op in 0..OPS.len() {
+            assert_eq!(sale_value(Load { op, units: 7 }, 0).0, sale_value(Load { op, units: 7 }, 1).0);
+        }
+        assert_eq!(nearest_buyer([-6000.0, 4000.0, 0.0]), SELL_POINTS[1].spot);
+        assert_eq!(nearest_buyer([-2900.0, -3300.0, 0.0]), SELL_POINTS[0].spot);
+        assert!(buyer_of(BUYER_ROW | 1).is_some_and(|b| b.town == "Port Gellhorn") && buyer_of(BUYER_ROW | 2).is_none());
+    }
+
+    #[test]
     fn brian_is_paid_once_a_day_and_the_lab_keeps_what_is_in_it_when_bought() {
         let mut e = Empire::new();
         e.ops[ACID] = OpState { owned: true, supplies: 7, stock: 3, rent_day: 100, ..OpState::default() };
@@ -3722,20 +3775,20 @@ mod tests {
     }
 
     #[test]
-    fn acid_is_made_by_itself_and_lies_on_the_floor() {
+    fn acid_is_made_by_itself_and_packed_at_the_bench() {
         let op = &OPS[ACID];
         assert_eq!(crate::shopbag::PRODUCT_ITEMS[ACID], 0x1447_376b);
         assert!(listed(ACID) && lab(ACID).is_none() && lab(LAB).is_some());
         let mut s = OpState { owned: true, ..OpState::default() };
-        assert_eq!(s.bench_line(op, false), "You're out of supplies. Order more on your phone.");
+        assert_eq!(s.bench_line(op, 80), "You're out of supplies. Order more on your phone.");
         s.supplies = 20;
-        assert_eq!(s.bench_line(op, false), "Making acid. The next sheet takes 30 seconds.");
+        assert_eq!(s.bench_line(op, 80), "Making acid. The next sheet takes 30 seconds.");
         s.stock = 8;
         let closed = OpState { shut: 1_380, supplies: 5, ..s };
-        assert_eq!(OpState { stock: 0, ..closed }.bench_line(op, true), "The cops shut your lab down. It opens again in 23 hours.");
-        // On the floor: a bag first, then the game's own pickups.
-        assert_eq!(s.bench_line(op, false), "Hold Y   Take a Stash Bag");
-        assert_eq!(s.bench_line(op, true), "");
+        assert_eq!(OpState { stock: 0, ..closed }.bench_line(op, 80), "The cops shut your lab down. It opens again in 23 hours.");
+        assert_eq!(s.bench_line(op, 80), "Hold Y   Pack the backpack (8 sheets of acid)");
+        assert_eq!(s.bench_line(op, 1), "Hold Y   Pack the backpack (1 sheet of acid)");
+        assert!(s.bench_line(op, 0).contains("full"));
         assert!(!pile_layout(ACID, &[(0, true)])[0].nosnap && slot_at(ACID, 0)[2] == ACID_FLOOR);
         // All 20 on the open floor between the counter's edge and the far wall (off the title's own map,
         // 28.8 pixels a metre), out of the flask's way.
@@ -3946,7 +3999,7 @@ pub(crate) fn page_view(v: &View) -> menu::empire::View {
             now: o.now.clone(),
             note: o.words.first().cloned(),
             left: (i == LAB && o.supplies > 0).then(|| match cook::batches(o.supplies) { 1 => "Supplies for 1 batch".to_owned(), n => format!("Supplies for {n} batches") }),
-            sells: if i == LAB { "Sells in Key Lento or on Silk Alley" } else { "Sells in Key Lento" },
+            sells: "Sells in Key Lento or on Silk Alley",
             fill: o.actions.first().and_then(|a| a.2).filter(|_| o.now.as_deref().is_none_or(|n| !n.starts_with("Shut"))).unwrap_or(0),
         }).collect(),
         // (Without "from <place>": it stands on that place's page.)

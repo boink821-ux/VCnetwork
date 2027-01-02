@@ -4,7 +4,8 @@ use super::super::{AppIcon, Bank, Canvas};
 use super::{Area, GOOD, GREY, INK, ORANGE, PALE, RULE, WHITE, sheet, toast};
 use larp_i18n::tr;
 
-const GREEN: u32 = 0x146b63;
+/// The bank's own navy, as on its logo (the owner's pick, 2026-12-31).
+const NAVY: u32 = 0x10263f;
 const HEAD: f32 = 84.0;
 const SIDE: f32 = 640.0;
 /// One payment's height.
@@ -14,7 +15,7 @@ pub(super) fn paint(c: &mut Canvas, b: &Bank, area: Area) {
     let [x, y, w, h] = area;
     sheet(c, area, WHITE);
     c.app_icon(AppIcon::Bank, x + 24.0, y + 15.0, 54.0);
-    c.line(x + 94.0, y + 30.0, w - 130.0, 32.0, 700, GREEN, &tr("Bank of Hialeah"), 0);
+    c.line(x + 94.0, y + 30.0, w - 130.0, 32.0, 700, NAVY, &tr("Bank of Hialeah"), 0);
     c.line(x + 94.0, y + 61.0, w - 130.0, 19.0, 600, GREY, &tr("Mattress not included"), 0);
     let top = y + HEAD;
     c.block(x, top, SIDE, h - HEAD, 9.0, PALE);
@@ -26,11 +27,11 @@ pub(super) fn paint(c: &mut Canvas, b: &Bank, area: Area) {
     // What he has: here, and in BuckMe.
     let (lx, lw) = (x + 28.0, SIDE - 56.0);
     let cy = top + 26.0;
-    c.block(lx, cy, lw, 226.0, 12.0, GREEN);
-    c.line(lx + 28.0, cy + 38.0, lw - 56.0, 21.0, 600, 0xd5ebe7, &tr("Your balance"), 0);
+    c.block(lx, cy, lw, 226.0, 12.0, NAVY);
+    c.line(lx + 28.0, cy + 38.0, lw - 56.0, 21.0, 600, 0xd3dcea, &tr("Your balance"), 0);
     c.line(lx + 28.0, cy + 94.0, lw - 56.0, 58.0, 700, WHITE, &b.balance, 0);
-    c.block(lx + 28.0, cy + 154.0, lw - 56.0, 1.5, 0.0, 0x4d918a);
-    c.line(lx + 28.0, cy + 190.0, 250.0, 21.0, 600, 0xd5ebe7, &tr("In BuckMe"), 0);
+    c.block(lx + 28.0, cy + 154.0, lw - 56.0, 1.5, 0.0, 0x47617f);
+    c.line(lx + 28.0, cy + 190.0, 250.0, 21.0, 600, 0xd3dcea, &tr("In BuckMe"), 0);
     c.line(lx + lw - 28.0, cy + 190.0, 270.0, 26.0, 700, WHITE, &b.cash, 2);
 
     for (i, (name, amount)) in b.acts.iter().enumerate() {
@@ -63,7 +64,7 @@ pub(super) fn paint(c: &mut Canvas, b: &Bank, area: Area) {
 /// One thing to do and its amount; grey while it can't be done.
 fn act(c: &mut Canvas, at: Area, name: &str, amount: &str, on: bool, off: bool) {
     if !off {
-        return c.push(at, name, Some(amount), on, GREEN);
+        return c.push(at, name, Some(amount), on, NAVY);
     }
     let [x, y, w, h] = at;
     if on {
@@ -99,8 +100,8 @@ mod tests {
         for (name, bank) in all {
             let desk = Desk { apps: vec![(AppIcon::Bank, "Bank".into())], open: Some(0), bank: bank.balance.clone(), time: "10:40 AM".into(), day: "Tuesday".into(), wall: std::env::var_os("DESK_WALL").map(Into::into), ..Desk::default() };
             let px = draw(&Page { desk: Some(desk), bank: Some(bank), ..Page::default() }, 1920, 1080);
-            // The balance's own green.
-            assert_eq!(px[190 * 1920 + 700], [0x14, 0x6b, 0x63, 255], "{name}");
+            // The balance's own navy.
+            assert_eq!(px[190 * 1920 + 700], [0x10, 0x26, 0x3f, 255], "{name}");
             if let Some(dir) = std::env::var_os("DESK_OUT") {
                 std::fs::write(std::path::PathBuf::from(dir).join(format!("{name}.png")), super::super::super::super::png::encode(1920, 1080, &px, true)).unwrap();
             }

@@ -51,11 +51,15 @@ pub(crate) enum Source {
     Desk = 16,
     /// The couch before the TV there (shopcouch.rs).
     Couch = 17,
-    /// The street pickups (shopstreet.rs).
-    Street = 18,
+    /// The IAA Agent's time (shopstranger.rs).
+    Stranger = 18,
+    /// The man who sells the meth (shopdealer.rs).
+    Dealer = 19,
+    /// What changed of his respect (shoprespect.rs).
+    Respect = 20,
 }
 
-const SOURCES: [Source; 19] = [Source::Door, Source::Business, Source::Empire, Source::Home, Source::Yacht, Source::Guards, Source::Bribes, Source::Lot, Source::IslandSafe, Source::Pete, Source::Alley, Source::Hits, Source::Casita, Source::Chair, Source::Flight, Source::Drunk, Source::Desk, Source::Couch, Source::Street];
+const SOURCES: [Source; 21] = [Source::Door, Source::Business, Source::Empire, Source::Home, Source::Yacht, Source::Guards, Source::Bribes, Source::Lot, Source::IslandSafe, Source::Pete, Source::Alley, Source::Hits, Source::Casita, Source::Chair, Source::Flight, Source::Drunk, Source::Desk, Source::Couch, Source::Stranger, Source::Dealer, Source::Respect];
 
 /// An offer older than this is no longer shown (each source offers every
 /// 100-150 ms while it runs).
@@ -63,7 +67,15 @@ const FRESH: Duration = Duration::from_millis(600);
 /// A press nobody claimed in this time is dropped.
 const PRESS_KEPT: Duration = Duration::from_millis(1500);
 
+/// Where a line's prompt hangs: at a spot, or on somebody so far over his middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Hang {
+    At([f32; 3]),
+    On([u64; 2]),
+}
+
 struct Offer {
+    hang: Option<Hang>,
     dist: f32,
     line: String,
     at: Instant,
@@ -151,10 +163,27 @@ fn resolve(s: &mut State) {
 /// What `src` offers where the player stands now: how far its spot is
 /// (flat metres) and its line, or none. Called on each of its ticks.
 pub(crate) fn offer(src: Source, what: Option<(f32, String)>) {
+    offer_at(src, what, None);
+}
+
+/// The same with the place its prompt hangs at. (The owner, 2027-01-01: "prompt
+/// flows all over the place": one without a place hangs before Jason and turns
+/// with him.)
+pub(crate) fn offer_at(src: Source, what: Option<(f32, String)>, hang: Option<Hang>) {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     take_press(&mut s);
-    s.offers[src as usize] = what.map(|(dist, line)| Offer { dist, line, at: Instant::now() });
+    s.offers[src as usize] = what.map(|(dist, line)| Offer { hang, dist, line, at: Instant::now() });
     resolve(&mut s);
+}
+
+/// Where the line `src` offers now hangs, if it told.
+pub(crate) fn hangs(src: Source) -> Option<Hang> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).offers[src as usize].as_ref().and_then(|o| o.hang)
+}
+
+/// Whether the line `src` offers is the one that shows.
+pub(crate) fn shows(src: Source) -> bool {
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).shown == Some(src)
 }
 
 /// Whether Y was held at `src`'s line since its last call.
@@ -172,7 +201,7 @@ fn opening_phone_drops_cached_ship_actions_without_hiding_the_exit_or_receipt() 
         presses: [Some(Instant::now()); SOURCES.len()],
         shown: Some(Source::IslandSafe),
     };
-    let line = |text: &str| Some(Offer { line: text.into(), dist: 0., at: Instant::now() });
+    let line = |text: &str| Some(Offer { hang: None, line: text.into(), dist: 0., at: Instant::now() });
     let (safe, deck, door) = (Source::IslandSafe as usize, Source::Yacht as usize, Source::Door as usize);
     s.offers[safe] = line("Hold Y   Stash $10,000");
     s.offers[deck] = line("Hold Y   Go below");

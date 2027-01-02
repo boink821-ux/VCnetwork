@@ -1,4 +1,4 @@
-//! The bank's page: the balance on a sunset card, what to do with it, and
+//! The bank's page: the balance on the bank's navy card, what to do with it, and
 //! the last payments. Logical phone units (320 wide), as network.rs.
 use super::network::{self, AppIcon, PINK};
 use super::Canvas;
@@ -24,12 +24,13 @@ const SOFT: u32 = 0xa7b1ba;
 const MINT: u32 = 0x6fe0a8;
 pub const LINES: usize = 4;
 
-fn sunset(k: f32) -> u32 {
+/// The card's own colours, as on the bank's debit card (notes/bank-logo).
+fn navy(k: f32) -> u32 {
     let mix = |a: u32, b: u32, k: f32| (0..3).fold(0, |all, i| {
         let c = |v: u32| (v >> (16 - 8 * i) & 0xff) as f32;
         all << 8 | (c(a) + (c(b) - c(a)) * k).round() as u32
     });
-    if k < 0.55 { mix(0x0b6f78, 0xd1387f, k / 0.55) } else { mix(0xd1387f, 0xf08a4a, (k - 0.55) / 0.45) }
+    mix(0x1a3a5e, 0x2c5f94, k)
 }
 
 pub(super) fn paint(c: &mut Canvas, b: &Bank) {
@@ -39,7 +40,7 @@ pub(super) fn paint(c: &mut Canvas, b: &Bank) {
     }
     c.print(62., 27., 180., 20., 700, WHITE, "Bank of Hialeah", 0);
     c.print(62., 50., 200., 12., 600, SOFT, "Mattress not included", 0);
-    // The card: across the sunset, its corners round.
+    // The card: navy, its corners round.
     let (x0, y0, x1, y1) = (c.px(16.), c.px(80.), c.px(304.), c.px(190.));
     let r = 15. * c.u;
     for y in y0..y1 {
@@ -48,7 +49,7 @@ pub(super) fn paint(c: &mut Canvas, b: &Bank) {
             let dx = (x0 as f32 + r - fx).max(fx - (x1 as f32 - r)).max(0.);
             let dy = (y0 as f32 + r - fy).max(fy - (y1 as f32 - r)).max(0.);
             let k = ((fx - x0 as f32) / (x1 - x0) as f32 * 0.72 + (fy - y0 as f32) / (y1 - y0) as f32 * 0.28).clamp(0., 1.);
-            c.blend(x, y, sunset(k), (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0., 1.));
+            c.blend(x, y, navy(k), (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0., 1.));
         }
     }
     c.print(32., 94., 200., 13., 600, WHITE, "Your balance", 0);

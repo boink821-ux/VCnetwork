@@ -1,18 +1,21 @@
-//! Wholesale (the owner, 2026-12-29: "work out how the other labs can sell at
-//! key lento maybe under empire tab, you pick sell whole sale and a bag spawns
-//! in la casita or meth or acid lab, you go pick it up then sell it"): a button
-//! on the page of each place where he makes something puts its stock in a bag
-//! there. He picks that up with a held Y, into his own Stash Bag, and the buyer
-//! in Key Lento takes it like anything else in it. For crack and meth the button
-//! is Silk Alley's (the owner, the same day: "add option to sell wholesale here",
-//! "remove from empire"); the acid isn't sold there, so its lab keeps its own.
+//! The three labs' stock on its way out (the owner, 2027-01-01: "hold lt and y
+//! on tyrone to collect backpack when picking distribute remove whole sale since
+//! this will replace that"): what he packs in Silk Alley lies in a backpack at
+//! the meth lab and at the acid lab, where he picks it up with a held Y; at La
+//! Casita Tyrone hands it to him, and it lies on the floor only while he is in
+//! the hospital. And by plane to the north (shopflight.rs). The stock of crack
+//! and meth and everything packed is Silk Alley's (shopalley.rs); the acid's is
+//! the lab's own here.
 
 use super::*;
-use crate::shoprooms::{alley, casita, flight, trap};
+use crate::shoprooms::alley::Heap as Share;
+use crate::shoprooms::{alley, casita, cooks, dealer, flight, trap};
 use std::sync::atomic::AtomicU32;
 
-/// The action's number among an operation's (`key`).
-pub(super) const ACTION: usize = 8;
+/// The actions' numbers among an operation's (`key`).
+pub(super) const HIRE: usize = 11;
+pub(super) const PACK: usize = 12;
+pub(super) const UNPACK: usize = 13;
 /// The skimmed brick of cocaine: the game has no crack, so this stands for 5 g
 /// of it (an operation made it once: the item and its price, $900, are known).
 pub(super) const BRICK: usize = 6;
@@ -21,7 +24,7 @@ pub(super) const BRICK: usize = 6;
 const METH_SHARE: i64 = 50;
 const ACID_SHARE: i64 = 70;
 pub(crate) const PLACES: usize = 3;
-const BAG: &str = "prop_am_con_bag_player_duffle_01a";
+const BAG: &str = "prop_am_con_bag_player_rucksack_01a";
 const SITE: u32 = 0x5748_4f00;
 const SHOWN: f32 = 40.0;
 const REACH: f32 = 1.3;
@@ -64,6 +67,12 @@ pub(super) fn share(op: usize, price: i64) -> i64 {
     price * match op { LAB => METH_SHARE, ACID => ACID_SHARE, _ => 100 } / 100
 }
 
+/// A bag (10 g) of meth or a sheet of acid out of the backpack in Key Lento,
+/// wherever it was made and whoever has the lab now.
+pub(crate) fn plain(w: usize) -> i64 {
+    share(ALL[w].op, crate::business::upgrades::unit(&OPS[ALL[w].op]))
+}
+
 pub(crate) fn worth(w: usize, n: u32) -> i64 {
     i64::from(n) * crate::shopfence::pays(crate::shopbag::PRODUCT_ITEMS[ALL[w].op])
 }
@@ -79,39 +88,38 @@ fn ready(w: usize, acid: u32) -> u32 {
     .min(crate::shopbag::CARRY_MOST)
 }
 
-/// For Silk Alley, whose state can't wait for this one: the units in the bags
-/// at La Casita and at the meth lab, whether the lab is his, and the grams of
-/// meth on its floor and on him.
-static TOLD: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
-
-pub(crate) fn meth_lab() -> bool {
-    TOLD[2].load(Ordering::Relaxed) != 0
+/// For Silk Alley, whose state can't wait for this one: each lab as it stands.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Told {
+    pub(crate) owned: bool,
+    pub(crate) supplies: u32,
+    pub(crate) cap: u32,
+    /// The acid lab's alone.
+    pub(crate) stock: Share,
+    /// What filling its supplies costs; 0: nothing to buy.
+    pub(crate) fill: u32,
+    pub(crate) hired: bool,
+    pub(crate) doing: cooks::Doing,
+    /// By the police.
+    pub(crate) shut: bool,
 }
 
-/// Crack (0) or meth (1) sold wholesale, as Silk Alley shows it: what is on
-/// its button, whether it can be pressed, about what a gram brings. `free` and
-/// `all`, the grams in the stock no buyer waits for, and with those.
-pub(crate) fn way(w: usize, free: u32, all: u32) -> (String, bool, u32) {
-    let lies = if w == 0 { casita::tray() } else { 0 };
-    let (tag, can) = word(w, TOLD[w].load(Ordering::Relaxed), free + lies, all + lies);
-    (tag, can, (worth(w, 1) / i64::from(ALL[w].grams)).clamp(0, 100_000) as u32)
+static TOLD: Mutex<[Told; PLACES]> = Mutex::new([Told { owned: false, supplies: 0, cap: 0, stock: Share { n: 0, cook: 0 }, fill: 0, hired: false, doing: cooks::Doing::Nobody, shut: false }; PLACES]);
+/// The grams of meth on the lab's floor and on him.
+static LOOSE: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn told() -> [Told; PLACES] {
+    *TOLD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The same for a flight north (shopflight.rs).
+/// By plane to the north (shopflight.rs), of `free` grams (or sheets): what is on
+/// the button, whether it can be pressed, about what one brings.
 pub(crate) fn way_north(w: usize, free: u32) -> (String, bool, u32) {
     let lies = if w == 0 { casita::tray() } else { 0 };
-    let n = ((free + lies) / ALL[w].grams).min(crate::shopbag::CARRY_MOST);
-    let (tag, can) = flight::word(w, (n > 0).then(|| format!("{}g", n * ALL[w].grams)));
-    (tag, can, (flight::pays(worth(w, 1)) / i64::from(ALL[w].grams)).clamp(0, 100_000) as u32)
-}
-
-fn word(w: usize, waits: u32, free: u32, all: u32) -> (String, bool) {
-    let g = ALL[w].grams;
-    match (waits, (free / g).min(crate::shopbag::CARRY_MOST)) {
-        (1.., _) => ("Put it back".into(), true),
-        (0, 0) => (if all >= g { "Held" } else { "No stock" }.into(), false),
-        (0, n) => (format!("Sell {}g", n * g), true),
-    }
+    let each = ALL[w].grams.max(1);
+    let n = ((free + lies) / each).min(crate::shopbag::CARRY_MOST);
+    let (tag, can) = flight::word(w, (n > 0).then(|| if ALL[w].grams == 0 { format!("{n} sheets") } else { format!("{}g", n * each) }));
+    (tag, can, (flight::pays(worth(w, 1)) / i64::from(each)).clamp(0, 100_000) as u32)
 }
 
 /// The action's number for `lists`.
@@ -120,7 +128,7 @@ pub(super) const LISTS: usize = 9;
 /// The button that puts his meth in Silk Alley's stock ("okay now how we sell
 /// that in silk alley", the owner, 2026-12-29: it was in his Stash Bag).
 pub(crate) fn adds() -> (String, bool) {
-    match TOLD[3].load(Ordering::Relaxed) {
+    match LOOSE.load(Ordering::Relaxed) {
         0 => ("No meth".into(), false),
         n => (format!("Add {n}g"), true),
     }
@@ -135,7 +143,7 @@ pub(crate) fn add() {
 /// # Safety
 /// As `call`.
 pub(super) unsafe fn lists(image: usize, inventory: u32, e: &mut Empire) -> String {
-    if e.bag.is_some() || e.job.is_some() || e.drop.is_some() || e.wears.is_some() {
+    if e.bag.is_some() || e.job.is_some() || e.drop.is_some() {
         return "Try again in a moment.".to_owned();
     }
     let Some((floor, _)) = alley::takes_meth(e.ops[LAB].stock, METH_BAG, true) else { return "Try again in a moment.".to_owned() };
@@ -167,9 +175,25 @@ fn listed(n: u32) -> String {
     if n == 0 { "Your meth stock is full. Sell some first.".to_owned() } else { format!("{} added to Silk Alley. Buyers will text you.", amount(1, n)) }
 }
 
-/// Pressed there.
-pub(crate) fn asked(w: usize) {
-    ask(key(ALL[w].op, ACTION));
+/// Pressed there: the supplies filled, a cook hired or let go, acid packed or
+/// put back. (Done on the empire's own tick.)
+pub(crate) fn buys(w: usize) {
+    ask(key(ALL[w].op, 1));
+}
+
+pub(crate) fn hires(w: usize) {
+    ask(key(ALL[w].op, HIRE));
+}
+
+static SHEETS: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn packs(n: u32) {
+    SHEETS.store(n, Ordering::Relaxed);
+    ask(key(ACID, PACK));
+}
+
+pub(crate) fn unpacks() {
+    ask(key(ACID, UNPACK));
 }
 
 /// The action's number for a flight north.
@@ -179,61 +203,149 @@ pub(crate) fn asked_north(w: usize) {
     ask(key(ALL[w].op, NORTH));
 }
 
-/// The acid lab's.
-fn button_north(ready: u32) -> menu::Live {
-    let (tag, can) = flight::word(2, (ready > 0).then(|| format!("{ready} sheets")));
-    let price = if can && ready > 0 { money(flight::pays(worth(2, ready))) } else { tag.clone() };
-    menu::Live { button: Some(if can { tag } else { "Fly it north".to_owned() }), tag: (!can).then(|| price.clone()), price: Some(price), disabled: !can, ..Default::default() }
-}
-
-/// The acid lab's.
-fn button(waits: u32, ready: u32) -> menu::Live {
-    let (button, price, disabled) = match (waits, ready) {
-        (1.., _) => ("Put the bag back".to_owned(), format!("{waits} sheets"), false),
-        (0, 0) => ("Sell wholesale".to_owned(), "No stock".to_owned(), true),
-        _ => (format!("Sell {ready} wholesale"), money(worth(2, ready)), false),
-    };
-    menu::Live { button: Some(button), tag: disabled.then(|| price.clone()), price: Some(price), disabled, ..Default::default() }
-}
-
-/// The buttons as they stand, and those not shown; None while the state is busy.
-pub(crate) fn live() -> Option<(Vec<(u32, menu::Live)>, Vec<u32>)> {
-    let guard = STATE.try_lock().ok()?;
-    let e = guard.as_ref()?;
-    let (k, north, stock) = (key(ACID, ACTION), key(ACID, NORTH), e.ops[ACID].stock);
-    Some(if e.ops[ACID].owned { (vec![(k, button(e.waits[2], ready(2, stock))), (north, button_north(ready(2, stock)))], vec![]) } else { (vec![], vec![k, north]) })
-}
-
-/// `n` units back in the stock of `op`: how many went; None while it is busy.
-fn put_back(e: &mut Empire, op: usize, n: u32) -> Option<u32> {
-    match op {
-        BRICK => alley::takes_crack(n, ALL[0].grams),
-        LAB => alley::takes_meth(n, ALL[1].grams, true).map(|t| t.0),
-        _ => {
-            e.ops[ACID].stock += n;
-            Some(n)
+impl Empire {
+    /// The acid lab's stock, and how much of it the cook made: whatever became
+    /// less of it since (picked up, robbed) took his part along.
+    pub(super) fn acid(&mut self) -> Share {
+        let now = self.ops[ACID].stock;
+        if now < self.acid.n {
+            self.acid.take(self.acid.n - now);
         }
+        self.acid.n = now;
+        self.acid
+    }
+
+    pub(super) fn set_acid(&mut self, h: Share) {
+        (self.acid, self.ops[ACID].stock, self.ops[ACID].full_since) = (h, h.n, 0);
     }
 }
 
-/// All that can go out of the stock of place `w`: how many units, or why not.
-fn take_out(e: &mut Empire, w: usize) -> Result<u32, String> {
+/// Sheets of the acid lab in the backpack, or back: the words.
+pub(super) fn sheets(e: &mut Empire, pack: bool) -> String {
+    let mut h = e.acid();
+    let text = if pack {
+        alley::packs_sheets(&mut h, SHEETS.load(Ordering::Relaxed))
+    } else {
+        let Some(back) = alley::unpacks_sheets() else { return "Try again in a moment.".to_owned() };
+        h.add(back);
+        format!("{} back in your stock.", units(ACID, back.n))
+    };
+    e.set_acid(h);
+    text
+}
+
+/// A cook for place `op`, or no more.
+pub(super) fn hire(e: &mut Empire, op: usize) -> String {
+    let Some(w) = place_of(op) else { return "Nobody cooks here.".to_owned() };
+    if !owned(e, w) {
+        return "Buy it first.".to_owned();
+    }
+    let c = &mut e.cooks[w];
+    *c = cooks::Cook { hired: !c.hired, ..Default::default() };
+    let hired = c.hired;
+    tracing::info!("cooks: {} at {}", if hired { "hired" } else { "let go" }, ALL[w].name);
+    e.next_waits_ms = 0;
+    match (hired, w) {
+        (true, _) => format!("You hired a cook for {}. They use the supplies there and take {}% of every sale of what they make.", ALL[w].name, cooks::cut()),
+        (false, 2) => "You let the cook go. The Acid Lab only makes acid while you're there.".to_owned(),
+        (false, _) => format!("You let the cook go. You cook at {} yourself.", ALL[w].name),
+    }
+}
+
+fn owned(e: &Empire, w: usize) -> bool {
+    if w == 0 { trap::owned() } else { e.ops[ALL[w].op].owned }
+}
+
+/// The cooks' work in `ms` of the real time (as much as the game's clock went
+/// on, also in a sleep).
+pub(super) fn cook(e: &mut Empire, ms: u64) {
+    for w in 0..PLACES {
+        if !owned(e, w) {
+            e.cooks[w] = cooks::Cook::default();
+            continue;
+        }
+        if !e.cooks[w].hired {
+            e.cooks[w] = cooks::Cook::default();
+            continue;
+        }
+        let op = ALL[w].op;
+        let s = e.ops[op];
+        let (supplies, room, shut, speed) = match w {
+            0 => (trap::supplies(), alley::batch_room(0), false, 100),
+            1 => (s.supplies, alley::batch_room(1), s.shut > 0 || e.blast.is_some(), speed(&s, op)),
+            _ => (s.supplies, s.cap(&OPS[op]).saturating_sub(s.stock) / cooks::MAKES[2], s.shut > 0 || e.trouble.is_some(), speed(&s, op)),
+        };
+        let n = e.cooks[w].works(ms, supplies / cooks::USES[w], room, shut, speed);
+        for _ in 0..if w == 0 { n } else { 0 } {
+            trap::uses_one();
+        }
+        if n > 0 {
+            let made = n * cooks::MAKES[w];
+            match w {
+                2 => {
+                    let mut h = e.acid();
+                    h.add(Share { n: made, cook: made });
+                    e.set_acid(h);
+                }
+                _ => alley::cooked(w, made),
+            }
+            if w > 0 {
+                e.ops[op].supplies -= n * cooks::USES[w];
+            }
+            tracing::info!("cooks: {n} batches at {}, {:?}", ALL[w].name, e.cooks[w].doing);
+        }
+        if let Some(text) = e.cooks[w].news(w) {
+            crate::shoppopup::text("Your cook", crate::shopcontacts::portrait("buyer"), text);
+        }
+    }
+    cooks::known(&e.cooks, std::array::from_fn(|w| owned(e, w)));
+}
+
+/// By its equipment.
+fn speed(s: &OpState, op: usize) -> u32 {
+    (s.rate(&OPS[op]) / OPS[op].rate().max(0.001) * 100.0).clamp(10.0, 1_000.0) as u32
+}
+
+/// `n` units back in the stock of place `w`, of which the cook made so many in a
+/// thousand: how many went; None while it is busy.
+fn put_back(e: &mut Empire, w: usize, n: u32, by_cook: u32) -> Option<u32> {
+    // (Silk Alley counts crack in tenths of a gram.)
+    let each = [ALL[0].grams * 10, ALL[1].grams, 1][w];
+    let all = Share { n: n * each, cook: n * each * by_cook.min(1_000) / 1_000 };
+    if w < 2 {
+        return alley::given_back(w, all, each).map(|h| h.n / each);
+    }
+    let mut h = e.acid();
+    h.add(all);
+    e.set_acid(h);
+    Some(n)
+}
+
+/// All that can go out of the stock of place `w`: how many units and how much of
+/// it, in a thousand, the cook made, or why not.
+fn take_out(e: &mut Empire, w: usize) -> Result<(u32, u32), String> {
     let p = &ALL[w];
     // What he cooked and left lying is his to sell too.
     if p.op == BRICK && !casita::clears_tray() {
         return Err("Try again in a moment.".to_owned());
     }
     let n = ready(w, e.ops[ACID].stock);
-    let took = n > 0 && match p.op {
-        BRICK => alley::sells_crack(n * p.grams),
-        LAB => alley::sells_meth(n * p.grams),
-        _ => {
-            e.ops[ACID].stock -= n;
-            e.ops[ACID].full_since = 0;
-            true
+    let took = if n == 0 { None } else {
+        match w {
+            0 => alley::sells_crack(n * p.grams),
+            1 => alley::sells_meth(n * p.grams),
+            _ => {
+                let mut h = e.acid();
+                let got = h.take(n);
+                e.set_acid(h);
+                Some(got)
+            }
         }
     };
-    if took { Ok(n) } else { Err(format!("No stock to sell at {}.", p.name)) }
+    match took {
+        Some(h) => Ok((n, (u64::from(h.cook) * 1_000 / u64::from(h.n.max(1))) as u32)),
+        None => Err(format!("No stock at {}.", p.name)),
+    }
 }
 
 /// "Fly it north": the stock to Southpoint (shopflight.rs), or back from there.
@@ -241,7 +353,7 @@ pub(super) fn north(e: &mut Empire, op: usize) -> String {
     let Some(w) = place_of(op) else { return "Nothing to fly here.".to_owned() };
     let n = flight::waits(w);
     if n > 0 {
-        let Some(back) = put_back(e, op, n) else { return "Try again in a moment.".to_owned() };
+        let Some(back) = put_back(e, w, n, flight::by_cook()) else { return "Try again in a moment.".to_owned() };
         flight::takes_back(back);
         return if back == 0 { "Your stock is full. Fly it instead.".to_owned() } else { format!("{} back in your stock.", amount(w, back)) };
     }
@@ -249,53 +361,65 @@ pub(super) fn north(e: &mut Empire, op: usize) -> String {
         return why.to_owned();
     }
     match take_out(e, w) {
-        Ok(n) => {
-            flight::puts(w, n);
+        Ok((n, by_cook)) => {
+            flight::puts(w, n, by_cook);
             format!("{} is at Southpoint Airfield. Put your plane on the runway and load it.", amount(w, n))
         }
         Err(why) => why,
     }
 }
 
-/// The button of operation `op`'s place: its text.
-pub(super) fn press(e: &mut Empire, op: usize) -> String {
-    let Some(w) = place_of(op) else { return "Nothing to sell here.".to_owned() };
-    let p = &ALL[w];
-    if e.bag.is_some() {
-        return "Try again in a moment.".to_owned();
-    }
-    let n = e.waits[w];
-    if n > 0 {
-        let Some(back) = put_back(e, op, n) else { return "Try again in a moment.".to_owned() };
-        e.waits[w] -= back;
-        return match (back, e.waits[w]) {
-            (0, _) => format!("Your stock is full. Pick it up at {} instead.", p.name),
-            (_, 0) => format!("{} back in your stock.", amount(w, back)),
-            (_, left) => format!("{} back in your stock, which is full now. {} is still there.", amount(w, back), amount(w, left)),
-        };
-    }
-    let n = match take_out(e, w) {
-        Ok(n) => n,
-        Err(why) => return why,
-    };
-    e.waits[w] = n;
-    format!("Your bag is at {}: {}. Pick it up and take it to Key Lento.", p.name, amount(w, n))
+/// The backpack lies at `w` for him.
+fn lies(w: usize) -> Option<String> {
+    alley::waits_at(w).filter(|_| match w {
+        0 => trap::in_hospital(),
+        1 => !dealer::here(dealer::METH),
+        _ => !dealer::here(dealer::ACID),
+    })
 }
 
-/// The bags in the world.
+/// The bags in the world, and what Silk Alley shows.
 ///
 /// # Safety
 /// As `call`.
-pub(super) unsafe fn show(image: usize, e: &Empire) {
-    let lab = &e.ops[LAB];
-    for (to, n) in TOLD.iter().zip([e.waits[0], e.waits[1], u32::from(lab.owned), (lab.stock + e.goods[LAB]) * METH_BAG]) {
-        to.store(n, Ordering::Relaxed);
+pub(super) unsafe fn show(image: usize, e: &mut Empire) {
+    // (Bags of a save from before, for the wholesale there was: in the stock.)
+    for w in 0..PLACES {
+        if e.waits[w] > 0 {
+            e.waits[w] -= put_back(e, w, e.waits[w], 0).unwrap_or(0);
+        }
     }
+    // The man at the meth lab is out: a bag of what was cooked by hand.
+    if e.ops[LAB].stock > 0 && dealer::wants() && let Some((1, _)) = alley::takes_meth(1, METH_BAG, false) {
+        e.ops[LAB].stock -= 1;
+    }
+    let mut acid = e.acid();
+    let was = acid.n;
+    dealer::takes_sheets(&mut acid);
+    if acid.n != was {
+        e.set_acid(acid);
+    }
+    let told = std::array::from_fn(|w| {
+        let (i, s) = (ALL[w].op, e.ops[ALL[w].op]);
+        let mut t = Told { owned: owned(e, w), hired: e.cooks[w].hired, doing: e.cooks[w].doing, shut: w > 0 && s.shut > 0, ..Told::default() };
+        if w > 0 {
+            (t.supplies, t.cap) = (s.supplies, s.supply_cap(&OPS[i]));
+            if s.shut == 0 {
+                t.fill = (i64::from(t.cap.saturating_sub(t.supplies)) * crate::business::upgrades::supply_cost(&OPS[i])).clamp(0, 1_000_000_000) as u32;
+            }
+        }
+        if w == 2 {
+            t.stock = acid;
+        }
+        t
+    });
+    *TOLD.lock().unwrap_or_else(|e| e.into_inner()) = told;
+    LOOSE.store((e.ops[LAB].stock + e.goods[LAB]) * METH_BAG, Ordering::Relaxed);
     for (w, p) in ALL.iter().enumerate() {
-        let k = SITE | w as u32;
-        crate::shoprooms::set_site(k, p.at, if e.waits[w] > 0 { SHOWN } else { 0.0 });
+        let (k, there) = (SITE | w as u32, lies(w).is_some());
+        crate::shoprooms::set_site(k, p.at, if there { SHOWN } else { 0.0 });
         // SAFETY: by contract.
-        let prop = if e.waits[w] > 0 { unsafe { casita::true_size(image, BAG) }.ok().flatten().map(|s| casita::put(BAG, s, p.at, p.heading)) } else { None };
+        let prop = if there { unsafe { casita::true_size(image, BAG) }.ok().flatten().map(|s| casita::put(BAG, s, p.at, p.heading)) } else { None };
         crate::shoprooms::set_site_extras(k, prop.into_iter().collect());
     }
 }
@@ -310,90 +434,38 @@ fn at_work(p: &Place, pos: [f32; 3], looks: f32) -> bool {
 }
 
 /// The bag he stands at.
-pub(super) fn at(e: &Empire, pos: [f32; 3], looks: f32) -> Option<(usize, f32)> {
-    (0..PLACES).filter(|&w| e.waits[w] > 0).map(|w| (w, (pos[0] - ALL[w].at[0]).hypot(pos[1] - ALL[w].at[1]))).find(|&(w, d)| d < REACH && !at_work(&ALL[w], pos, looks) && (-0.5..2.2).contains(&(pos[2] - ALL[w].at[2])))
+pub(super) fn at(pos: [f32; 3], looks: f32) -> Option<(usize, f32)> {
+    (0..PLACES).filter(|&w| lies(w).is_some()).map(|w| (w, (pos[0] - ALL[w].at[0]).hypot(pos[1] - ALL[w].at[1]))).find(|&(w, d)| d < REACH && !at_work(&ALL[w], pos, looks) && (-0.5..2.2).contains(&(pos[2] - ALL[w].at[2])))
 }
 
 pub(super) fn lies_at(w: usize) -> [f32; 3] {
     ALL[w].at
 }
 
-pub(super) fn line(e: &Empire, w: usize) -> String {
-    if e.wears.is_some() || matches!(e.bag, Some((_, BagJob::Whole { .. }))) { "Picking up the bag.".to_owned() } else { format!("Hold Y   Pick up the bag ({})", amount(w, e.waits[w])) }
+pub(super) fn line(w: usize) -> String {
+    format!("Hold Y   Take the backpack ({})", lies(w).unwrap_or_default())
 }
 
-/// He picks it up. With no bag on him the game's duffle goes on his back
-/// first (shopworn.rs), then the goods in it.
-///
-/// # Safety
-/// As `call`.
-pub(super) unsafe fn takes(image: usize, me: [u64; 2], inventory: u32, e: &mut Empire, w: usize, now: u64) {
-    use crate::shoprooms::worn;
-    // SAFETY: by contract.
-    let bare = unsafe { crate::shopfence::worn(image, inventory).is_empty() && crate::shopfence::on_back(image, me).is_empty() };
-    if bare && !worn::refused() && e.goods[ALL[w].op] < crate::shopbag::CARRY_MOST {
-        worn::ask();
-        e.wears = Some((w, now));
-        return;
-    }
-    // SAFETY: by contract.
-    unsafe { loads(image, inventory, e, w, now) }
-}
-
-/// The duffle is on his back, or won't come: the goods.
-///
-/// # Safety
-/// As `call`.
-pub(super) unsafe fn wears(image: usize, inventory: u32, e: &mut Empire, now: u64) {
-    use crate::shoprooms::worn;
-    let Some((w, since)) = e.wears else { return };
-    if e.bag.is_some() || worn::works() && now < since + 12_000 {
-        return;
-    }
-    if worn::works() {
-        worn::refuse("it took too long");
-    }
-    e.wears = None;
-    e.wore = now + 10_000;
-    // SAFETY: by contract.
-    unsafe { loads(image, inventory, e, w, now) }
-}
-
-/// Into the bag he has, a new one if he has none.
-///
-/// # Safety
-/// As `call`.
-pub(super) unsafe fn loads(image: usize, inventory: u32, e: &mut Empire, w: usize, now: u64) {
-    // (No more than he has room for beside what he carries of it already.)
-    let asked = e.waits[w].min(crate::shopbag::CARRY_MOST.saturating_sub(e.goods[ALL[w].op]));
-    if asked == 0 {
-        e.tell(now, "You carry as much of it as fits. Take that to Key Lento first.");
-        return;
-    }
-    // SAFETY: by contract.
-    match unsafe { crate::shopbag::load(image, inventory, crate::shopbag::PRODUCT_ITEMS[ALL[w].op], asked) } {
-        Ok(t) => {
-            tracing::info!("wholesale: he picks up {} at {}", amount(w, asked), ALL[w].name);
-            e.bag = Some((t, BagJob::Whole { w }));
-        }
-        Err(why) => e.tell(now, &format!("Not picked up: {why}")),
-    }
-}
-
-/// `moved` units of it are in his bag now: what did not fit waits on.
-pub(super) fn taken(e: &mut Empire, w: usize, moved: u32) -> String {
-    let got = moved.min(e.waits[w]);
-    e.waits[w] -= got;
-    match (got, e.waits[w]) {
-        (0, _) => "Your Stash Bag is full or away from you. The bag stays here.".to_owned(),
-        (_, 0) => format!("You have {}. Take it to the garage in Key Lento for {}.", amount(w, got), money(worth(w, got))),
-        (_, left) => format!("Your Stash Bag is full. You have {}, {} stays here.", amount(w, got), amount(w, left)),
-    }
-}
-
-pub(super) fn save_line(e: &Empire) -> Option<String> {
+/// (`wholesale`: until its stock has room for it.)
+pub(super) fn save_lines(e: &Empire) -> Vec<String> {
     let [a, b, c] = e.waits;
-    (a + b + c > 0).then(|| format!("e wholesale casita {a} meth {b} acid {c}"))
+    let mut v = Vec::new();
+    if a + b + c > 0 {
+        v.push(format!("e wholesale casita {a} meth {b} acid {c}"));
+    }
+    if e.cooks.iter().any(|c| c.hired) || e.acid.cook > 0 {
+        let [a, b, c] = e.cooks.map(|c| if c.hired { c.at as i64 } else { -1 });
+        v.push(format!("e cooks casita {a} meth {b} acid {c} made {}", e.acid.cook));
+    }
+    v
+}
+
+pub(super) fn restore_cooks(e: &mut Empire, w: &[&str]) {
+    let n = |name: &str| crate::modsave::field::<i64>(w, name).unwrap_or(-1);
+    // (`told`: what he wrote before he does not write at every load.)
+    e.cooks = ["casita", "meth", "acid"].map(|p| if n(p) < 0 { cooks::Cook::default() } else { cooks::Cook { hired: true, at: n(p).min(100_000_000) as u64, told: true, ..Default::default() } });
+    let stock = e.ops[ACID].stock;
+    e.acid = Share { n: stock, cook: n("made").clamp(0, i64::from(stock)) as u32 };
 }
 
 pub(super) fn restore(w: &[&str]) -> [u32; PLACES] {
@@ -405,58 +477,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn acid_goes_in_a_bag_and_back_and_with_him() {
+    fn the_cooks_acid_goes_out_with_his_share() {
         let mut e = Empire::new();
-        e.ops[ACID] = OpState { owned: true, stock: 12, ..OpState::default() };
-        assert!(press(&mut e, ACID).contains("12 sheets of acid"));
-        assert_eq!((e.ops[ACID].stock, e.waits), (0, [0, 0, 12]));
-        assert_eq!(save_line(&e).unwrap(), "e wholesale casita 0 meth 0 acid 12");
-        assert_eq!(restore(&["wholesale", "casita", "3", "meth", "4", "acid", "500"]), [3, 4, 99]);
-        // Pressed again: back in the stock.
-        press(&mut e, ACID);
-        assert_eq!((e.ops[ACID].stock, e.waits), (12, [0; 3]));
-        press(&mut e, ACID);
-        // What did not fit waits on.
-        assert!(taken(&mut e, 2, 5).contains("7 sheets of acid stays"));
-        assert!(taken(&mut e, 2, 7).contains("Key Lento") && e.waits == [0; 3]);
-        assert!(press(&mut e, ACID).starts_with("No stock"));
+        e.ops[ACID] = OpState { owned: true, stock: 10, supplies: 12, ..OpState::default() };
+        assert!(hire(&mut e, ACID).contains("hired") && hire(&mut e, LAB).starts_with("Buy"));
+        cook(&mut e, 10 * 60_000);
+        assert_eq!((e.ops[ACID].stock, e.ops[ACID].supplies, e.acid()), (15, 7, Share { n: 15, cook: 5 }));
+        assert_eq!(save_lines(&e), ["e cooks casita -1 meth -1 acid 0 made 5"]);
+        let mut f = Empire::new();
+        f.ops = e.ops;
+        restore_cooks(&mut f, &["cooks", "casita", "-1", "meth", "-1", "acid", "0", "made", "5"]);
+        assert!(f.cooks[2].hired && !f.cooks[0].hired && f.acid() == e.acid());
+        // Three picked up off the floor: one of them the cook's.
+        e.ops[ACID].stock = 12;
+        assert_eq!(e.acid(), Share { n: 12, cook: 4 });
+        // North, and back.
+        assert_eq!(take_out(&mut e, 2), Ok((12, 333)));
+        assert_eq!((e.ops[ACID].stock, put_back(&mut e, 2, 12, 333), e.acid()), (0, Some(12), Share { n: 12, cook: 3 }));
+        assert!(hire(&mut e, ACID).contains("let the cook go") && !e.cooks[2].hired);
     }
 
     #[test]
     fn the_words_and_the_prices() {
         assert_eq!((amount(0, 50), amount(1, 4), amount(2, 1)), ("250g of crack".into(), "40g of meth".into(), "1 sheet of acid".into()));
-        // (The least of all ways, for all of it at once: the owner, 2026-12-29,
-        // "wholesale should sell cheaper", "adjust for all labs".) Crack: $100 a
-        // gram, under Tyrone's 120.
+        // (The least of all ways, for all of it at once. Crack: $100 a gram,
+        // under Tyrone's 120.)
         assert_eq!(worth(0, 1), 500);
         assert_eq!((share(LAB, 1_500), share(ACID, 1_100)), (750, 770));
-        assert!(button(0, 0).disabled && !button(3, 0).disabled);
-        assert_eq!(button(0, 10).button.as_deref(), Some("Sell 10 wholesale"));
-        // Silk Alley's: three bags on the tray and 3.6 g in the stock.
-        assert_eq!(word(0, 0, 3 + 84, 3 + 84), ("Sell 85g".into(), true));
-        assert_eq!([word(0, 0, 3, 3), word(0, 0, 2, 40), word(1, 4, 0, 0)], [("No stock".into(), false), ("Held".into(), false), ("Put it back".into(), true)]);
-        assert_eq!(word(1, 0, 5_000, 5_000).0, "Sell 990g");
+        assert_eq!(restore(&["wholesale", "casita", "3", "meth", "4", "acid", "500"]), [3, 4, 99]);
     }
 
     #[test]
-    fn the_bag_is_picked_up_where_it_lies() {
-        let mut e = Empire::new();
-        assert!(at(&e, [-3839.3, -4955.0, 3.4], 0.0).is_none());
-        e.waits = [1, 1, 1];
-        for (w, p) in ALL.iter().enumerate() {
-            assert_eq!(at(&e, [p.at[0] + 0.5, p.at[1], p.at[2] + 1.0], p.works[2] + 3.0).map(|x| x.0), Some(w));
+    fn he_looks_at_the_bag_or_at_his_work() {
+        for p in &ALL {
+            assert!(!at_work(p, [p.at[0] + 0.5, p.at[1], p.at[2] + 1.0], p.works[2] + 3.0));
         }
-        // The meth on the lab's floor is the game's to pick up: no bag of ours.
-        let mut e2 = Empire::new();
-        e2.ops[LAB] = OpState { owned: true, stock: 4, ..OpState::default() };
-        assert!(at(&e2, ALL[1].at, 0.0).is_none());
-        // Between the two in the camper: the one he looks at.
         let between = [-3839.4, -4955.0, 3.4];
-        assert!(at(&e, between, 1.66).is_none() && at(&e, between, 1.66 + 3.0).is_some());
-        // At the stove and the flask their own lines stay.
-        for i in [LAB, ACID] {
+        assert!(at_work(&ALL[1], between, 1.66) && !at_work(&ALL[1], between, 1.66 + 3.0));
+        for (w, i) in [(1, LAB), (2, ACID)] {
             let s = OPS[i].spot;
-            assert!(at(&e, [s[0], s[1], s[2]], s[3]).is_none());
+            assert!(at_work(&ALL[w], [s[0], s[1], s[2]], s[3]));
         }
     }
 }

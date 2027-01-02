@@ -280,7 +280,7 @@ fn panel(pool: &Pool, handle: u32) -> Option<(u64, [f32; 3])> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Door {
+pub(crate) struct Door {
     id: u64,
     record: usize,
     handle: u32,
@@ -727,6 +727,19 @@ impl Access {
             *self = Self::default();
         }
     }
+}
+
+/// Every door of the registry that has a thing in the world.
+fn all(image: usize) -> Option<Vec<Door>> {
+    let head = read(image + DOOR_TABLE, 16)?;
+    let groups = u32_at(&head, 0) as usize;
+    let table = (1..=4096).contains(&groups).then(|| read(u64_at(&head, 8) as usize, groups * 0x110)).flatten()?;
+    Some(table.chunks_exact(0x110).flat_map(|g| (0..16).filter(|&i| g[i] & 0x80 == 0).filter_map(|i| {
+        let (id, record) = (u64_at(g, 0x10 + i * 16), u64_at(g, 0x18 + i * 16) as usize);
+        let b = read(record, 0x38)?;
+        let handle = u32_at(&b, 0x2c);
+        (id != 0 && id == u64_at(&b, 0x10) && handle & 0x1_ffff != 0x1_ffff).then_some(Door { id, record, handle, panel_index: None })
+    }).collect::<Vec<_>>()).collect())
 }
 
 #[cfg(test)]

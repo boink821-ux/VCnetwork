@@ -209,7 +209,7 @@ pub(super) fn example(inside: bool, at: usize) -> Tunes {
     };
     Tunes {
         kinds: vec![
-            kind(AppIcon::Police, "Police", "Stars, chases and getting caught", 2), kind(AppIcon::Garage, "Driving", "Steering and the speedometer", 0),
+            kind(AppIcon::Police, "Police", "Stars, chases and getting caught", 2), kind(AppIcon::Garage, "Driving", "How cars steer", 0),
             kind(AppIcon::Homes, "Homes", "Sleeping, eating and rent", 0), kind(AppIcon::Underworld, "Drug empire", "Sales, raids and trouble", 1),
             kind(AppIcon::Messages, "Brian's jobs", "Pay, cops and rivals at sea", 0), kind(AppIcon::Lawyer, "Law firm", "What a clean slate costs", 0),
             kind(AppIcon::Weather, "Hurricanes", "How high the water gets", 0), kind(AppIcon::Drinks, "Drinking", "Falling over and sobering up", 0),

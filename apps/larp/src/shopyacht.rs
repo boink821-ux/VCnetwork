@@ -1245,12 +1245,14 @@ unsafe fn drink(image: usize, me: [u64; 2], pos: [f32; 3], w: &mut World, now: u
             }
             w.notice = None;
         }
-        let bar = w.crew.iter().find(|m| m.role == BARTENDER && m.entity != [0; 2]).map(|m| unplace(&call(image + GET_COORDS, &[m.entity[0], m.entity[1], 1])));
+        let bar = w.crew.iter().find(|m| m.role == BARTENDER && m.entity != [0; 2]).map(|m| m.entity);
+        let who = bar.map(crate::shopprompt::Hang::On);
+        let bar = bar.map(|e| unplace(&call(image + GET_COORDS, &[e[0], e[1], 1])));
         // (The deck rocks: 2.5 m up or down still counts as beside him.)
         let d = bar.filter(|b| (b[2] - pos[2]).abs() < 2.5).map(|b| flat(b, pos)).filter(|d| *d < DRINK_NEAR);
         match d {
             Some(d) => {
-                crate::shopprompt::offer(Source::Yacht, Some((d, "Hold Y   Have a drink".to_owned())));
+                crate::shopprompt::offer_at(Source::Yacht, Some((d, "Hold Y   Have a drink".to_owned())), who);
                 if crate::shopprompt::pressed(Source::Yacht) {
                     let text = crate::shophome::drink(image, me);
                     tracing::info!("yacht: a drink from the bartender: {text}");
@@ -1261,7 +1263,8 @@ unsafe fn drink(image: usize, me: [u64; 2], pos: [f32; 3], w: &mut World, now: u
             // (shopstaff.rs).
             None => match super::staff::line(pos) {
                 Some((d, text, post)) => {
-                    crate::shopprompt::offer(Source::Yacht, Some((d, text)));
+                    let who = post.and_then(super::staff::stands).map(|p| crate::shopprompt::Hang::At([p[0], p[1], pos[2] + 0.1]));
+                    crate::shopprompt::offer_at(Source::Yacht, Some((d, text)), who);
                     if let Some(post) = post {
                         if crate::shopprompt::pressed(Source::Yacht) {
                             tracing::info!("yacht: a staff line held (post {post})");

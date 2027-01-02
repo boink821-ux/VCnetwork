@@ -15,7 +15,7 @@ mod png;
 mod text;
 
 pub use page::empire;
-pub use page::{Light, Term, TermAct, TermBody, TermBox, TermCard, TermRow, TermSide, DESK_DOWN, Desk, WIDE, HitFile, HitLine, HitStep, Hits, Quit, Alley, AlleyLine, AlleyOrder, Help, Lesson, Topic, Kind, Tune, Tunes, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, panda_icon_png};
+pub use page::{Light, Term, TermAct, TermBody, TermBox, TermCard, TermRow, TermSide, DESK_DOWN, Desk, WIDE, Rank, Ranks, HitFile, HitLine, HitStep, Hits, Quit, Alley, AlleyLine, AlleyOrder, AlleyPic, Help, Lesson, Topic, Kind, Tune, Tunes, Bubble, Chat, ChatRow, Side, ACROSS, Alarm, AppIcon, Bank, Holding, Listing, Network, Shillow, ShillowView, Sketch, Tone, GuestIcon, Page, Row, RowKind, panda_icon_png};
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

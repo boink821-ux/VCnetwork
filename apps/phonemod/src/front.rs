@@ -2,8 +2,8 @@
 
 /// For the log. A release has its number here ("1.8.0"), a build in between
 /// says which one it came after; BUILD goes up with every build given out.
-const RELEASE: &str = "after 1.9.0";
-const BUILD: &str = "dev349";
+const RELEASE: &str = "2.0.0";
+const BUILD: &str = "dev419";
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

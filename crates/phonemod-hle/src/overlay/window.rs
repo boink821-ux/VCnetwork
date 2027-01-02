@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen, CreateCompatibleDC,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BitBlt, HBITMAP, HDC, HGDIOBJ, SRCCOPY, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen, CreateCompatibleDC,
     CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT, TextOutW,
 };
@@ -107,6 +107,73 @@ pub(super) fn game_window(ours: HWND) -> Option<(HWND, RECT)> {
         ClientToScreen(hwnd, &mut p);
     }
     Some((hwnd, RECT { left: p.x, top: p.y, right: p.x + r.right, bottom: p.y + r.bottom }))
+}
+
+/// Reads small pieces of the screen, with GDI objects kept between.
+#[derive(Default)]
+pub(super) struct Reader {
+    made: Option<Made>,
+    px: Vec<u32>,
+}
+
+struct Made {
+    dc: HDC,
+    dib: HBITMAP,
+    old: HGDIOBJ,
+    bits: *const u32,
+    size: (i32, i32),
+}
+
+impl Reader {
+    /// The screen from `x`, `y` on: 0x..RRGGBB, from the top.
+    pub(super) fn read(&mut self, x: i32, y: i32, w: i32, h: i32) -> Option<&[u32]> {
+        if self.made.as_ref().is_some_and(|m| m.size != (w, h)) {
+            self.free();
+        }
+        // SAFETY: GDI objects of our own, freed in `free`; the DIB holds w * h
+        // pixels of 4 bytes.
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if self.made.is_none() {
+                let dc = CreateCompatibleDC(screen);
+                let mut info: BITMAPINFO = std::mem::zeroed();
+                info.bmiHeader = BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..std::mem::zeroed()
+                };
+                let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+                let dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+                if dib.is_null() || bits.is_null() {
+                    DeleteDC(dc);
+                } else {
+                    self.made = Some(Made { dc, dib, old: SelectObject(dc, dib), bits: bits.cast(), size: (w, h) });
+                }
+            }
+            let done = self.made.as_ref().is_some_and(|m| BitBlt(m.dc, 0, 0, w, h, screen, x, y, SRCCOPY) != 0);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            let m = self.made.as_ref().filter(|_| done)?;
+            windows_sys::Win32::Graphics::Gdi::GdiFlush();
+            self.px.clear();
+            self.px.extend_from_slice(std::slice::from_raw_parts(m.bits, (w * h) as usize));
+        }
+        Some(&self.px)
+    }
+
+    fn free(&mut self) {
+        if let Some(m) = self.made.take() {
+            // SAFETY: made in `read`, used nowhere else.
+            unsafe {
+                SelectObject(m.dc, m.old);
+                DeleteObject(m.dib);
+                DeleteDC(m.dc);
+            }
+        }
+    }
 }
 
 fn color(tone: Tone) -> u32 {
@@ -224,6 +291,7 @@ fn window_thread() {
     let mut last: Option<(i32, i32, Vec<u32>)> = None;
     let mut ticks = 0u32;
     let mut last_page = None;
+    let mut held_was = 0;
     let mut lines_for = 0;
     // Where the computer's screen was put last.
     let mut desk_at = [0i32; 4];
@@ -243,10 +311,14 @@ fn window_thread() {
         let pause = if frame.as_ref().is_some_and(|f| f.wide) { 8 } else { 30 };
         let page_id = frame.as_ref().map(|f| f.number);
         let changed = page_id != last_page;
+        // (In twenty steps, so nothing is drawn anew while Y is not held.)
+        let held = (crate::settings::menu::hold_progress() * 20.0) as i32;
+        let filling = held != held_was;
+        held_was = held;
         last_page = page_id;
         ticks = ticks.wrapping_add(1);
         // Redraw on a change, and follow the game's window every half second.
-        if changed || generation != drawn || (shown && ticks % 16 == 0) {
+        if changed || filling || generation != drawn || (shown && ticks % 16 == 0) {
             if let Some(frame) = frame {
                 if let (true, Some(game)) = (frame.wide, game_rect(hwnd)) {
                     let (gw, gh) = ((game.right - game.left).max(2), (game.bottom - game.top).max(2));
@@ -328,10 +400,10 @@ fn window_thread() {
                     let alert = matches!(p, Content::Alert(..));
                     let resized = (line.is_some() || alert) && high != lines_for;
                     lines_for = high;
-                    if changed || generation != drawn || last.is_none() || resized {
+                    if changed || filling && line.is_some() || generation != drawn || last.is_none() || resized {
                         let r = match &p {
                             Content::Alert(title, line) => larp_gpu::phonescreen::alert(title, line, high),
-                            Content::Panel(_) if line.is_some() => larp_gpu::phonescreen::pill(line.unwrap_or_default(), high),
+                            Content::Panel(_) if line.is_some() => larp_gpu::phonescreen::pill(line.unwrap_or_default(), high, held as f32 / 20.0),
                             Content::Panel(panel) => render(panel),
                         };
                         if let Some(folder) = &dump {
@@ -401,6 +473,11 @@ fn fitted(rgba: &[[u8; 4]], w: i32, h: i32) -> Vec<u32> {
 }
 
 pub(super) fn present(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, px: &[u32]) {
+    present_faded(hwnd, x, y, w, h, px, 255);
+}
+
+/// The same, as strong as `strength` says.
+pub(super) fn present_faded(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, px: &[u32], strength: u8) {
     // SAFETY: GDI objects of our own, freed here; the window is ours.
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
@@ -423,7 +500,7 @@ pub(super) fn present(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, px: &[u32]) {
             let at = POINT { x, y };
             let size = SIZE { cx: w, cy: h };
             let from = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: strength, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(hwnd, screen, &at, &size, dc, &from, 0, &blend, ULW_ALPHA);
             SelectObject(dc, old);
             DeleteObject(dib);

@@ -19,7 +19,7 @@
 //! (`outside`).
 
 use crate::shopempire::whole;
-use super::{call, hands as things, mm3, place, ray, read, spawn_allowed, staff, u64_at, unplace, Prop, GET_INTERIOR_AT_COORDS, IS_MODEL_IN_CDIMAGE};
+use super::{call, cooks, hands as things, mm3, place, ray, read, respect, spawn_allowed, staff, u64_at, unplace, Prop, GET_INTERIOR_AT_COORDS, IS_MODEL_IN_CDIMAGE};
 use crate::modaddr::Addr;
 use crate::modsave::{self, field};
 use crate::shopmap::{Marker, Status, Want};
@@ -27,6 +27,7 @@ use crate::shopmoney::{self, Ask as Money, money};
 use crate::shopprompt::{self, Source};
 use larp_hle::settings::shop::{self as menu, alleylist::{self, Ask, Order as Shown, Press, View}, chat::{Contact, Line, Sticker, Who}};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 type Entity = [u64; 2];
@@ -45,6 +46,8 @@ const GET_WANTED: Addr = Addr(0x3e8_85a0);
 const SET_WANTED: Addr = Addr(0x3e9_1db0);
 const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
 pub(super) const DEAD_OR_DYING: Addr = Addr(0x4bd_0030);
+/// IS_PLAYER_BEING_ARRESTED (shopempire.rs).
+pub(super) const BUSTED: Addr = Addr(0x3e8_bb00);
 pub(super) const IS_DEAD: Addr = Addr(0x3c0_ddb0);
 /// _IS_PED_INCAPACITATED (ped 2): down and wounded, not dead. Zero where the
 /// game has no such function.
@@ -86,6 +89,8 @@ const CASH_MS: u64 = 270;
 const POCKET_MS: u64 = 800;
 const BAG_MS: u64 = 310;
 const SHOWN_MS: u64 = 12_000;
+/// No more than so many walk off at a time.
+const LEAVING_MOST: usize = 4;
 /// TASK_GO_STRAIGHT_TO_COORD (ped 2, place 2, pace and ms, ...).
 const GO_STRAIGHT: Addr = Addr(0x44c_5be0);
 /// IS_POINT_ON_ROAD (place 2) -> bool.
@@ -112,7 +117,7 @@ const fn drug(name: &'static str, unit: &'static str, street: u32, cartel: u32) 
 
 /// The kinds, by the names the game has for them. New ones at the end: the
 /// save counts them by their place.
-static DRUGS: [Drug; 10] = [
+static DRUGS: [Drug; 11] = [
     drug("Weed", "g", 40, 18),
     drug("Purple Dank", "g", 60, 27),
     drug("Shrooms", "g", 55, 25),
@@ -128,12 +133,20 @@ static DRUGS: [Drug; 10] = [
     // cartel's crystal is, to buyers all over the map. Its price is the lab's
     // (`price`).
     drug("Meth (Cottonmouth)", "g", 150, 0),
+    // His own, from the Acid Lab, by the sheet. Its price is the lab's.
+    drug("Acid (Acid Lab)", " sheets", 1_100, 0),
 ];
 const CRACK: usize = 8;
 const METH: usize = 9;
+const SHEETS: usize = 10;
+/// Made in his labs, in their order (shopcooks.rs).
+const MADE: [usize; cooks::PLACES] = [CRACK, METH, SHEETS];
 
 /// Dollars a unit on the street.
 fn price(i: usize) -> u32 {
+    if i == SHEETS {
+        return crate::business::upgrades::unit(&crate::shopempire::OPS[crate::shopempire::ACID]).clamp(0, 1_000_000) as u32;
+    }
     if i != METH {
         return DRUGS[i].street;
     }
@@ -230,6 +243,7 @@ fn room(i: usize) -> u32 {
     match i {
         CRACK => CRACK_ROOM * 10,
         METH => METH_ROOM,
+        SHEETS => 0,
         _ => ROOM,
     }
 }
@@ -240,7 +254,11 @@ pub(super) const CRACK_ROOM: u32 = ROOM / 10;
 pub(crate) const METH_ROOM: u32 = 1_000;
 
 fn least(i: usize) -> u32 {
-    if i == CRACK { ROCKS[0].0 } else { WANTS[0] }
+    match i {
+        CRACK => ROCKS[0].0,
+        SHEETS => WANTS_SHEETS[0],
+        _ => WANTS[0],
+    }
 }
 
 /// "113g", "50 pills", "22.4g".
@@ -248,31 +266,17 @@ fn amount(i: usize, n: u32) -> String {
     match (i, n % 10) {
         (CRACK, 0) => format!("{}g", n / 10),
         (CRACK, t) => format!("{}.{t}g", n / 10),
+        (SHEETS, _) if n == 1 => "1 sheet".into(),
         _ => format!("{n}{}", DRUGS[i].unit),
     }
 }
 const N: usize = DRUGS.len();
 
-/// The cartel's packages: by weight and by the piece (what they are called),
-/// how many units, and what is off the price in percent.
-const PACKS: [(&str, u32, u32); 4] = [("Ounce, 28g", 28, 0), ("Quarter pound, 113g", 113, 5), ("Pound, 453g", 453, 10), ("Kilo, 1,000g", 1_000, 15)];
-const COUNTS: [(&str, u32, u32); 4] = [("Bag of 50", 50, 0), ("Bag of 100", 100, 5), ("Box of 500", 500, 10), ("Box of 1,000", 1_000, 15)];
-
-fn packs(i: usize) -> &'static [(&'static str, u32, u32); 4] {
-    if DRUGS[i].unit == "g" { &PACKS } else { &COUNTS }
-}
-
-/// What the cartel takes for package `p` of drug `i`.
-fn cost(i: usize, p: usize) -> u32 {
-    let (_, n, off) = packs(i)[p];
-    DRUGS[i].cartel * n * (100 - off) / 100
-}
-
-/// A drug in a sentence.
 fn plain(i: usize) -> String {
     match i {
         CRACK => "crack".into(),
         METH => "meth".into(),
+        SHEETS => "acid".into(),
         _ => DRUGS[i].name.to_lowercase(),
     }
 }
@@ -283,6 +287,9 @@ fn some(i: usize, n: u32) -> String {
     if i == CRACK {
         let size = rock(n).map_or(String::new(), |r| format!(" ({})", r.1));
         return format!("{} of crack{size}", amount(i, n));
+    }
+    if i == SHEETS {
+        return format!("{} of acid", amount(i, n));
     }
     match d.unit {
         "g" => format!("{n}g of {}", plain(i)),
@@ -372,6 +379,7 @@ fn risk(pay: u32) -> u32 {
 /// What anyone wants at a time (the middle ones more often), and how many
 /// orders are open at once.
 const WANTS: [u32; 7] = [14, 28, 28, 57, 57, 84, 113];
+const WANTS_SHEETS: [u32; 7] = [1, 1, 2, 2, 3, 4, 5];
 const OPEN: usize = 3;
 /// In-game minutes (five real seconds each): between two orders, how long one
 /// is open, and how long the one he goes to waits.
@@ -452,8 +460,78 @@ struct Order {
     going: bool,
 }
 
+/// So much of something, and how much of it a cook of his made: that one has a
+/// share of what it brings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Heap {
+    pub(crate) n: u32,
+    pub(crate) cook: u32,
+}
+
+impl Heap {
+    const NONE: Heap = Heap { n: 0, cook: 0 };
+
+    pub(crate) fn add(&mut self, h: Heap) {
+        (self.n, self.cook) = (self.n + h.n, self.cook + h.cook);
+    }
+
+    /// `n` of it out, the cook's in proportion.
+    pub(crate) fn take(&mut self, n: u32) -> Heap {
+        let n = n.min(self.n);
+        let cook = if n == self.n { self.cook } else { (u64::from(self.cook) * u64::from(n) / u64::from(self.n.max(1))) as u32 };
+        (self.n, self.cook) = (self.n - n, self.cook - cook);
+        Heap { n, cook }
+    }
+
+    /// The cook's share when it brings `pay`.
+    pub(crate) fn cut(&self, pay: i64) -> i64 {
+        cooks::share(pay, self.n, self.cook)
+    }
+}
+
+/// The backpack he sells from (the owner, 2027-01-01: "hold lt and y on tyrone
+/// to collect backpack when picking distribute", "if you dont want to sell
+/// anymore you can sell the bag whole sale for less profit or store the bag in
+/// the car for later"). In tenths of a gram; a sheet takes the room of 10 g.
+const BAG_ROOM: u32 = 10_000;
+
+fn weight(i: usize, n: u32) -> u32 {
+    match i {
+        CRACK => n,
+        SHEETS => n * 100,
+        _ => n * 10,
+    }
+}
+
+/// What a unit brings in Key Lento, all at once, times a hundred.
+fn whole_each(i: usize) -> i64 {
+    match i {
+        CRACK => whole::worth(0, 1) * 2,
+        METH => whole::plain(1) * 10,
+        SHEETS => whole::plain(2) * 100,
+        _ => 0,
+    }
+}
+
+/// On the street, about.
+fn street_worth(i: usize, n: u32) -> i64 {
+    if i == CRACK { i64::from(n) * i64::from(a_gram(&FAR_ROCKS)) / 10 } else { i64::from(n) * i64::from(price(i)) }
+}
+
+/// Sold out of the bag on his back: what his labs make, but for the crack those
+/// who come to La Casita's door want.
+fn from_bag(drug: usize, spot: usize) -> bool {
+    drug >= CRACK && spot != HOUSE
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Kept {
+    /// On his back (or where he left the bag).
+    bag: [Heap; N],
+    /// Out of the stock, in a bag that waits for him there.
+    packed: [Heap; N],
+    /// How much of the stock a cook made.
+    cooked: [u32; N],
     stash: [u32; N],
     /// Up for sale (bits).
     on: u32,
@@ -477,6 +555,10 @@ impl Kept {
             CRACK => format!("alley d {i} units {} tenths {} # {}", self.stash[i] / 10, self.stash[i], DRUGS[i].name),
             _ => format!("alley d {i} units {} # {}", self.stash[i], DRUGS[i].name),
         }));
+        v.extend((0..N).filter(|&i| self.cooked[i] > 0).map(|i| format!("alley k {i} units {}", self.cooked[i])));
+        for (tag, all) in [("b", &self.bag), ("p", &self.packed)] {
+            v.extend((0..N).filter(|&i| all[i].n > 0).map(|i| format!("alley {tag} {i} units {} cook {}", all[i].n, all[i].cook)));
+        }
         v.extend(self.orders.iter().map(|o| format!("alley o {} drug {} n {} pay {} spot {} kind {} seed {} until {} going {}", o.id, o.drug, o.n, o.pay, o.spot, o.kind, o.seed, o.until, u8::from(o.going))));
         v
     }
@@ -498,6 +580,18 @@ impl Kept {
                         k.stash[i] = if i == CRACK { field::<u32>(&w, "tenths").unwrap_or(units * 10).min(1_000_000) } else { units };
                     }
                 }
+                Some("k") => {
+                    if let Some(i) = field::<usize>(&w, "k").filter(|&i| i < N) {
+                        k.cooked[i] = field::<u32>(&w, "units").unwrap_or(0).min(1_000_000);
+                    }
+                }
+                Some(t @ ("b" | "p")) => {
+                    if let Some(i) = field::<usize>(&w, t).filter(|&i| i < N) {
+                        let n = field::<u32>(&w, "units").unwrap_or(0).min(BAG_ROOM);
+                        let h = Heap { n, cook: field::<u32>(&w, "cook").unwrap_or(0).min(n) };
+                        if t == "b" { k.bag[i] = h } else { k.packed[i] = h }
+                    }
+                }
                 Some("c") => {
                     // (Packages took two minutes for an evening: one that was
                     // on its way is there.)
@@ -517,6 +611,9 @@ impl Kept {
                 }
                 _ => {}
             }
+        }
+        for i in 0..N {
+            k.cooked[i] = k.cooked[i].min(k.stash[i]);
         }
         // (One at a time is gone to.)
         let mut one = false;
@@ -548,22 +645,113 @@ impl Kept {
         self.orders.retain(|o| o.drug != CRACK || o.going || ways & if o.spot == HOUSE { DOOR } else { MAP } != 0);
     }
 
-    /// What is not promised to anyone yet.
+    /// What is promised of it, out of the bag or out of the stock.
+    fn promised(&self, i: usize, bag: bool) -> u32 {
+        self.orders.iter().filter(|o| o.drug == i && from_bag(i, o.spot) == bag).map(|o| o.n).sum()
+    }
+
+    /// What of the stock is not promised to anyone yet.
     fn free(&self, i: usize) -> u32 {
-        self.stash[i].saturating_sub(self.orders.iter().filter(|o| o.drug == i).map(|o| o.n).sum())
+        self.stash[i].saturating_sub(self.promised(i, false))
+    }
+
+    /// The same of the bag.
+    fn free_bag(&self, i: usize) -> u32 {
+        self.bag[i].n.saturating_sub(self.promised(i, true))
     }
 
     /// Orders for what he has no more of, or does not sell, go away.
     fn tidy(&mut self) {
         for i in 0..N {
-            while self.orders.iter().filter(|o| o.drug == i).map(|o| o.n).sum::<u32>() > self.stash[i] {
-                let Some(at) = self.orders.iter().rposition(|o| o.drug == i && !o.going).or_else(|| self.orders.iter().position(|o| o.drug == i)) else { break };
-                self.orders.remove(at);
+            for bag in [false, true] {
+                let has = if bag { self.bag[i].n } else { self.stash[i] };
+                while self.promised(i, bag) > has {
+                    let his = |o: &Order| o.drug == i && from_bag(i, o.spot) == bag;
+                    let Some(at) = self.orders.iter().rposition(|o| his(o) && !o.going).or_else(|| self.orders.iter().position(his)) else { break };
+                    self.orders.remove(at);
+                }
             }
             if !self.on(i) {
                 self.orders.retain(|o| o.drug != i || o.going);
             }
         }
+    }
+
+    /// Out of the stock, and into it.
+    fn out(&mut self, i: usize, n: u32) -> Heap {
+        let mut h = Heap { n: self.stash[i], cook: self.cooked[i] };
+        let got = h.take(n);
+        (self.stash[i], self.cooked[i]) = (h.n, h.cook);
+        got
+    }
+
+    fn back(&mut self, i: usize, h: Heap) {
+        (self.stash[i], self.cooked[i]) = (self.stash[i] + h.n, self.cooked[i] + h.cook);
+    }
+
+    /// How much room the bag has left, with what waits to go in it.
+    fn bag_room(&self) -> u32 {
+        BAG_ROOM.saturating_sub((0..N).map(|i| weight(i, self.bag[i].n + self.packed[i].n)).sum())
+    }
+
+    /// As much more of `i` as fits.
+    fn fits(&self, i: usize) -> u32 {
+        self.bag_room() / weight(i, 1).max(1)
+    }
+
+    fn has_bag(&self) -> bool {
+        self.bag.iter().any(|h| h.n > 0)
+    }
+
+    /// What all of it brings in Key Lento, the cooks' share off.
+    fn whole_worth(&self) -> i64 {
+        (0..N).map(|i| { let pay = i64::from(self.bag[i].n) * whole_each(i) / 100; pay - self.bag[i].cut(pay) }).sum::<i64>() / 10 * 10
+    }
+
+    /// He sells `i` on the street from now on.
+    fn lists(&mut self, i: usize) {
+        if i == CRACK {
+            if self.ways() & MAP == 0 {
+                self.flip(MAP);
+            }
+        } else {
+            self.on |= 1 << i;
+        }
+    }
+
+    /// What he carries goes back where it came from; sheets lie packed at the
+    /// acid lab till that takes them (`acid`: it is his). What went.
+    fn empties(&mut self, acid: bool) -> Vec<(usize, u32)> {
+        let mut gone = Vec::new();
+        for i in (0..N).filter(|&i| i != SHEETS || acid) {
+            let h = std::mem::take(&mut self.bag[i]);
+            if h.n > 0 {
+                gone.push((i, h.n));
+                if i == SHEETS { self.packed[i].add(h) } else { self.back(i, h) }
+            }
+        }
+        self.tidy();
+        gone
+    }
+
+    /// Of `h` goes on his back what there is room for, in lots of `each`.
+    fn packs_up(&mut self, i: usize, h: &mut Heap, each: u32) -> u32 {
+        let n = fits(self.fits(i), h.n / each, each) * each;
+        if n > 0 {
+            self.bag[i].add(h.take(n));
+            self.lists(i);
+        }
+        n
+    }
+
+    /// The bag that waits for him goes on his back.
+    fn picks_up(&mut self, i: usize) -> Heap {
+        let h = std::mem::take(&mut self.packed[i]);
+        self.bag[i].add(h);
+        if h.n > 0 {
+            self.lists(i);
+        }
+        h
     }
 }
 
@@ -620,14 +808,23 @@ struct State {
     page: u64,
     dice: u32,
     actor: Option<Actor>,
+    /// Done with and walking off while the next one is made (the owner,
+    /// 2027-01-01: "accepted another buyer right away and it never sent him"):
+    /// who, and whether he was at the house. Taken away once out of sight.
+    leaving: Vec<(Entity, bool)>,
+    swept: u64,
     ground: Option<[f32; 4]>,
     ground_since: Option<u64>,
     look: u64,
     skip: usize,
     paying: Option<Paying>,
     said: Option<(String, u64)>,
-    /// What a robber has of his.
-    taken: Option<(usize, u32)>,
+    /// What a robber has of his, and whether it was in the bag.
+    taken: Option<(usize, Heap, bool)>,
+    /// He has his bag with him, not in a car or lying somewhere.
+    with_bag: bool,
+    /// He was seen dead (or arrested) with it.
+    fallen: bool,
     /// Where he is.
     pos: Pos,
     /// Since when he lies limp in the fight.
@@ -663,6 +860,7 @@ pub(crate) const BUYER: &str = "Unknown number";
 const A_DRUG: u8 = 0;
 const A_PACK: u8 = 40;
 const OTHER: u8 = 50;
+const ASK_DRUGS: u8 = 51;
 /// What La Casita cooks from, which he brings to Tyrone (the owner, 2026-12-28
 /// 23:31 UTC): picked as a drug is, so it has a place after theirs. By the
 /// package: its words, for how many cooks, dollars. (A cook's crack brings
@@ -704,10 +902,9 @@ impl Juan {
     /// (With `house`: La Casita is his.)
     fn offers(&self, house: bool) -> Vec<(u8, String)> {
         match self.drug {
-            Some(HOUSE_SUPPLIES) => LOADS.iter().enumerate().map(|(p, l)| (A_PACK + p as u8, format!("{}: {}", l.0, money(l.2.into())))).chain([(OTHER, "Something else".to_owned())]).collect(),
-            None if house => std::iter::once((A_DRUG + HOUSE_SUPPLIES as u8, "Supplies for La Casita".to_owned())).chain(self.offers(false)).collect(),
-            None => (0..CRACK).map(|i| (A_DRUG + i as u8, DRUGS[i].name.to_owned())).collect(),
-            Some(i) => (0..PACKS.len()).map(|p| (A_PACK + p as u8, format!("{}: {}", packs(i)[p].0, money(cost(i, p).into())))).chain([(OTHER, "Something else".to_owned())]).collect(),
+            Some(HOUSE_SUPPLIES) => LOADS.iter().enumerate().map(|(p, l)| (A_PACK + p as u8, format!("{}: {}", l.0, money(l.2.into())))).chain([(OTHER, "Never mind".to_owned())]).collect(),
+            _ if house => vec![(A_DRUG + HOUSE_SUPPLIES as u8, "Supplies for La Casita".to_owned()), (ASK_DRUGS, "You still got drugs?".to_owned())],
+            _ => vec![(ASK_DRUGS, "What you got?".to_owned())],
         }
     }
 
@@ -719,9 +916,14 @@ impl Juan {
         }
         self.say(Who::Me, words);
         match self.drug {
+            // (The owner, 2027-01-01: "just keep him to buy supplies".)
+            None if reply == ASK_DRUGS => {
+                let t = self.way(&["no more product. too many eyes on me. i do supplies now", "drugs is a young mans game. i sell what you cook with", "nah. you got your own labs. i bring supplies", "im out of that. supplies only. legal, if nobody asks"]);
+                self.soon(now, 900, t);
+            }
             None => {
-                self.drug = Some(usize::from(reply - A_DRUG));
-                let t = if self.drug == Some(HOUSE_SUPPLIES) { self.way(&["for the casita. ok. how many batches", "i got everything you need. how many batches", "so you cook now. good. how many"]) } else { self.way(&["how much", "i got that. how much you want", "ok. what size", "good choice. how much", "say a number", "that i got. how heavy you want it"]) };
+                self.drug = Some(HOUSE_SUPPLIES);
+                let t = self.way(&["for the casita. ok. how many batches", "i got everything you need. how many batches", "so you cook now. good. how many"]);
                 self.soon(now, 900, t);
             }
             Some(_) if reply == OTHER => {
@@ -735,7 +937,7 @@ impl Juan {
 
     fn clock(&mut self, now: u64) {
         if self.log.is_empty() && self.due.is_empty() {
-            self.log.push((Who::Friend, "its juan. you need product you text me. nobody else".into()));
+            self.log.push((Who::Friend, "its juan. you need supplies you text me. nobody else".into()));
             self.log.push((Who::Friend, "what you need".into()));
         }
         self.due.sort_by_key(|d| d.0);
@@ -811,7 +1013,7 @@ pub(crate) fn contact(shown: bool) -> Contact {
     Contact {
         name: JUAN,
         photo,
-        status: "Cartel contact",
+        status: "Brings your supplies",
         near: false,
         lines: j.log.iter().map(|(who, t)| Line { who: *who, text: kept(t.clone()), sticker: Sticker::None }).collect(),
         replies: j.replies().into_iter().map(|(k, t)| (k, kept(t))).collect(),
@@ -821,8 +1023,8 @@ pub(crate) fn contact(shown: bool) -> Contact {
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    kept: Kept { stash: [0; N], on: 0, not: 0, orders: Vec::new(), next: 0, last_id: 0, deals: 0 },
-    generation: 0, epoch: 0, next: 0, page: 0, dice: 0x1234_5677, actor: None, ground: None, ground_since: None, look: 0, skip: 0, paying: None, said: None, taken: None, limp: None, whole: 1, pos: [0.0; 3], juan: Juan::new(), house: false, beside: false,
+    kept: Kept { bag: [Heap::NONE; N], packed: [Heap::NONE; N], cooked: [0; N], stash: [0; N], on: 0, not: 0, orders: Vec::new(), next: 0, last_id: 0, deals: 0 },
+    generation: 0, epoch: 0, next: 0, page: 0, dice: 0x1234_5677, actor: None, leaving: Vec::new(), swept: 0, ground: None, ground_since: None, look: 0, skip: 0, paying: None, said: None, taken: None, with_bag: false, fallen: false, limp: None, whole: 1, pos: [0.0; 3], juan: Juan::new(), house: false, beside: false,
 });
 
 fn state() -> MutexGuard<'static, State> {
@@ -833,8 +1035,8 @@ pub(crate) fn save_lines() -> Vec<String> {
     let s = state();
     // (What a robber holds goes with the save as his own: the fight does not.)
     let mut kept = s.kept.clone();
-    if let Some((drug, n)) = s.taken {
-        kept.stash[drug] += n;
+    if let Some((drug, h, bag)) = s.taken {
+        if bag { kept.bag[drug].add(h) } else { kept.back(drug, h) }
     }
     kept.lines()
 }
@@ -845,16 +1047,22 @@ pub(crate) fn restore(lines: &[String]) {
     for o in kept.orders.iter_mut().filter(|o| o.drug != CRACK) {
         o.pay = o.pay.max(price(o.drug) * o.n * 90 / 100 * bulk(o.n) / 100 / 10 * 10);
     }
+    // (Of before the bag: those who wanted to be brought something from the
+    // stock.)
+    kept.tidy();
     for o in kept.orders.iter_mut().filter(|o| o.drug == CRACK) {
         let all: &[Rock] = if o.spot == HOUSE { &ROCKS } else { &FAR_ROCKS };
         o.pay = o.pay.max(all.iter().find(|r| r.0 == o.n).map_or(0, |r| if r.0 < 10 { r.3 } else { r.3 * 9 / 10 }));
     }
     let mut s = state();
-    tracing::info!("alley: {:?} in the stash, {} orders", kept.stash, kept.orders.len());
+    tracing::info!("alley: {:?} in the stash, {:?} in the bag, {:?} packed, {} orders", kept.stash, kept.bag.map(|h| h.n), kept.packed.map(|h| h.n), kept.orders.len());
+    crate::shopcargo::hold(None, 0);
+    crate::shopcargo::sold();
     s.kept = kept;
     (s.paying, s.said, s.taken, s.ground, s.ground_since) = (None, None, None, None, None);
     s.juan = Juan { photo: s.juan.photo.take(), ..Juan::new() };
-    (s.limp, s.skip) = (None, 0);
+    (s.limp, s.skip, s.fallen) = (None, 0, false);
+    s.leaving.clear();
     if let Some(a) = s.actor.as_mut() {
         // (Of before the load.)
         a.phase = Phase::Gone;
@@ -895,7 +1103,7 @@ pub(super) fn spent(health: i32, whole: i32) -> bool {
 }
 
 pub(crate) fn is_mod_actor(ped: Entity) -> bool {
-    STATE.try_lock().map_or(true, |s| s.actor.as_ref().is_some_and(|a| a.entity == ped))
+    STATE.try_lock().map_or(true, |s| s.actor.as_ref().is_some_and(|a| a.entity == ped) || s.leaving.iter().any(|l| l.0 == ped))
 }
 
 pub(crate) fn is_marker(key: u32) -> bool {
@@ -928,7 +1136,12 @@ pub(crate) fn marker() -> Option<Marker> {
 /// # Safety
 /// As `call`, on a script thread.
 pub(crate) unsafe fn over_him(image: usize) -> Option<Pos> {
-    let e = STATE.try_lock().ok()?.actor.as_ref().filter(|a| a.entity != [0; 2]).map(|a| a.entity)?;
+    let e = {
+        let s = STATE.try_lock().ok()?;
+        // (Not over the one before, who walks off.)
+        let id = s.kept.going()?.id;
+        s.actor.as_ref().filter(|a| a.order.id == id && a.entity != [0; 2]).map(|a| a.entity)?
+    };
     // SAFETY: by contract.
     let at = unsafe {
         if call(image + DOES_EXIST, &e)[0] & 0xff == 0 {
@@ -976,6 +1189,7 @@ const STREET: [&[&str]; N] = [
     &["that snow", "that blow", "that white", "that yay"],
     &["that hard", "them rocks"],
     &["that ice", "that glass", "them shards", "that crystal", "that tina"],
+    &["that acid", "lucy", "that sid", "them trips"],
 ];
 
 /// How much of it, as the street says it.
@@ -987,6 +1201,7 @@ fn street(o: &Order) -> String {
     let name = pick(STREET[o.drug], o.seed / 7);
     match DRUGS[o.drug].unit {
         " pills" => format!("{} {name}", o.n),
+        " sheets" => format!("{} of {name}", amount(o.drug, o.n)),
         unit => format!("{}{unit} of {name}", o.n),
     }
 }
@@ -998,6 +1213,8 @@ fn said(o: &Order) -> [String; 2] {
     let hello = match o.kind {
         COP if odd => pick(&["hello. i would like to purchase some drugs", "is this the drug seller? asking for myself, a drug user", "how much can you bring in total. like the most ever", "greetings fellow drug person", "hi. are you selling the illegal kind"], o.seed / 10),
         ROBBER if odd => pick(&["you roll alone right? just asking", "come by yourself. im shy", "what kind of car you got. so i can spot you", "aint nobody with you right", "how much you usually ride with. just curious"], o.seed / 10),
+        _ if o.seed % 3 == 0 && respect::percent() >= 65 => pick(&["boss. its an honor fr", "everybody says you the one to see", "didnt think youd answer big man", "heard you run the whole city now", "yo my whole block respects you"], o.seed / 10),
+        _ if o.seed % 3 == 0 && respect::percent() >= 25 => pick(&["people talk about you. good things", "heard you dont play around", "my cousin swears by you", "your name keeps coming up", "they said text you first"], o.seed / 10),
         _ => pick(&[
             "hey whats up yo", "yo you the one selling on the alley?", "got your number off the alley", "hey my buddy said youre legit", "you around?", "is this still the number",
             "dont ask how i got this number", "yo whats good", "ayo you up", "wassup big dawg", "whats the word", "yo its me from the thing", "you still got that work?", "say bro",
@@ -1082,20 +1299,29 @@ impl State {
 
     /// A new one writes, if there is something for him to want.
     fn writes(&mut self, pos: Pos) -> Option<Order> {
-        let has: Vec<usize> = (0..N).filter(|&i| self.kept.on(i) && self.kept.free(i) >= least(i) && (i != CRACK || self.house)).collect();
+        // (What his labs made is sold from the bag, so only while he has it with
+        // him; crack at the house's door from the stock.)
+        let bag = |i: usize| self.with_bag && self.kept.free_bag(i) >= if i == CRACK { FAR_ROCKS[0].0 } else { least(i) };
+        let door = self.house && self.kept.ways() & DOOR != 0 && self.kept.free(CRACK) >= least(CRACK);
+        let has: Vec<usize> = (0..N).filter(|&i| self.kept.on(i) && match i {
+            CRACK => door || self.kept.ways() & MAP != 0 && bag(i),
+            METH | SHEETS => bag(i),
+            _ => self.kept.free(i) >= least(i),
+        }).collect();
         if has.is_empty() || self.kept.orders.len() >= OPEN {
             return None;
         }
         let drug = has[self.roll(has.len() as u32) as usize];
-        let free = self.kept.free(drug);
         if drug == CRACK {
-            return self.wants_rock(free, pos);
+            let door = if door { self.kept.free(CRACK) } else { 0 };
+            return self.wants_rock(door, if self.with_bag && self.kept.ways() & MAP != 0 { self.kept.free_bag(CRACK) } else { 0 }, pos);
         }
-        let can: Vec<u32> = WANTS.into_iter().filter(|&n| n <= free).collect();
+        let free = if drug < CRACK { self.kept.free(drug) } else { self.kept.free_bag(drug) };
+        let can: Vec<u32> = if drug == SHEETS { WANTS_SHEETS } else { WANTS }.into_iter().filter(|&n| n <= free && if drug == SHEETS { n * 28 } else { n } <= respect::most()).collect();
         let n = can[self.roll(can.len() as u32) as usize];
         let (spot, off) = self.somewhere(pos);
         // (A tenth up or down, and more for a long way.)
-        let pay = price(drug) * n * (90 + self.roll(21)) / 100 * (100 + bonus(off)) / 100 * bulk(n) / 100 / 10 * 10;
+        let pay = price(drug) * n * (90 + self.roll(21)) / 100 * (100 + bonus(off)) / 100 * bulk(n) / 100 * respect::pays() / 100 / 10 * 10;
         let kind = self.who(pay);
         self.kept.last_id = self.kept.last_id % 1_000_000 + 1;
         let seed = self.roll(1_000_000);
@@ -1117,22 +1343,23 @@ impl State {
 
     /// Who it is that pays so much.
     fn who(&mut self, pay: u32) -> u8 {
-        let risk = risk(pay);
+        let [cops, robbers] = respect::bad_ones(risk(pay));
         match self.roll(100) {
-            r if r < risk => COP,
-            r if r < risk * 2 => ROBBER,
+            r if r < cops => COP,
+            r if r < cops + robbers => ROBBER,
             _ => HONEST,
         }
     }
 
-    /// One who wants crack, of which `free` is there: he comes to La Casita, or
-    /// waits somewhere on the map, as he sells it.
-    fn wants_rock(&mut self, free: u32, pos: Pos) -> Option<Order> {
-        let ways = self.kept.ways();
-        let map = ways & MAP != 0 && free >= FAR_ROCKS[0].0 && (ways & DOOR == 0 || self.roll(2) == 0);
-        if !map && ways & DOOR == 0 {
+    /// One who wants crack, of which so much is at the house for its `door` and
+    /// so much in the `bag`: he comes to La Casita, or waits somewhere on the map.
+    fn wants_rock(&mut self, door: u32, bag: u32, pos: Pos) -> Option<Order> {
+        let (door_has, bag_has) = (door >= ROCKS[0].0, bag >= FAR_ROCKS[0].0);
+        if !door_has && !bag_has {
             return None;
         }
+        let map = bag_has && (!door_has || self.roll(2) == 0);
+        let free = if map { bag } else { door };
         let all: &[Rock] = if map { &FAR_ROCKS } else { &ROCKS };
         let can: Vec<_> = all.iter().filter(|r| r.0 <= free).collect();
         let mut at = self.roll(can.iter().map(|r| r.4).sum());
@@ -1141,7 +1368,7 @@ impl State {
         let mut pay = if n < 10 { dollars } else { dollars * (90 + self.roll(21)) / 100 / 5 * 5 };
         let (spot, kind) = if map {
             let (spot, off) = self.somewhere(pos);
-            pay = pay * (100 + bonus(off)) / 100 / 10 * 10;
+            pay = pay * (100 + bonus(off)) / 100 * respect::pays() / 100 / 10 * 10;
             (spot, self.who(pay))
         } else {
             // At home there is less risk; nobody pulls a gun for less than a teenth.
@@ -1207,31 +1434,13 @@ impl State {
         away((to[0] - self.pos[0]).hypot(to[1] - self.pos[1]))
     }
 
-    /// The ways he sells crack, as the app shows them.
-    fn ways(&self) -> Vec<alleylist::Way> {
-        let on = self.kept.ways();
-        let whole = self.whole(CRACK);
-        [("Tyrone", "He sells it for you", super::trap::a_gram(), super::trap::deals()), ("Front door", "They come to La Casita", a_gram(&ROCKS), on & DOOR != 0), ("Distribute", "You bring it to buyers", a_gram(&FAR_ROCKS), on & MAP != 0)]
-            .map(|(name, what, each, on)| alleylist::Way { name, what, each, on, tag: None })
-            .into_iter()
-            .chain([whole, self.north(CRACK)])
-            .collect()
-    }
-
-    /// The meth's: to buyers, or all at once.
-    fn meth_ways(&self) -> Vec<alleylist::Way> {
-        let (tag, on) = whole::adds();
-        vec![alleylist::Way { name: "Distribute", what: "You bring it to buyers", each: price(METH), on: self.kept.on(METH), tag: None }, self.whole(METH), self.north(METH),
-            alleylist::Way { name: "Add to stock", what: "What you carry or cooked", each: price(METH), on, tag: Some(tag) }]
-    }
-
-    /// What Juan brought: to buyers, or north by plane ("be able to fly north
+    /// What is left of what Juan brought when he still had drugs: to buyers, or north by plane ("be able to fly north
     /// any drug from juan", the owner, 2026-12-29).
     fn cartel_ways(&self, i: usize) -> Vec<alleylist::Way> {
         let (tag, on) = super::flight::word(whole::PLACES + i, Some(self.kept.free(i).min(FLIES_MOST)).filter(|&n| n > 0).map(|n| amount(i, n)));
         let each = super::flight::pays(cargo_worth(i, 100)) / 100;
-        vec![alleylist::Way { name: "Distribute", what: "You bring it to buyers", each: price(i), on: self.kept.on(i), tag: None },
-            alleylist::Way { name: "Fly it north", what: "Your plane, from Southpoint", each: each as u32, on, tag: Some(tag) }]
+        vec![alleylist::Way { id: 0, name: "Distribute", what: "You bring it to buyers", each: price(i), on: self.kept.on(i), tag: None },
+            alleylist::Way { id: 1, name: "Fly it north", what: "Your plane, from Southpoint", each: each as u32, on, tag: Some(tag) }]
     }
 
     /// Pressed there: to Southpoint, or back from there. What to say.
@@ -1253,43 +1462,317 @@ impl State {
             return "No stock to fly.".into();
         }
         self.kept.stash[i] -= n;
-        flight::puts(w, n);
+        flight::puts(w, n, 0);
         format!("{} is at Southpoint Airfield. Put your plane on the runway and load it.", some(i, n))
-    }
-
-    /// In a bag for the garage in Key Lento (shopwhole.rs).
-    fn whole(&self, i: usize) -> alleylist::Way {
-        let g = if i == CRACK { 10 } else { 1 };
-        let (tag, on, each) = whole::way(usize::from(i == METH), self.kept.free(i) / g, self.kept.stash[i] / g);
-        alleylist::Way { name: "Wholesale", what: "A bag for Key Lento", each, on, tag: Some(tag) }
     }
 
     /// By plane to a buyer in the north (shopflight.rs).
     fn north(&self, i: usize) -> alleylist::Way {
-        let (tag, on, each) = whole::way_north(usize::from(i == METH), self.kept.free(i) / if i == CRACK { 10 } else { 1 });
-        alleylist::Way { name: "Fly it north", what: "Your plane, from Southpoint", each, on, tag: Some(tag) }
+        let w = MADE.iter().position(|&d| d == i).unwrap_or(0);
+        let (tag, on, each) = whole::way_north(w, if i == CRACK { self.kept.free(i) / 10 } else { self.kept.free(i) });
+        alleylist::Way { id: alleylist::NORTH, name: "Fly it north", what: "Your plane, from Southpoint", each, on, tag: Some(tag) }
+    }
+
+    /// What is left of Juan's.
+    fn rest(&self) -> Vec<alleylist::Drug> {
+        (0..CRACK).filter(|&i| self.kept.stash[i] > 0 || super::flight::waits(whole::PLACES + i) > 0).map(|i| alleylist::Drug {
+            at: i, name: DRUGS[i].name, have: amount(i, self.kept.stash[i]), each: price(i), piece: DRUGS[i].unit != "g", on: self.kept.on(i), ways: self.cartel_ways(i),
+        }).collect()
+    }
+
+    fn labs(&self) -> Vec<alleylist::Lab> {
+        let told = whole::told();
+        let photo = |key: u32| Some(crate::shopphone::pictures().join("buildings").join(format!("{key:08x}.png"))).filter(|p| p.is_file());
+        (0..cooks::PLACES).map(|w| {
+            let (i, t) = (MADE[w], &told[w]);
+            // (With what he cooked and left on the bench.)
+            let tray = if w == 0 { super::casita::tray() * 10 } else { 0 };
+            let stock = if w == 2 { t.stock } else { Heap { n: self.kept.stash[i] + tray, cook: self.kept.cooked[i] } };
+            let owned = if w == 0 { self.house } else { t.owned };
+            let (supplies, cap) = if w == 0 { (super::trap::supplies(), super::trap::SUPPLY_CAP) } else { (t.supplies, t.cap) };
+            let step = [280, 40, 1][w];
+            let most = if w == 2 { stock.n } else { self.kept.free(i) + tray }.min(self.kept.fits(i));
+            let way = |id, name, what, each, on| alleylist::Way { id, name, what, each, on, tag: None };
+            let mut ways = match w {
+                0 => vec![way(alleylist::DOOR, "Front door", "They walk up to La Casita", a_gram(&ROCKS), self.kept.ways() & DOOR != 0), way(alleylist::TYRONE, "Raymond", "He sells for you", super::trap::a_gram(), super::trap::deals())],
+                1 if !owned => vec![],
+                1 => { let (tag, on) = whole::adds(); let mut v = vec![way(alleylist::TYRONE, super::dealer::name(super::dealer::METH), "He sells for you", meth_by_dealer(), super::dealer::deals(super::dealer::METH))]; if on { v.push(alleylist::Way { tag: Some(tag), ..way(alleylist::ADD, "Add to stock", "What you carry or cooked", price(METH), true) }); } v }
+                _ if owned => vec![way(alleylist::TYRONE, super::dealer::name(super::dealer::ACID), "He sells for you", acid_by_dealer(), super::dealer::deals(super::dealer::ACID))],
+                _ => vec![],
+            };
+            if owned {
+                let north = if w == 2 { let (tag, on, each) = whole::way_north(2, stock.n); alleylist::Way { tag: Some(tag), ..way(alleylist::NORTH, "Fly it north", "Your plane, from Southpoint", each, on) } } else { self.north(i) };
+                ways.push(north);
+            }
+            let key = [super::trap::KEY, crate::shopempire::page_key(crate::shopempire::LAB), crate::shopempire::page_key(crate::shopempire::ACID)][w];
+            alleylist::Lab {
+                acts: vec![],
+                note: String::new(),
+                key,
+                // (Its supplies, and who sells: rows of their own here.)
+                skip: if w == 0 { super::trap::on_alley() } else { vec![key | 1] },
+                at: w, drug: i,
+                name: ["La Casita", "Meth lab", "Acid Lab"][w],
+                photo: photo(key),
+                owned,
+                have: some_of(i, stock.n),
+                by_cook: if stock.cook > 0 { amount(i, stock.cook) } else { String::new() },
+                hired: t.hired,
+                doing: match t.doing {
+                    cooks::Doing::Nobody => alleylist::Doing::Nobody,
+                    cooks::Doing::Works(m) => alleylist::Doing::Works(m),
+                    cooks::Doing::Full => alleylist::Doing::Full,
+                    cooks::Doing::Dry => alleylist::Doing::Dry,
+                    cooks::Doing::Shut => alleylist::Doing::Shut,
+                },
+                cut: cooks::cut() as u32,
+                supplies, cap,
+                coming: if w == 0 { super::trap::coming() } else { 0 },
+                batches: supplies / cooks::USES[w],
+                loads: if w == 0 { LOADS.iter().map(|l| (l.1, l.2)).collect() } else if t.fill > 0 { vec![((cap - supplies.min(cap)) / cooks::USES[w], t.fill)] } else { vec![] },
+                packed: if self.kept.packed[i].n > 0 { amount(i, self.kept.packed[i].n) } else { String::new() },
+                steps: amounts(most, step).into_iter().map(|n| (n, amount(i, n))).collect(),
+                each: if i == CRACK { a_gram(&FAR_ROCKS) } else { price(i) },
+                piece: i == SHEETS,
+                ways,
+            }
+        }).collect()
+    }
+
+    fn bag(&self) -> Option<alleylist::Bag> {
+        let k = &self.kept;
+        k.has_bag().then(|| alleylist::Bag {
+            full: ((0..N).map(|i| weight(i, k.bag[i].n)).sum::<u32>() * 100).div_ceil(BAG_ROOM).min(100) as u8,
+            place: if super::worn::in_a_car() { alleylist::Place::Car } else if self.with_bag { alleylist::Place::Back } else { alleylist::Place::Away },
+            lines: (0..N).filter(|&i| k.bag[i].n > 0).map(|i| alleylist::Drug {
+                at: i, name: DRUGS[i].name.split(" (").next().unwrap_or(DRUGS[i].name), have: amount(i, k.bag[i].n), each: if i == CRACK { a_gram(&FAR_ROCKS) } else { price(i) },
+                piece: i == SHEETS, on: if i == CRACK { k.ways() & MAP != 0 } else { k.on(i) }, ways: vec![],
+            }).collect(),
+            street: (0..N).map(|i| street_worth(i, k.bag[i].n)).sum::<i64>().max(0) as u64 / 100 * 100,
+            whole: k.whole_worth().max(0) as u64,
+            cook: k.bag.iter().any(|h| h.cook > 0),
+        })
     }
 
     fn view(&self) -> View {
         View {
             ready: true,
-            stash: (0..N).filter(|&i| self.kept.stash[i] > 0 || i < CRACK && super::flight::waits(whole::PLACES + i) > 0 || i == CRACK && self.house || i == METH && whole::meth_lab()).map(|i| alleylist::Drug {
-                at: i, name: DRUGS[i].name, have: amount(i, self.kept.stash[i]), each: price(i), piece: DRUGS[i].unit != "g",
-                on: self.kept.on(i) || i == CRACK && self.house && super::trap::deals(),
-                worth: if i == CRACK { u64::from(self.kept.stash[i]) * u64::from(a_gram(&ROCKS)) / 10 } else { u64::from(self.kept.stash[i]) * u64::from(price(i)) },
-                ways: match i {
-                    CRACK if self.house => self.ways(),
-                    METH if whole::meth_lab() => self.meth_ways(),
-                    // (Also with no airfield: it says there what he needs.)
-                    0..CRACK => self.cartel_ways(i),
-                    _ => Vec::new(),
-                },
-            }).collect(),
+            labs: self.labs(),
+            bag: self.bag(),
+            rest: self.rest(),
             orders: self.kept.orders.iter().map(|o| Shown {
                 id: o.id, what: some(o.drug, o.n), kind: o.drug, pay: o.pay, area: spot(o.spot).area, away: self.away(o), here: o.spot == HOUSE, going: o.going, said: said(o), coming: coming(o),
             }).collect(),
             deals: self.kept.deals,
+            respect: respect::standing(),
+            owed: None,
         }
+    }
+
+    /// `n` of what a lab made goes in a bag that waits for him.
+    fn packs(&mut self, i: usize, n: u32) -> String {
+        let n = n.min(self.kept.free(i)).min(self.kept.fits(i));
+        if n == 0 {
+            return if self.kept.fits(i) == 0 { "Your backpack is full. Sell some of it first.".into() } else { "No stock to pack.".into() };
+        }
+        let h = self.kept.out(i, n);
+        self.packed(i, h)
+    }
+
+    /// The words when `h` of it lies packed.
+    fn packed(&mut self, i: usize, h: Heap) -> String {
+        self.kept.packed[i].add(h);
+        let what = some_of(i, h.n);
+        tracing::info!("alley: {what} packed ({} by the cook)", h.cook);
+        match i {
+            CRACK => format!("{what} packed. Hold LT and A on Raymond at La Casita to take the backpack."),
+            METH => format!("{what} packed. Hold LT and A on {} at your meth lab to take the backpack.", super::dealer::name(super::dealer::METH)),
+            _ => format!("{what} packed. Hold LT and A on {} in the Acid Lab to take the backpack.", super::dealer::name(super::dealer::ACID)),
+        }
+    }
+}
+
+/// "223g of crack", "12 sheets of acid"; never a rock's name.
+fn some_of(i: usize, n: u32) -> String {
+    format!("{} of {}", amount(i, n), plain(i))
+}
+
+/// The amounts to pick from: by `step`, and all of `most` last.
+fn amounts(most: u32, step: u32) -> Vec<u32> {
+    let mut all: Vec<u32> = (1..=most / step).map(|k| k * step).collect();
+    if most > 0 && all.last() != Some(&most) {
+        all.push(most);
+    }
+    all
+}
+
+/// Asked for in the app and done before the alley's own state is taken: others
+/// ask for it with theirs held.
+static PACKS: Mutex<Option<(usize, u32)>> = Mutex::new(None);
+
+/// What lies packed at each lab, for those who can't wait for the alley.
+static PACKED: [AtomicU32; cooks::PLACES] = [const { AtomicU32::new(0) }; cooks::PLACES];
+
+/// The bag that waits at lab `w`: what is in it.
+pub(crate) fn waits_at(w: usize) -> Option<String> {
+    let n = PACKED[w].load(Ordering::Relaxed);
+    (n > 0).then(|| some_of(MADE[w], n))
+}
+
+/// He takes it: what to tell him.
+pub(crate) fn takes_bag(w: usize) -> String {
+    let Ok(mut s) = STATE.try_lock() else { return "Try again in a moment.".into() };
+    // (Brian's goods may be in it too: one bag for all.)
+    if (s.kept.has_bag() || crate::shopcargo::of_a_job()) && (crate::shopcargo::away() || super::worn::in_a_car()) {
+        return "Your backpack isn't with you. Get it first. It's marked on the map.".into();
+    }
+    let h = s.kept.picks_up(MADE[w]);
+    PACKED[w].store(0, Ordering::Relaxed);
+    if h.n == 0 {
+        return "There is nothing packed.".into();
+    }
+    tracing::info!("alley: he takes the bag at {w}: {h:?}; on him now {:?}", s.kept.bag.map(|h| h.n));
+    format!("You have {}. Buyers will text you. If you die with the bag, it's gone.", some_of(MADE[w], h.n))
+}
+
+/// He wears a bag with goods: Raymond can have it back.
+static WEARS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn wears_bag() -> bool {
+    WEARS.load(Ordering::Relaxed)
+}
+
+/// The bag back to Raymond (the owner, 2027-01-01: "have option to return it to
+/// raymond too"), everything to the stock it came from: what to tell him.
+pub(crate) fn gives_back(who: &str) -> String {
+    let Ok(mut s) = STATE.try_lock() else { return "Try again in a moment.".into() };
+    if !s.with_bag {
+        return "Your backpack isn't with you.".into();
+    }
+    let acid = whole::told()[2].owned;
+    let gone = s.kept.empties(acid);
+    WEARS.store(false, Ordering::Relaxed);
+    if gone.is_empty() {
+        return format!("{who} can't store that. Sell it first.");
+    }
+    // (The acid lab keeps its own stock: asked for, done with this one free.)
+    if gone.iter().any(|g| g.0 == SHEETS) {
+        whole::unpacks();
+    }
+    tracing::info!("alley: the bag back to {who}: {gone:?}; left in it {:?}", s.kept.bag.map(|h| h.n));
+    format!("{} back in your stock.", gone.iter().map(|&(i, n)| some_of(i, n)).collect::<Vec<_>>().join(", "))
+}
+
+/// Grams of meth (1) or sheets (2) that his backpack has room for; the last
+/// known while the alley is busy.
+pub(crate) fn has_room(w: usize) -> u32 {
+    static LAST: [AtomicU32; cooks::PLACES] = [const { AtomicU32::new(0) }; cooks::PLACES];
+    if let Ok(s) = STATE.try_lock() {
+        LAST[w].store(s.kept.fits(MADE[w]), Ordering::Relaxed);
+    }
+    LAST[w].load(Ordering::Relaxed)
+}
+
+/// What lab `w` has made, packed and on his back in one go (he stands there;
+/// from the app it waits for him), in the one bag for all he sells. In lots of
+/// `each`; `h` keeps what does not go in. The words.
+pub(crate) fn packs_here(w: usize, h: &mut Heap, each: u32) -> String {
+    let Ok(mut s) = STATE.try_lock() else { return "Try again in a moment.".into() };
+    if (s.kept.has_bag() || crate::shopcargo::of_a_job()) && (crate::shopcargo::away() || super::worn::in_a_car()) {
+        return "Your backpack isn't with you. Get it first. It's marked on the map.".into();
+    }
+    let n = s.kept.packs_up(MADE[w], h, each);
+    if n == 0 {
+        return "Your backpack is full. Sell some of it first.".into();
+    }
+    tracing::info!("alley: {} packed at the lab, {} left there; on him now {:?}", some_of(MADE[w], n), h.n, s.kept.bag.map(|h| h.n));
+    format!("You packed {}. Buyers will text you. If you die with the bag, it's gone.", some_of(MADE[w], n))
+}
+
+/// Of La Casita's stock in its crate: the grams no buyer waits for, and those
+/// his backpack has room for; the last known while the alley is busy.
+pub(crate) fn in_the_crate() -> [u32; 2] {
+    static LAST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+    if let Ok(s) = STATE.try_lock() {
+        LAST[0].store(s.kept.free(CRACK) / 10, Ordering::Relaxed);
+        LAST[1].store(s.kept.fits(CRACK) / 10, Ordering::Relaxed);
+    }
+    [0, 1].map(|i| LAST[i].load(Ordering::Relaxed))
+}
+
+/// All of that on his back, as much as goes in: the words.
+pub(crate) fn packs_crate() -> String {
+    let mut h = {
+        let Ok(mut s) = STATE.try_lock() else { return "Try again in a moment.".into() };
+        let n = s.kept.free(CRACK);
+        s.kept.out(CRACK, n)
+    };
+    let text = packs_here(0, &mut h, 1);
+    state().kept.back(CRACK, h);
+    text
+}
+
+/// Sheets out of the acid lab's stock (the empire's), packed: the words.
+pub(crate) fn packs_sheets(stock: &mut Heap, n: u32) -> String {
+    let Ok(mut s) = STATE.try_lock() else { return "Try again in a moment.".into() };
+    let n = n.min(s.kept.fits(SHEETS)).min(stock.n);
+    if n == 0 {
+        return if stock.n == 0 { "No stock to pack.".into() } else { "Your backpack is full. Sell some of it first.".into() };
+    }
+    s.packed(SHEETS, stock.take(n))
+}
+
+/// And back from there.
+pub(crate) fn unpacks_sheets() -> Option<Heap> {
+    let mut s = STATE.try_lock().ok()?;
+    Some(std::mem::take(&mut s.kept.packed[SHEETS]))
+}
+
+/// What a cook made, `n` of it, into the stock of crack (0) or meth (1).
+pub(crate) fn cooked(w: usize, n: u32) {
+    let mut s = state();
+    s.kept.back(MADE[w], Heap { n, cook: n });
+}
+
+/// Batches there is room for, of crack or meth.
+pub(crate) fn batch_room(w: usize) -> u32 {
+    let s = state();
+    room(MADE[w]).saturating_sub(s.kept.stash[MADE[w]]) / cooks::MAKES[w]
+}
+
+/// The bag on his back, its worth, and what became of it: once a look.
+///
+/// # Safety
+/// As `tick`.
+unsafe fn carries(image: usize, me: Entity, s: &mut State, now: u64) {
+    if let Some(paid) = crate::shopcargo::sold() {
+        tracing::info!("alley: the whole bag sold for {paid}: {:?}", s.kept.bag);
+        s.kept.bag = Default::default();
+        s.kept.deals += 1;
+        s.kept.tidy();
+    }
+    let has = s.kept.has_bag();
+    let away = crate::shopcargo::away() || super::worn::in_a_car();
+    if has {
+        // SAFETY: by contract.
+        let down = unsafe { call(image + DEAD_OR_DYING, &[me[0], me[1], 1])[0] & 0xff != 0 || call(image + BUSTED, &[me[0], me[1], 1])[0] & 0xff != 0 };
+        if down && !away && !s.fallen {
+            tracing::info!("alley: he went down with the bag: {:?} gone", s.kept.bag);
+            s.kept.bag = Default::default();
+            s.kept.tidy();
+            menu::status("You lost your backpack and everything in it.");
+            respect::loses();
+        }
+        s.fallen = down;
+    }
+    let has = s.kept.has_bag();
+    s.with_bag = has && !away;
+    WEARS.store(s.with_bag, Ordering::Relaxed);
+    let full = ((0..N).map(|i| weight(i, s.kept.bag[i].n)).sum::<u32>()).max(1);
+    let worth = s.kept.whole_worth();
+    crate::shopcargo::hold(has.then(|| crate::shopcargo::Load { worth, full: worth * i64::from(BAG_ROOM) / i64::from(full) }), now);
+    for (w, n) in PACKED.iter().enumerate() {
+        n.store(s.kept.packed[MADE[w]].n, Ordering::Relaxed);
     }
 }
 
@@ -1297,8 +1780,21 @@ impl State {
 /// On the hook's script thread, `original` the handler that gives his ped.
 pub(crate) unsafe fn tick(image: usize, original: usize) {
     let now = crate::shop::now_ms();
-    let Ok(mut g) = STATE.try_lock() else { return };
+    let packs = PACKS.try_lock().ok().and_then(|mut p| p.take());
+    // (What he cooked and left on the bench is his to sell too.)
+    if packs.is_some_and(|p| p.0 == CRACK) {
+        super::casita::clears_tray();
+    }
+    let Ok(mut g) = STATE.try_lock() else {
+        if let Some(p) = packs {
+            *PACKS.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+        }
+        return;
+    };
     let s = &mut *g;
+    if let Some((i, n)) = packs {
+        menu::status(s.packs(i, n));
+    }
     if now < s.next || !modsave::ready() {
         return;
     }
@@ -1324,8 +1820,9 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         let pos = unplace(&call(image + GET_COORDS, &[me[0], me[1], 1]));
         s.pos = pos;
         s.house = super::trap::owned();
+        carries(image, me, s, now);
         s.clock(pos, now);
-        asked(s);
+        asked(image, s);
         orders(image, inventory, s, now);
         deal(image, me, s, pos, now);
         if now >= s.page {
@@ -1336,28 +1833,47 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
 }
 
 /// What he pressed in the app.
-fn asked(s: &mut State) {
+///
+/// # Safety
+/// As `tick`.
+unsafe fn asked(image: usize, s: &mut State) {
     match alleylist::take_ask() {
         None => {}
-        Some(Press::Switch(CRACK)) if !s.house => menu::status("Buy La Casita in Underworld first."),
+        Some(Press::Switch(CRACK)) => s.kept.flip(MAP),
         Some(Press::Switch(i)) if i < N => {
             s.kept.on ^= 1 << i;
             s.kept.tidy();
         }
         Some(Press::Switch(_)) => {}
-        // (Tyrone's own state isn't asked for under this one: he looks.)
-        Some(Press::Way(CRACK, 0)) if s.house => super::trap::flip(),
-        Some(Press::Way(CRACK, k @ 1..=2)) if s.house => s.kept.flip(if k == 1 { DOOR } else { MAP }),
-        // (Only asked for: it is done with this state free again.)
-        Some(Press::Way(CRACK, 3)) if s.house => whole::asked(0),
-        Some(Press::Way(CRACK, 4)) if s.house => whole::asked_north(0),
-        Some(Press::Way(METH, 0)) => {
-            s.kept.on ^= 1 << METH;
-            s.kept.tidy();
+        Some(Press::Supplies(0, p)) if s.house && p < LOADS.len() => {
+            if s.paying.is_some() || s.juan.wants.is_some() {
+                menu::status("Juan is busy with your last order. Try again in a moment.");
+            } else {
+                (s.juan.drug, s.juan.wants) = (None, Some((HOUSE_SUPPLIES, p)));
+            }
         }
-        Some(Press::Way(METH, 1)) if whole::meth_lab() => whole::asked(1),
-        Some(Press::Way(METH, 2)) if whole::meth_lab() => whole::asked_north(1),
-        Some(Press::Way(METH, 3)) if whole::meth_lab() => whole::add(),
+        Some(Press::Supplies(w, _)) if (1..cooks::PLACES).contains(&w) => whole::buys(w),
+        Some(Press::Cook(w)) if w < cooks::PLACES => whole::hires(w),
+        Some(Press::Pack(2, n)) => whole::packs(n),
+        Some(Press::Pack(w, n)) if w < 2 => *PACKS.lock().unwrap_or_else(|e| e.into_inner()) = Some((MADE[w], n)),
+        Some(Press::Unpack(2)) => whole::unpacks(),
+        Some(Press::Unpack(w)) if w < 2 => {
+            let h = std::mem::take(&mut s.kept.packed[MADE[w]]);
+            s.kept.back(MADE[w], h);
+            menu::status(format!("{} back in your stock.", some_of(MADE[w], h.n)));
+        }
+        Some(Press::Supplies(..) | Press::Cook(_) | Press::Pack(..) | Press::Unpack(_) | Press::Place(_)) => {}
+        // SAFETY: by contract.
+        Some(Press::Whole) => unsafe { crate::shop::waypoint::mark_at(image, crate::shopempire::nearest_buyer(s.pos)) },
+        // (Tyrone's own state isn't asked for under this one: he looks.)
+        Some(Press::Lab(0, alleylist::TYRONE)) if s.house => super::trap::flip(),
+        Some(Press::Lab(1, alleylist::TYRONE)) => super::dealer::flip(super::dealer::METH),
+        Some(Press::Lab(2, alleylist::TYRONE)) => super::dealer::flip(super::dealer::ACID),
+        Some(Press::Lab(0, alleylist::DOOR)) if s.house => s.kept.flip(DOOR),
+        // (Only asked for: it is done with this state free again.)
+        Some(Press::Lab(1, alleylist::ADD)) => whole::add(),
+        Some(Press::Lab(w, alleylist::NORTH)) if w < cooks::PLACES => whole::asked_north(w),
+        Some(Press::Lab(..)) => {}
         Some(Press::Way(i, 0)) if i < CRACK => {
             s.kept.on ^= 1 << i;
             s.kept.tidy();
@@ -1402,37 +1918,33 @@ unsafe fn orders(image: usize, inventory: u32, s: &mut State, now: u64) {
         if o.charged() {
             bought(s, i, p, now);
         } else {
-            tracing::info!("alley: the cartel was not paid: {}", o.why());
+            tracing::info!("alley: Juan was not paid: {}", o.why());
             refused(s, now);
         }
         return;
     }
     let Some((i, p)) = s.juan.wants else { return };
-    let house = i == HOUSE_SUPPLIES;
-    let price = if house { LOADS[p].2 } else { cost(i, p) };
-    if house && super::trap::supplies() + super::trap::coming() + LOADS[p].1 > super::trap::SUPPLY_CAP {
+    let price = LOADS[p].2;
+    if super::trap::supplies() + super::trap::coming() + LOADS[p].1 > super::trap::SUPPLY_CAP {
         (s.juan.wants, s.juan.drug) = (None, None);
         s.juan.soon(now, 900, format!("too much for that little house. {} batches is the most. use what you got", super::trap::SUPPLY_CAP));
-    } else if !house && s.kept.stash[i] + packs(i)[p].1 > room(i) {
-        (s.juan.wants, s.juan.drug) = (None, None);
-        s.juan.soon(now, 900, format!("you got enough {}. sell that first", plain(i)));
     } else if menu::free() {
         bought(s, i, p, now);
     } else if shopmoney::idle() {
         // SAFETY: by contract.
-        match unsafe { shopmoney::start(image, inventory, Money::Charge(price), if house { "Juan" } else { "the cartel" }) } {
+        match unsafe { shopmoney::start(image, inventory, Money::Charge(price), "Juan") } {
             // (Mostly over at once: then what he paid for is his before anything
             // is saved.)
             Ok(t) => match shopmoney::take(t) {
                 Some(o) if o.charged() => bought(s, i, p, now),
                 Some(o) => {
-                    tracing::info!("alley: the cartel was not paid: {}", o.why());
+                    tracing::info!("alley: Juan was not paid: {}", o.why());
                     refused(s, now);
                 }
                 None => s.paying = Some((i, p, t)),
             },
             Err(why) => {
-                tracing::info!("alley: the cartel was not paid: {why}");
+                tracing::info!("alley: Juan was not paid: {why}");
                 refused(s, now);
             }
         }
@@ -1450,7 +1962,7 @@ pub(crate) fn takes_crack(n: u32, each: u32) -> Option<u32> {
     let mut s = STATE.try_lock().ok()?;
     let bags = fits(room(CRACK).saturating_sub(s.kept.stash[CRACK]) / 10, n, each);
     let n = bags * each;
-    s.kept.stash[CRACK] += n * 10;
+    s.kept.back(CRACK, Heap { n: n * 10, cook: 0 });
     tracing::info!("alley: {n}g of crack from La Casita, {} now", amount(CRACK, s.kept.stash[CRACK]));
     Some(bags)
 }
@@ -1478,7 +1990,7 @@ pub(crate) fn takes_meth(n: u32, each: u32, fresh: bool) -> Option<(u32, bool)> 
     if fresh && n > 0 && s.kept.stash[METH] == 0 {
         s.kept.on |= 1 << METH;
     }
-    s.kept.stash[METH] += n;
+    s.kept.back(METH, Heap { n, cook: 0 });
     tracing::info!("alley: {n}g of meth from his lab, {}g now", s.kept.stash[METH]);
     Some((bags, s.kept.on(METH)))
 }
@@ -1505,28 +2017,40 @@ pub(crate) fn crack_grams() -> u32 {
     state().kept.stash[CRACK] / 10
 }
 
+/// A gram of it by the man at the lab (shopdealer.rs).
+pub(crate) fn meth_by_dealer() -> u32 {
+    super::dealer::a_gram(price(METH))
+}
+
+pub(crate) fn acid_by_dealer() -> u32 {
+    super::dealer::a_gram(price(SHEETS))
+}
+
 /// What of the meth no buyer waits for, and `n` grams of it gone wholesale.
 pub(crate) fn meth_free() -> u32 {
     state().kept.free(METH)
 }
 
-pub(crate) fn sells_meth(n: u32) -> bool {
+pub(crate) fn sells_meth(n: u32) -> Option<Heap> {
     let mut s = state();
-    let ok = s.kept.free(METH) >= n;
-    if ok {
-        s.kept.stash[METH] -= n;
-    }
-    ok
+    (s.kept.free(METH) >= n).then(|| s.kept.out(METH, n))
 }
 
-/// Tyrone sells `n` grams of it.
-pub(crate) fn sells_crack(n: u32) -> bool {
+/// `n` grams of crack are sold, by Tyrone or up north.
+pub(crate) fn sells_crack(n: u32) -> Option<Heap> {
     let mut s = state();
-    let ok = s.kept.free(CRACK) >= n * 10;
-    if ok {
-        s.kept.stash[CRACK] -= n * 10;
-    }
-    ok
+    (s.kept.free(CRACK) >= n * 10).then(|| s.kept.out(CRACK, n * 10))
+}
+
+/// Back from the airfield: crack (0) or meth (1), as much as there is room for.
+/// In whole lots of `each`.
+pub(crate) fn given_back(w: usize, h: Heap, each: u32) -> Option<Heap> {
+    let mut s = STATE.try_lock().ok()?;
+    let mut h = h;
+    let fits = room(MADE[w]).saturating_sub(s.kept.stash[MADE[w]]) / each * each;
+    let got = h.take(fits);
+    s.kept.back(MADE[w], got);
+    Some(got)
 }
 
 /// Whether he sells it himself, on Silk Alley.
@@ -1550,21 +2074,11 @@ fn refused(s: &mut State, now: u64) {
 }
 
 fn bought(s: &mut State, i: usize, p: usize, now: u64) {
-    if i == HOUSE_SUPPLIES {
-        super::trap::ordered(LOADS[p].1);
-        tracing::info!("alley: supplies for La Casita from Juan: {}", LOADS[p].0);
-        (s.juan.wants, s.juan.drug) = (None, None);
-        let t = s.juan.way(&["okay. ill give it to tyrone", "ok. tyrone gets it in a minute", "okay. im giving it to tyrone. tell him open the door this time", "paid. ok. ill bring it to tyrone"]);
-        s.juan.soon(now, 900, t);
-        return;
-    }
-    let n = packs(i)[p].1;
-    s.kept.stash[i] += n;
-    tracing::info!("alley: from the cartel: {}", some(i, n));
+    super::trap::ordered(LOADS[p].1);
+    tracing::info!("alley: supplies {i} for La Casita from Juan: {}", LOADS[p].0);
     (s.juan.wants, s.juan.drug) = (None, None);
-    let t = s.juan.way(&["sent. itll be in your stock shortly", "sent. check your stock", "money is good. sent", "done. wash your hands after", "on its way. we never spoke", "paid. sent. easy"]);
+    let t = s.juan.way(&["okay. ill give it to raymond", "ok. raymond gets it in a minute", "okay. im giving it to raymond. tell him open the door this time", "paid. ok. ill bring it to raymond"]);
     s.juan.soon(now, 900, t);
-    s.juan.soon(now, 2_100, "anything else".into());
 }
 
 /// The line by the one who waits, and the deal.
@@ -1589,6 +2103,18 @@ unsafe fn deal(image: usize, me: Entity, s: &mut State, pos: Pos, now: u64) {
     if s.said.as_ref().is_some_and(|x| now >= x.1) {
         s.said = None;
     }
+    // His bag in a car he stands by.
+    if s.kept.has_bag() && !crate::shopcargo::of_a_job() && super::worn::at_trunk() {
+        let other = super::worn::other_bag();
+        let line = if other { "Put your other bag down first, then take the backpack.".into() } else { format!("Hold Y   {}", super::grouper::TAKE_PACK) };
+        shopprompt::offer_at(Source::Alley, Some((0.0, line)), super::worn::trunk());
+        if pressed && !other {
+            tracing::info!("alley: he takes the backpack out of the trunk");
+            super::worn::take_out();
+        }
+        *BESIDE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return;
+    }
     let near = s.actor.as_ref().filter(|a| a.phase.open() && a.fell.is_none() && a.entity != [0; 2]).map(|a| (a.order, (a.at[0] - pos[0]).hypot(a.at[1] - pos[1]), (a.at[2] - pos[2]).abs())).filter(|x| x.1 < TALK && x.2 < 2.5);
     // SAFETY: by contract, throughout.
     let (wanted, riding) = unsafe { (call(image + GET_WANTED, &me)[0] as i32, call(image + IN_ANY_VEHICLE, &[me[0], me[1], 0, 0, 0])[0] & 0xff != 0) };
@@ -1603,12 +2129,17 @@ unsafe fn deal(image: usize, me: Entity, s: &mut State, pos: Pos, now: u64) {
         shopprompt::offer(Source::Alley, Some((d, "They won't deal with cops around. Lose them first.".into())));
         return;
     }
+    let bag = from_bag(o.drug, o.spot);
+    if bag && crate::shopcargo::away() {
+        shopprompt::offer(Source::Alley, Some((d, "Your bag isn't with you. It is marked on the map.".into())));
+        return;
+    }
     shopprompt::offer(Source::Alley, Some((d, format!("Hold Y   Sell {what} for {}", money(o.pay.into())))));
     if !pressed {
         return;
     }
-    if s.kept.stash[o.drug] < o.n {
-        s.tell(now, format!("You don't have {what} in your stock."));
+    if if bag { s.kept.bag[o.drug].n } else { s.kept.stash[o.drug] } < o.n {
+        s.tell(now, format!("You don't have {what} {}.", if bag { "in your bag" } else { "in your stock" }));
         return;
     }
     if let Some(a) = s.actor.as_mut() {
@@ -1622,7 +2153,8 @@ unsafe fn deal(image: usize, me: Entity, s: &mut State, pos: Pos, now: u64) {
 /// As `tick`.
 unsafe fn settle(image: usize, me: Entity, s: &mut State, o: Order, now: u64) {
     let what = some(o.drug, o.n);
-    if s.kept.stash[o.drug] < o.n || !s.kept.orders.iter().any(|x| x.id == o.id) {
+    let bag = from_bag(o.drug, o.spot);
+    if if bag { s.kept.bag[o.drug].n } else { s.kept.stash[o.drug] } < o.n || !s.kept.orders.iter().any(|x| x.id == o.id) {
         if let Some(a) = s.actor.as_mut() {
             a.phase = Phase::WalkOff;
         }
@@ -1630,7 +2162,7 @@ unsafe fn settle(image: usize, me: Entity, s: &mut State, o: Order, now: u64) {
     }
     // SAFETY: by contract.
     let wanted = unsafe { call(image + GET_WANTED, &me)[0] as i32 };
-    s.kept.stash[o.drug] -= o.n;
+    let gone = if bag { s.kept.bag[o.drug].take(o.n) } else { s.kept.out(o.drug, o.n) };
     s.kept.orders.retain(|x| x.id != o.id);
     s.kept.tidy();
     s.kept.deals += 1;
@@ -1653,15 +2185,17 @@ unsafe fn settle(image: usize, me: Entity, s: &mut State, o: Order, now: u64) {
         }
         ROBBER => {
             tracing::info!("alley: a robber took {what}");
-            s.taken = Some((o.drug, o.n));
+            s.taken = Some((o.drug, gone, bag));
             super::gang::come(super::gang::size(o.pay), o.seed);
             s.tell(now, format!("You're being robbed! Take down the buyer to get your {} back.", plain(o.drug)));
             Phase::Turn
         }
         _ => {
-            crate::shopbank::put(o.pay.into(), "Street deal");
-            tracing::info!("alley: {what} sold for {}, deal {}", o.pay, s.kept.deals);
-            s.tell(now, format!("Sold {what} for {}. It's in your bank.", money(o.pay.into())));
+            let cut = gone.cut(o.pay.into());
+            let mine = i64::from(o.pay) - cut;
+            crate::shopbank::put(mine, "Street deal");
+            tracing::info!("alley: {what} sold for {}, {cut} of it the cook's, deal {}", o.pay, s.kept.deals);
+            s.tell(now, if cut > 0 { format!("Sold {what}. {} is in your bank, {} went to your cook.", money(mine), money(cut)) } else { format!("Sold {what} for {}. It's in your bank.", money(mine)) });
             Phase::WalkOff
         }
     };
@@ -1777,6 +2311,29 @@ pub(super) unsafe fn maker_tick(image: usize, maker: super::Maker, me: Entity, p
         things::away(props, true, true, now);
     }
     let order = s.kept.going().filter(|_| modsave::ready());
+    if !s.leaving.is_empty() && now >= s.swept {
+        s.swept = now + 400;
+        let pos = s.pos;
+        // SAFETY: by contract; only buyers made here.
+        s.leaving.retain(|&(e, house)| unsafe {
+            if call(image + DOES_EXIST, &e)[0] & 0xff == 0 {
+                return false;
+            }
+            let out = out_of_sight(image, e, house, pos);
+            if out {
+                taken_away(image, e);
+            }
+            !out
+        });
+    }
+    // The next one does not wait till the one before is out of sight.
+    if let (Some(o), Some(a)) = (order, s.actor.as_ref())
+        && makes_way(a.phase, a.order.id == o.id, a.entity != [0; 2], a.bag_till, now, s.leaving.len())
+    {
+        tracing::info!("alley: the buyer {} walks off, the next one is {}", a.order.id, o.id);
+        s.leaving.push((a.entity, a.order.spot == HOUSE));
+        s.actor = None;
+    }
     if order.is_none() && s.actor.is_none() {
         return;
     }
@@ -1896,6 +2453,34 @@ pub(super) unsafe fn maker_tick(image: usize, maker: super::Maker, me: Entity, p
         if let Some((task, holder)) = staff::ask(image, maker, model, at) {
             s.actor = Some(Actor { order: o, task: Some((task, holder, now)), entity: [0; 2], at, phase: Phase::Waits, bag_till: u64::MAX, goes: from.map(|_| door), best: (f32::MAX, now), fell: None });
         }
+    }
+}
+
+/// Whether the one he is done with makes way for the next (`same`: it is his
+/// own order still). His bag is put away first; `bag_till` MAX: he has none.
+fn makes_way(phase: Phase, same: bool, made: bool, bag_till: u64, now: u64, leaving: usize) -> bool {
+    phase == Phase::Gone && !same && made && (bag_till == u64::MAX || now >= bag_till) && leaving < LEAVING_MOST
+}
+
+/// # Safety
+/// As `call`; `e` is there.
+unsafe fn out_of_sight(image: usize, e: Entity, house: bool, pos: Pos) -> bool {
+    // SAFETY: by contract.
+    unsafe {
+        let q = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
+        let far = (q[0] - pos[0]).hypot(q[1] - pos[1]);
+        far > 130.0 || far > if house { 25.0 } else { 50.0 } && super::guards::unseen(image, pos, [q[0], q[1], q[2] - 1.0])
+    }
+}
+
+/// # Safety
+/// As `call`; `e` was made here and is there.
+unsafe fn taken_away(image: usize, e: Entity) {
+    let mut h = e;
+    // SAFETY: by contract.
+    unsafe {
+        call(image + MISSION_ENTITY, &[e[0], e[1], 1, 1]);
+        call(image + DELETE_PED, &[h.as_mut_ptr() as u64]);
     }
 }
 
@@ -2190,8 +2775,8 @@ unsafe fn actor(image: usize, me: Entity, s: &mut State, order: Option<Order>, p
                         back(s, now);
                         return;
                     }
-                    if let Some((i, n)) = s.taken.take() {
-                        tracing::info!("alley: the robber got away with {} (health {health} of {}, limp {limp}, {far:.0} m off)", some(i, n), s.whole);
+                    if let Some((i, h, _)) = s.taken.take() {
+                        tracing::info!("alley: the robber got away with {} (health {health} of {}, limp {limp}, {far:.0} m off)", some(i, h.n), s.whole);
                         s.tell(now, format!("He got away with your {}.", plain(i)));
                     }
                     return;
@@ -2204,15 +2789,10 @@ unsafe fn actor(image: usize, me: Entity, s: &mut State, order: Option<Order>, p
             }
             // (At the trap house the next one waits for his place: there he is
             // gone sooner. Never while he sees him, unless very far.)
-            Phase::Gone => far > 130.0 || far > if a.order.spot == HOUSE { 25.0 } else { 50.0 } && {
-                let q = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
-                super::guards::unseen(image, pos, [q[0], q[1], q[2] - 1.0])
-            },
+            Phase::Gone => out_of_sight(image, e, a.order.spot == HOUSE, pos),
         };
         if gone {
-            let mut h = e;
-            call(image + MISSION_ENTITY, &[e[0], e[1], 1, 1]);
-            call(image + DELETE_PED, &[h.as_mut_ptr() as u64]);
+            taken_away(image, e);
             tracing::info!("alley: the buyer {} is taken away", a.order.id);
             s.actor = None;
         }
@@ -2323,6 +2903,36 @@ unsafe fn hands(image: usize, me: Entity, e: Entity, pos: Pos, robs: bool, props
     }
 }
 
+/// Asks for the two clips of a hand-over (a cop's at a car's window too).
+///
+/// # Safety
+/// As `maker_tick`.
+pub(super) unsafe fn hand_clips(image: usize) {
+    if image + ASK_DICT != 0 {
+        for d in [GIVE_DICT, TAKE_DICT] {
+            // SAFETY: by contract.
+            unsafe { call(image + ASK_DICT, &[u64::from(crate::shop::joaat(d))]) };
+        }
+    }
+}
+
+/// `who` holds something out, or takes it: whether the clip was there.
+///
+/// # Safety
+/// As `maker_tick`; `who` is there.
+pub(super) unsafe fn hand_clip(image: usize, who: Entity, gives: bool) -> bool {
+    let dict = crate::shop::joaat(if gives { GIVE_DICT } else { TAKE_DICT });
+    // SAFETY: by contract; the settings as in `hands`.
+    unsafe {
+        if image + HAS_DICT == 0 || image + PLAY_CLIP == 0 || call(image + HAS_DICT, &[u64::from(dict)])[0] & 0xff == 0 {
+            return false;
+        }
+        let mut b = Block(clip_block(dict, crate::shop::joaat(HAND_CLIP)));
+        call(image + PLAY_CLIP, &[who[0], who[1], b.0.as_mut_ptr() as u64]);
+    }
+    true
+}
+
 #[repr(align(16))]
 struct Block([u8; 0x100]);
 
@@ -2348,9 +2958,10 @@ fn clip_block(dict: u32, clip: u32) -> [u8; 0x100] {
 
 /// What a robber took, back in the stash.
 fn back(s: &mut State, now: u64) {
-    if let Some((i, n)) = s.taken.take() {
-        s.kept.stash[i] += n;
-        tracing::info!("alley: {} back from the robber", some(i, n));
+    if let Some((i, h, bag)) = s.taken.take() {
+        if bag { s.kept.bag[i].add(h) } else { s.kept.back(i, h) }
+        tracing::info!("alley: {} back from the robber", some(i, h.n));
+        respect::gains(respect::ROBBER_DOWN);
         s.tell(now, format!("You got your {} back.", plain(i)));
     }
 }
@@ -2360,7 +2971,15 @@ mod tests {
     use super::*;
 
     fn fresh() -> State {
-        State { kept: Kept::default(), generation: 0, epoch: 1_000_000, next: 0, page: 0, dice: 77, actor: None, ground: None, ground_since: None, look: 0, skip: 0, paying: None, said: None, taken: None, limp: None, whole: 1, pos: [0.0; 3], juan: Juan::new(), house: true, beside: false }
+        State { kept: Kept::default(), generation: 0, epoch: 1_000_000, next: 0, page: 0, dice: 77, actor: None, leaving: Vec::new(), swept: 0, ground: None, ground_since: None, look: 0, skip: 0, paying: None, said: None, taken: None, with_bag: true, fallen: false, limp: None, whole: 1, pos: [0.0; 3], juan: Juan::new(), house: true, beside: false }
+    }
+
+    #[test]
+    fn the_next_buyer_does_not_wait_for_the_last_to_be_gone() {
+        let way = |phase, same, bag, n| makes_way(phase, same, true, bag, 100, n);
+        assert!(way(Phase::Gone, false, 100, 0) && way(Phase::Gone, false, u64::MAX, 3));
+        assert!(!way(Phase::Gone, true, 0, 0) && !way(Phase::Gone, false, 101, 0) && !way(Phase::Gone, false, 0, LEAVING_MOST));
+        assert!(!way(Phase::Fights { told: 0 }, false, 0, 0) && !way(Phase::WalkOff, false, 0, 0) && !way(Phase::Waits, false, 0, 0));
     }
 
     #[test]
@@ -2400,13 +3019,8 @@ mod tests {
         for (i, d) in DRUGS.iter().take(CRACK).enumerate() {
             assert!(!DRUGS[..i].iter().any(|x| x.name == d.name));
             assert!(d.street > d.cartel * 2 && d.street < d.cartel * 3, "{}", d.name);
-            let each: Vec<f64> = (0..4).map(|p| f64::from(cost(i, p)) / f64::from(packs(i)[p].1)).collect();
-            assert!(each.windows(2).all(|w| w[1] < w[0]), "{}: {each:?}", d.name);
-            // A quarter of the deals go wrong: it still pays.
-            assert!(f64::from(d.street) * 0.75 > each[0] * 1.5);
         }
         assert_eq!((some(6, 28).as_str(), some(3, 57).as_str(), some(4, 14).as_str()), ("28g of crystal", "57 pills", "14 tabs of acid"));
-        assert_eq!((cost(6, 0), cost(7, 3)), (2_128, 140_250));
     }
 
     #[test]
@@ -2414,21 +3028,104 @@ mod tests {
         use super::super::flight;
         for i in 0..CRACK {
             let brings = flight::pays(cargo_worth(i, 1_000)) as f64 / 1_000.0;
-            // Dearer than any package; less than to buyers one by one.
-            assert!(brings > f64::from(cost(i, 0)) / f64::from(packs(i)[0].1) * 1.3, "{}: {brings}", DRUGS[i].name);
+            // Less than to buyers one by one.
             assert!(brings < f64::from(DRUGS[i].street), "{}: {brings}", DRUGS[i].name);
         }
         assert_eq!((flight::pays(cargo_worth(7, 500)), cargo(3, 500)), (147_000, "500 pills".to_owned()));
     }
 
     #[test]
-    fn an_order_of_the_cartel_comes_and_is_listed_by_him() {
+    fn what_juan_sold_him_stays_his() {
         let mut s = fresh();
-        bought(&mut s, 6, 2, 0);
-        assert_eq!((s.kept.stash[6], s.view().stash.len(), s.kept.on(6)), (453, 2, false));
+        s.kept.stash[6] = 453;
+        let v = s.view();
+        assert_eq!((v.rest.len(), v.rest[0].have.as_str(), v.rest[0].ways.len()), (1, "453g", 2));
         assert!(s.writes([0.0; 3]).is_none());
-        s.kept.on = 1 << 6;
+        // (From the stock: no bag for those.)
+        (s.kept.on, s.with_bag) = (1 << 6, false);
         assert!(s.writes([0.0; 3]).is_some());
+    }
+
+    #[test]
+    fn the_bag_goes_back_to_raymond() {
+        let mut s = fresh();
+        s.kept.bag[CRACK] = Heap { n: 2_000, cook: 500 };
+        s.kept.bag[METH] = Heap { n: 40, cook: 0 };
+        s.kept.bag[SHEETS] = Heap { n: 6, cook: 2 };
+        assert_eq!(s.kept.empties(false), [(CRACK, 2_000), (METH, 40)].into_iter().collect::<Vec<_>>());
+        assert_eq!((s.kept.stash[CRACK], s.kept.cooked[CRACK], s.kept.stash[METH], s.kept.bag[SHEETS].n), (2_000, 500, 40, 6));
+        assert_eq!(s.kept.empties(true), [(SHEETS, 6)]);
+        assert_eq!(s.kept.packed[SHEETS], Heap { n: 6, cook: 2 });
+        assert!(!s.kept.has_bag());
+    }
+
+    #[test]
+    fn the_bag_is_packed_taken_and_sold_from() {
+        let mut s = fresh();
+        (s.kept.stash[CRACK], s.kept.cooked[CRACK]) = (4_000, 1_000);
+        // In the stock it is for nobody on the map.
+        s.kept.on = 1 << CRACK;
+        s.kept.not = DOOR;
+        assert!(s.writes([0.0; 3]).is_none());
+        assert!(s.packs(CRACK, 2_000).starts_with("200g of crack packed"));
+        assert_eq!((s.kept.stash[CRACK], s.kept.cooked[CRACK], s.kept.packed[CRACK]), (2_000, 500, Heap { n: 2_000, cook: 500 }));
+        assert!(s.writes([0.0; 3]).is_none() && !s.kept.has_bag());
+        let mut acid = Heap { n: 20, cook: 20 };
+        assert_eq!((s.kept.fits(SHEETS), s.kept.fits(METH)), (80, 800));
+        {
+            // (More of it each time, beside what he has of the others.)
+            let was = (s.kept.bag, s.kept.on);
+            let mut h = Heap { n: 45, cook: 0 };
+            assert_eq!((s.kept.packs_up(METH, &mut h, 10), h.n, s.kept.bag[METH].n - was.0[METH].n, s.kept.on(METH)), (40, 5, 40, true));
+            let mut h = Heap { n: 12, cook: 12 };
+            assert_eq!((s.kept.packs_up(SHEETS, &mut h, 1), h.n, s.kept.bag[SHEETS].cook - was.0[SHEETS].cook), (12, 0, 12));
+            let mut h = Heap { n: 2_000, cook: 0 };
+            assert!(s.kept.packs_up(METH, &mut h, 10) > 0 && h.n > 0 && s.kept.packs_up(METH, &mut h, 10) == 0 && s.kept.bag[CRACK].n == was.0[CRACK].n);
+            (s.kept.bag, s.kept.on) = was;
+        }
+        s.packed(SHEETS, acid.take(6));
+        s.kept.on = 0;
+        s.kept.picks_up(CRACK);
+        s.kept.picks_up(SHEETS);
+        assert!(s.kept.on(CRACK) && s.kept.on(SHEETS) && s.kept.ways() & MAP != 0);
+        // 200 g at $100 and 6 sheets at $770, a quarter of it and all of it the
+        // cook's, who has 25 %.
+        assert_eq!(s.kept.whole_worth(), 20_000 - 1_250 + 4_620 - 1_155 - 5);
+        assert_eq!(Kept::parse(&s.kept.lines()), s.kept);
+        let b = s.bag().unwrap();
+        assert_eq!((b.full, b.lines.len(), b.lines[1].have.as_str(), b.cook), (26, 2, "6 sheets", true));
+        for _ in 0..500 {
+            while let Some(o) = s.writes([0.0; 3]) {
+                assert!(o.spot != HOUSE && matches!(o.drug, CRACK | SHEETS) && !said(&o)[1].is_empty());
+                assert!(o.drug != SHEETS || WANTS_SHEETS.contains(&o.n) && (o.n * 800..o.n * 1_600).contains(&o.pay), "{o:?}");
+            }
+            assert!((0..N).all(|i| s.kept.promised(i, true) <= s.kept.bag[i].n));
+            s.kept.orders.clear();
+        }
+        // In a car nobody new writes.
+        s.with_bag = false;
+        assert!(s.writes([0.0; 3]).is_none());
+        // (Full, and not a gram more.)
+        s.kept.stash[METH] = 1_000;
+        assert!(s.packs(METH, 1_000).starts_with("740g of meth"));
+        assert_eq!(s.kept.bag_room(), 0);
+        assert!(s.packs(METH, 10).contains("full"));
+        // Sold whole: those who waited for some of it are gone with it.
+        s.with_bag = true;
+        while s.writes([0.0; 3]).is_some() {}
+        assert!(!s.kept.orders.is_empty());
+        s.kept.bag = Default::default();
+        s.kept.tidy();
+        assert!(s.kept.orders.is_empty());
+    }
+
+    #[test]
+    fn a_heap_is_shared_out_with_its_cook() {
+        let mut h = Heap { n: 100, cook: 40 };
+        assert_eq!((h.take(50), h), (Heap { n: 50, cook: 20 }, Heap { n: 50, cook: 20 }));
+        assert_eq!((h.cut(1_000), h.take(999), h), (100, Heap { n: 50, cook: 20 }, Heap::NONE));
+        assert_eq!(amounts(95, 28), [28, 56, 84, 95]);
+        assert!(amounts(0, 28).is_empty());
     }
 
     #[test]
@@ -2436,7 +3133,7 @@ mod tests {
         let _alone = super::super::trap::ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = fresh();
         s.juan.clock(0);
-        assert_eq!((s.juan.offers(false).len(), s.juan.offers(true).len()), (CRACK, CRACK + 1));
+        assert_eq!((s.juan.offers(false).len(), s.juan.offers(true).len()), (1, 2));
         assert_eq!(s.juan.offers(true)[0], (A_DRUG + HOUSE_SUPPLIES as u8, "Supplies for La Casita".to_owned()));
         assert!(A_DRUG as usize + HOUSE_SUPPLIES < A_PACK as usize && HOUSE_SUPPLIES >= N);
         s.juan.drug = Some(HOUSE_SUPPLIES);
@@ -2447,37 +3144,28 @@ mod tests {
         bought(&mut s, HOUSE_SUPPLIES, 1, 1_000);
         assert_eq!((s.juan.wants, s.juan.drug, s.kept.stash, super::super::trap::coming()), (None, None, stash, before + 5));
         s.juan.clock(3_000);
-        assert!(s.juan.log.last().is_some_and(|l| l.1.contains("tyrone")));
+        assert!(s.juan.log.last().is_some_and(|l| l.1.contains("raymond")));
         super::super::trap::unordered(5);
     }
 
     #[test]
-    fn juan_is_asked_for_a_drug_then_for_a_size() {
+    fn juan_has_only_supplies_now() {
         let mut s = fresh();
         s.juan.clock(0);
-        assert_eq!((s.juan.unread, s.juan.log.len(), s.juan.replies().len()), (0, 2, CRACK));
-        s.juan.sent(A_PACK, 0);
-        assert_eq!(s.juan.log.len(), 2);
-        s.juan.sent(A_DRUG + 6, 0);
+        assert_eq!((s.juan.unread, s.juan.log.len()), (0, 2));
+        s.juan.sent(ASK_DRUGS, 0);
         s.juan.clock(1_000);
-        assert_eq!((s.juan.drug, s.juan.log.len(), s.juan.unread), (Some(6), 4, 1));
-        assert_eq!(s.juan.replies()[1].1, "Quarter pound, 113g: $8,158");
-        s.juan.sent(OTHER, 1_000);
-        assert_eq!(s.juan.drug, None);
-        s.juan.sent(A_DRUG + 6, 2_000);
-        s.juan.sent(A_PACK + 1, 3_000);
-        assert_eq!(s.juan.wants, Some((6, 1)));
-        // (Nothing more until that is done.)
-        let n = s.juan.log.len();
-        s.juan.sent(OTHER, 3_000);
-        assert_eq!(s.juan.log.len(), n);
-        bought(&mut s, 6, 1, 3_000);
-        assert_eq!((s.juan.wants, s.juan.drug, s.kept.stash[6]), (None, None, 113));
-        s.juan.clock(9_000);
-        assert!(s.juan.log.last().is_some_and(|l| l.1 == "anything else"));
+        assert_eq!((s.juan.drug, s.juan.wants, s.juan.log.len(), s.juan.unread), (None, None, 4, 1));
+        // (The house is his: asked there; without it only the first.)
+        let all = s.juan.replies();
+        s.juan.sent(all[0].0, 1_000);
+        if s.juan.drug.is_some() {
+            s.juan.sent(OTHER, 1_500);
+            assert_eq!(s.juan.drug, None);
+        }
         refused(&mut s, 9_000);
         s.juan.clock(12_000);
-        assert!(s.juan.log.len() <= LOG && s.juan.log.last().is_some_and(|l| l.1.contains("money")));
+        assert!(s.juan.log.len() <= LOG && s.juan.log.last().is_some_and(|l| l.1.contains("money") || l.1.contains("credit")));
     }
 
     #[test]
@@ -2618,7 +3306,7 @@ mod tests {
         assert_eq!([super::super::trap::a_gram(), a_gram(&ROCKS), a_gram(&FAR_ROCKS)], [120, 240, 290]);
         // Cocaine is the dearest a gram, of any size.
         let coke = DRUGS[7].street;
-        assert!(ROCKS.iter().chain(&FAR_ROCKS).all(|r| r.3 * 10 <= coke * r.0) && DRUGS.iter().all(|d| d.street <= coke));
+        assert!(ROCKS.iter().chain(&FAR_ROCKS).all(|r| r.3 * 10 <= coke * r.0) && DRUGS[..SHEETS].iter().all(|d| d.street <= coke));
         assert!(FAR_ROCKS.iter().all(|f| ROCKS.iter().filter(|r| r.0 == f.0).all(|r| f.3 * 10 >= r.3 * 12)));
         assert_eq!([some(CRACK, 2), some(CRACK, 35), some(CRACK, 2_240)], ["0.2g of crack (60 piece)", "3.5g of crack (8-ball)", "224g of crack"].map(String::from));
         // The whole grams of a save before dev261, and tenths since.
@@ -2626,7 +3314,7 @@ mod tests {
         assert_eq!(old.stash[CRACK], 2_240);
         let mut s = fresh();
         s.kept.stash[CRACK] = 2_237;
-        assert_eq!((s.kept.lines()[1].as_str(), s.view().stash[0].have.as_str()), ("alley d 8 units 223 tenths 2237 # Crack (La Casita)", "223.7g"));
+        assert_eq!((s.kept.lines()[1].as_str(), s.labs()[0].have.as_str()), ("alley d 8 units 223 tenths 2237 # Crack (La Casita)", "223.7g of crack"));
         assert!(s.writes([0.0; 3]).is_none());
         (s.kept.on, s.kept.not) = (1 << CRACK, MAP);
         let mut kinds = [0u32; 3];
@@ -2642,8 +3330,9 @@ mod tests {
             s.kept.orders.clear();
         }
         assert!(kinds[0] > 10_000 && kinds[1] > 100 && kinds[2] > 50, "{kinds:?}");
-        // On the map alone: dearer, at the other buyers' places.
+        // On the map alone: dearer, at the other buyers' places, from the bag.
         s.kept.not = DOOR;
+        s.kept.bag[CRACK].n = 2_000;
         for _ in 0..500 {
             while let Some(o) = s.writes([0.0; 3]) {
                 let r = FAR_ROCKS.iter().find(|r| r.0 == o.n).unwrap();
@@ -2668,7 +3357,7 @@ mod tests {
         s.kept.flip(DOOR);
         assert_eq!(s.kept.ways(), DOOR | MAP);
         // Never more than there is.
-        s.kept.stash[CRACK] = 5;
+        (s.kept.stash[CRACK], s.kept.bag[CRACK].n) = (5, 0);
         while s.writes([0.0; 3]).is_some() {}
         assert!(s.kept.orders.iter().map(|o| o.n).sum::<u32>() <= 5 && !s.kept.orders.is_empty());
         // Far from every other place's points, before the door and not in it.

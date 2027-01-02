@@ -25,7 +25,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// Where they are (hitplaces.rs).
 #[path = "hitplaces.rs"]
-mod places;
+pub(super) mod places;
 
 type Entity = [u64; 2];
 type Pos = [f32; 3];
@@ -171,15 +171,15 @@ impl Person {
 /// The game's own scenarios for people in the street, with their props. The
 /// hashes are of its scenario files; where a name is known it is beside it.
 /// All stand free: none needs a wall, a counter or a seat.
-mod does {
+pub(super) mod does {
     /// stand_cellphone, stand_smoke, stand_drink, stand_armscrossed.
-    pub(super) const PHONE: u32 = 0xa987_83f1;
-    pub(super) const SMOKE: u32 = 0x53c5_566f;
+    pub(in super::super) const PHONE: u32 = 0xa987_83f1;
+    pub(in super::super) const SMOKE: u32 = 0x53c5_566f;
     pub(super) const DRINK: u32 = 0x68aa_60cb;
-    pub(super) const ARMS_CROSSED: u32 = 0x2409_64f6;
+    pub(in super::super) const ARMS_CROSSED: u32 = 0x2409_64f6;
     pub(super) const SELFIE: u32 = 0x966b_6182;
     pub(super) const EAT: u32 = 0xa399_ea23;
-    pub(super) const WAIT: u32 = 0xc631_5488;
+    pub(in super::super) const WAIT: u32 = 0xc631_5488;
     pub(super) const STRESSED: u32 = 0x151c_cb19;
     pub(super) const OUT_OF_BREATH: u32 = 0xcfc2_0df1;
     pub(super) const STRETCH: u32 = 0xd9fb_3c93;

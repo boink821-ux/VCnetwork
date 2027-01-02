@@ -90,6 +90,7 @@ pub(crate) fn pitch(key: u32, group: usize, name: &str) -> Option<&'static str> 
     if crate::shoprooms::bribes::is_ours(key) {
         return match name {
             "Clear wanted level" => Some("A donation to the right people. Your record is tidied accordingly."),
+            "Bond out of jail" => Some("You have the right to remain silent. We have the right to send a bill."),
             "Police look away" => Some("A period of quiet, arranged in advance."),
             _ => None,
         };

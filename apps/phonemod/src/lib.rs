@@ -23,6 +23,8 @@ mod shop;
 mod shopbag;
 #[path = "../../larp/src/shopfence.rs"]
 mod shopfence;
+#[path = "../../larp/src/shopcargo.rs"]
+mod shopcargo;
 #[path = "../../larp/src/shopclock.rs"]
 mod shopclock;
 #[path = "../../larp/src/shopbrian.rs"]
@@ -141,6 +143,22 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 #[unsafe(no_mangle)]
 pub extern "C" fn vcn_lives_in(key: u32) -> i32 {
     lives_in(modsave::ready(), shoplease::lives(key))
+}
+
+/// For Leonida Law, the police mod: what it asks of this one (shoplawlink.rs), or
+/// null for a version of it this build doesn't know.
+#[unsafe(no_mangle)]
+pub extern "C" fn vcn_law_host(version: u32) -> *const std::ffi::c_void {
+    if version == shoprooms::law::VERSION { shoprooms::law::host().cast() } else { std::ptr::null() }
+}
+
+#[test]
+fn leonida_law_of_the_same_version_gets_its_table() {
+    // (dev416 still asked for 1 here with a table of version 2: Leonida Law was off.)
+    let v = shoprooms::law::VERSION;
+    assert!(!vcn_law_host(v).is_null() && vcn_law_host(v + 1).is_null());
+    // SAFETY: the table's first word is its version.
+    assert_eq!(unsafe { *vcn_law_host(v).cast::<u32>() }, v);
 }
 
 /// For The World Is Yours: whether Jason's house in Key Lento is his. -1 while the

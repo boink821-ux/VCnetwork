@@ -23,7 +23,10 @@ mod network;
 mod alley;
 #[path = "hits.rs"]
 mod hits;
-pub use alley::{Alley, Line as AlleyLine, Order as AlleyOrder};
+#[path = "ranks.rs"]
+mod ranks;
+pub use alley::{Alley, Line as AlleyLine, Order as AlleyOrder, Pic as AlleyPic};
+pub use ranks::{Rank, Ranks};
 pub use hits::{File as HitFile, Hits, Line as HitLine, Step as HitStep};
 #[path = "help.rs"]
 mod help;
@@ -145,6 +148,8 @@ pub struct Page {
     pub alley: Option<Alley>,
     /// The Assassination Market (hits.rs).
     pub hits: Option<Hits>,
+    /// His respect and the ranks (ranks.rs).
+    pub ranks: Option<Ranks>,
     /// The Help app (help.rs).
     pub help: Option<Help>,
     /// The Settings app (tunes.rs).
@@ -842,6 +847,9 @@ impl Canvas {
         }
         if let Some(view) = &page.hits {
             return hits::paint(self, view);
+        }
+        if let Some(view) = &page.ranks {
+            return ranks::paint(self, view);
         }
         if let Some(view) = &page.help {
             return help::paint(self, view);

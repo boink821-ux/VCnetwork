@@ -54,6 +54,24 @@ impl Paint {
         }
     }
 
+    /// A ring round `m`, as much of it as `part` says, from the top to the right.
+    fn ring(&mut self, m: [f32; 2], r: f32, thick: f32, rgb: u32, a: f32, part: f32) {
+        if part <= 0.0 {
+            return;
+        }
+        for y in (m[1] - r).floor() as i32..=(m[1] + r).ceil() as i32 {
+            for x in (m[0] - r).floor() as i32..=(m[0] + r).ceil() as i32 {
+                let (dx, dy) = (x as f32 + 0.5 - m[0], y as f32 + 0.5 - m[1]);
+                let d = dx.hypot(dy);
+                let cover = (r - d + 0.5).clamp(0.0, 1.0).min((d - (r - thick) + 0.5).clamp(0.0, 1.0));
+                let round = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+                if round <= part {
+                    self.over(x, y, rgb, cover * a);
+                }
+            }
+        }
+    }
+
     /// Words with their middle at `y`, from `x` on.
     pub(super) fn words(&mut self, font: &Font, x: i32, y: i32, tall: i32, text: &str, rgb: u32, a: f32) {
         let mut s = Surface::new(self.w, self.h);
@@ -75,11 +93,13 @@ pub(super) fn packed(p: &Paint) -> Vec<u32> {
 }
 
 const WHITE: u32 = 0xffffff;
+const HOLD: &str = "HOLD";
 const INK: u32 = 0x0c0e12;
 
 /// The line for a screen `screen` pixels high: width, height, and
 /// premultiplied pixels (alpha in the top byte, then red, green, blue).
-pub fn pill(line: &str, screen: i32) -> (i32, i32, Vec<u32>) {
+/// `held`: how far Y is held at it, 0 to 1: its ring fills, as the game's does.
+pub fn pill(line: &str, screen: i32, held: f32) -> (i32, i32, Vec<u32>) {
     let k = (screen as f32 / 1080.0).clamp(0.6, 3.0);
     let n = |v: f32| (v * k).round() as i32;
     let (button, hold, words) = parts(line);
@@ -90,7 +110,10 @@ pub fn pill(line: &str, screen: i32) -> (i32, i32, Vec<u32>) {
     let (wide, y_wide, f_wide) = (probe.measure(&big, &words), probe.measure(&small, "Y"), probe.measure(&small, "F"));
     let h = n(50.0);
     let (disc, gap) = (n(32.0), n(8.0));
-    let lead = if button { n(12.0) + disc + gap + disc + n(14.0) } else { n(24.0) };
+    // "HOLD" in words before the button: by the ring alone one just taps (the
+    // owner, 2027-01-01).
+    let before = if hold { n(20.0) + probe.measure(&big, HOLD) + n(10.0) } else { n(12.0) };
+    let lead = if button { before + disc + gap + disc + n(14.0) } else { n(24.0) };
     let w = lead + wide + n(26.0);
     let mut p = Paint { w, h, px: vec![[0.0; 4]; (w * h) as usize] };
     p.boxed([0.0, 0.0, w as f32, h as f32], h as f32 / 2.0, INK, 0.66, None);
@@ -99,10 +122,16 @@ pub fn pill(line: &str, screen: i32) -> (i32, i32, Vec<u32>) {
         let top = (h - disc) as f32 / 2.0;
         let d = disc as f32;
         // The pad's button, with the ring of the game's holds.
-        let x = n(12.0) as f32;
-        p.boxed([x + 3.0 * k, top + 3.0 * k, x + d - 3.0 * k, top + d - 3.0 * k], d / 2.0 - 3.0 * k, WHITE, 1.0, None);
         if hold {
-            p.boxed([x, top, x + d, top + d], d / 2.0, WHITE, 0.55, Some(1.6 * k));
+            p.words(&big, n(20.0), mid, n(23.0) * 6 / 5, HOLD, WHITE, 0.96);
+        }
+        let x = before as f32;
+        let inside = if hold { 6.0 } else { 3.0 } * k;
+        p.boxed([x + inside, top + inside, x + d - inside, top + d - inside], d / 2.0 - inside, WHITE, 1.0, None);
+        if hold {
+            let (middle, r) = ([x + d / 2.0, top + d / 2.0], d / 2.0 + 1.0 * k);
+            p.ring(middle, r, 4.0 * k, WHITE, 0.35, 1.0);
+            p.ring(middle, r, 4.0 * k, WHITE, 1.0, held);
         }
         p.words(&small, x as i32 + (disc - y_wide) / 2, mid, n(18.0) * 6 / 5, "Y", INK, 1.0);
         // The key.
@@ -167,9 +196,13 @@ fn a_line_is_a_button_and_words() {
 #[test]
 fn a_line_has_clear_corners_and_a_soft_ground() {
     for (i, (line, screen)) in [("Hold Y   Sell 40 pills for $10,901", 1080), ("Y   VC Network", 1080), ("Your boat is ready. Go to the marker.", 1080), ("Hold Y   Board", 2160)].into_iter().enumerate() {
-        let (w, h, px) = pill(line, screen);
+        let (w, h, px) = pill(line, screen, 0.6);
         assert_eq!(px.len(), (w * h) as usize);
         assert_eq!(px[0], 0);
+        // A hold says so in words, so it is wider than the same as a press.
+        if let Some(rest) = line.strip_prefix("Hold ") {
+            assert!(w > pill(rest, screen, 0.0).0 + 20);
+        }
         let ground = px[(2 * w + w / 2) as usize] >> 24;
         assert!((150..190).contains(&ground), "{ground}");
         assert!(px.iter().all(|p| (0..3).all(|s| p >> (8 * s) & 255 <= p >> 24)));
@@ -178,6 +211,13 @@ fn a_line_has_clear_corners_and_a_soft_ground() {
             std::fs::write(format!("{dir}/pill{i}-{w}x{h}.bgra"), raw).unwrap();
         }
     }
+}
+
+#[test]
+fn the_ring_fills_as_y_is_held() {
+    let light = |held: f32| -> u64 { pill("Hold Y   Take the backpack", 1080, held).2.iter().map(|p| u64::from(p & 255)).sum() };
+    let all: Vec<u64> = [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().map(light).collect();
+    assert!(all.windows(2).all(|w| w[1] > w[0] + 2_000), "{all:?}");
 }
 
 #[test]

@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.0.0
+
+### New
+- **Ranks and respect.** Eight ranks, Prospect to Kingpin. Higher ranks get better prices, bigger deals and fewer robberies. A bar at the top left shows it, and "Your rank" in Underworld explains it. Off with `ranks = 0`.
+- **Brian's big jobs**, from Soldier on: the Vice Dale Coast Guard station, the Mile Zero air base and, once only, the Hamlet police station. The first two change each time. Skeeter pays more than the game's own fences.
+- **The IAA Agent**, after all three big jobs: get to 5 stars, then get away. Up to $5,000,000 and a bonus the first time.
+- **The backpack.** Job goods and lab goods go in it. Put it in a trunk, take it out again, and find it on the map.
+- **Cooks for hire** at the three labs, for 25% of what they made.
+- **Jim Bob** sells for the meth lab and **Jeff** for the acid lab.
+- **A buyer in Port Gellhorn** who takes the whole bag, like the one in Key Lento.
+- **La Casita:** a crate with the stock, and a security upgrade with three guards.
+- **Bank of Hialeah money on the screen**, under the game's own money lines. Off with `bank_money = 0`.
+- **Jail bond** in Grifter & Grifts, only with the mod Leonida Law.
+
+### Changed
+- **The police are out.** Traffic stars, Highway Patrol, speed traps, longer chases, busted fines and the speedometer moved to a mod of their own, Leonida Law. Without it the game's normal police are back.
+- **Silk Alley** is redesigned, with your labs, your bag and your orders in one app. The Empire app is part of it.
+- La Casita's dealer is called Raymond. The game's own Tyrone keeps his name.
+- Wholesale bags are gone. The whole backpack sells at once in Key Lento or Port Gellhorn. Old bags go back into stock.
+- Juan sells supplies only. What he sold you before can still be sold.
+- Waning Sands House costs $350,000, was $140,000.
+- Prompts stay at the thing they are for, and "Hold Y" fills up while you hold it.
+- The next buyer at La Casita comes right after the last one.
+
+### Fixed
+- Arrow keys and controllers on VODKA's Native renderer.
+- A friend who stood around in a fight instead of helping.
+- The stash value lay over the bank money.
+
+### Removed
+- Street pickups, from the 1.9.1 beta.
+
 ## 1.9.1 beta (test build dev349)
 
 Not tested in the game yet.

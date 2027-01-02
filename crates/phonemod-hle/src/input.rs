@@ -181,6 +181,10 @@ fn give(s: &mut GamepadState, stamp: u64, keys: u32) -> Share {
     }
     crate::settings::shop::note_horn(s.buttons & LEFT_STICK != 0);
     let b = s.buttons;
+    // (The wheel, the map, the phone: the game's money lines come up with them.)
+    if b & (LEFT_SHOULDER | UP | DOWN | LEFT | RIGHT | 0x2) != 0 {
+        crate::overlay::bankline::pressed();
+    }
     let mut held = keys;
     for (bit, action) in [
         (UP, menu::UP),

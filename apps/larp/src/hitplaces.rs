@@ -138,7 +138,7 @@ fn off(a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 /// The `k`th of points spread evenly round a middle, the near ones first.
-fn spread(c: [f32; 2], k: usize, step: f32) -> [f32; 2] {
+pub(crate) fn spread(c: [f32; 2], k: usize, step: f32) -> [f32; 2] {
     let (a, r) = (k as f32 * 2.399_963, step * (k as f32 + 0.5).sqrt());
     [c[0] + a.cos() * r, c[1] + a.sin() * r]
 }

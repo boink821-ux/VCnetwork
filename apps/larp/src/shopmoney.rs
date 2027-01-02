@@ -86,9 +86,11 @@ const TOP_SLOT: u32 = 0xa121_2100;
 /// joaat("currency_cash").
 pub(crate) const CASH: u32 = 0x7c40_7083;
 /// The bag test reads the original seven counts in this order.
-pub(crate) const BAG_ITEMS: [u32; 11] = [
+pub(crate) const BAG_ITEMS: [u32; 12] = [
     0x8f9d_8cfa, 0xe60d_02f5, 0xbefb_879f, 0xc406_8de5, 0xed5f_ee9f, STASH_BAG, BAG_HOLDER,
     0xb090_43fb, 0xd298_fd10, 0x446b_2ffd, 0x1447_376b,
+    // (Marked bills: Brian's air base job.)
+    0x38aa_25df,
 ];
 /// The "Stash Bag" a character carries drugs in, and the item it sits in
 /// [M run 129: the drugs' default placement is the character item's slot
@@ -1831,16 +1833,17 @@ fn from_bank(ask: Ask, who: &str) -> Option<&'static str> {
         return (who == "a refund").then_some("Refund");
     }
     Some(match who {
-        "the bank" | "casino chips" | "a save after sleeping" | "a police fine" | "a street pickup" => return None,
+        "the bank" | "casino chips" | "a save after sleeping" | "a police fine" | "a traffic ticket" | "a street pickup" => return None,
         w if w.starts_with("the stash") || w.starts_with("a test") => return None,
         "a shop purchase" => "Market",
         "a business" => "Business bought",
         "an upgrade" => "Business upgrade",
-        "the empire" => "Empire",
+        "the empire" => "Drug labs",
         "the cartel" => "The Cartel",
         "a property" => "Shillow",
         "a home's fixture" => "Home upgrade",
         "a bribe" => "Bribe",
+        "a bond" => "Bond",
         "a boat's handling" | "a boat's pickup" => "Boat delivery",
         "a boat's fuel" => "Boat fuel",
         "a yacht's crew or deck" => "Yacht",
@@ -2363,7 +2366,7 @@ mod payment_tests {
 
     #[test]
     fn purchases_come_out_of_the_bank_and_cash_moves_do_not() {
-        for who in ["a shop purchase", "a business", "an upgrade", "the empire", "a property", "a home's fixture", "a bribe",
+        for who in ["a shop purchase", "a business", "an upgrade", "the empire", "a property", "a home's fixture", "a bribe", "a bond",
             "a boat's handling", "a boat's pickup", "a boat's fuel", "a yacht's crew or deck", "the parking lot"] {
             assert!(from_bank(Ask::Charge(5), who).is_some_and(|l| l != "Purchase"), "{who}");
         }

@@ -36,6 +36,8 @@ mod waitpage;
 mod quitpage;
 #[path = "alleypage.rs"]
 mod alleypage;
+#[path = "rankpage.rs"]
+mod rankpage;
 #[path = "hitpage.rs"]
 mod hitpage;
 #[path = "helppage.rs"]
@@ -145,7 +147,7 @@ fn desk_apps() -> Vec<usize> {
 
 /// The groups of one app, in the tabs' order; selling comes first.
 fn net_groups(groups: &[Group], net: usize) -> Vec<usize> {
-    let mut all: Vec<usize> = on_home_page(groups).into_iter().filter(|&i| net_of(&groups[i].name) == net).collect();
+    let mut all: Vec<usize> = on_home_page(groups).into_iter().filter(|&i| net_of(&groups[i].name) == net && groups[i].name != empirepage::GROUP).collect();
     // (The market as it is written above, selling first.)
     let at = |i: usize| if net == MARKET || net == BUSINESS { NET[net].3.iter().position(|n| *n == groups[i].name).unwrap_or(99) } else { 0 };
     all.sort_by_key(|&i| at(i));
@@ -161,7 +163,7 @@ fn has_more(net: usize) -> bool {
 /// How many such rows.
 fn more_rows(net: usize) -> usize {
     match net {
-        UNDERWORLD => 2,
+        UNDERWORLD => 2 + usize::from(rankpage::name().is_some()),
         // (The full list is a panel over the game: not on a computer.)
         MARKET => usize::from(!shop::desk::is_open()),
         _ => 0,
@@ -285,6 +287,7 @@ struct App {
     term: termpage::Browser,
     alley: alleypage::Browser,
     hits: hitpage::Browser,
+    ranks: bool,
     wait: waitpage::Browser,
     quit: quitpage::Browser,
     bank: bankpage::Browser,
@@ -737,6 +740,7 @@ fn start_app(guest: bool) {
         a.help = Default::default();
         a.alley = Default::default();
         a.hits = Default::default();
+        a.ranks = false;
         a.tunes = Default::default();
         a.term = Default::default();
         a.wait = Default::default();
@@ -1470,14 +1474,6 @@ fn moved(at: usize, n: usize, act: u32) -> usize {
     }
 }
 
-/// The Empire has no list: straight to his first operation.
-fn open_empire(a: &mut App, group: usize) {
-    if let Some(key) = empirepage::first() {
-        (a.group, a.item, a.item_at, a.level) = (group, key, 0, Level::Item);
-        a.came_from.clear();
-    }
-}
-
 fn act_on(act: u32) {
     let groups = groups(with(|a| a.sort));
     let mut close_now = false;
@@ -1485,7 +1481,7 @@ fn act_on(act: u32) {
     let moves = UP | DOWN | LEFT | RIGHT | PREV_PAGE | NEXT_PAGE;
     with(|a| {
         // Ownership can change between reading the pad and building the list.
-        if !a.open || shop::vise_blocked() || lotpage::act(a, act) || sellpage::act(a, act) || shillowpage::act(a, act) || waitpage::act(a, act) || weatherpage::act(a, act) || garagepage::act(a, act) || bankpage::act(a, act) || helppage::act(a, act) || tunepage::act(a, act) || alleypage::act(a, act) || hitpage::act(a, act) || quitpage::act(a, act) { return; }
+        if !a.open || shop::vise_blocked() || lotpage::act(a, act) || sellpage::act(a, act) || shillowpage::act(a, act) || waitpage::act(a, act) || weatherpage::act(a, act) || garagepage::act(a, act) || bankpage::act(a, act) || helppage::act(a, act) || tunepage::act(a, act) || alleypage::act(a, act) || hitpage::act(a, act) || rankpage::act(a, act) || quitpage::act(a, act) { return; }
         match crewpage::act(a, act) {
             crewpage::After::No => {}
             crewpage::After::Done => return,
@@ -1529,7 +1525,6 @@ fn act_on(act: u32) {
                                 a.notice = Some((tr("Nothing here yet."), Instant::now()));
                             }
                             // One kind of thing: its list at once.
-                            [g] if !has_more(net) && groups[g].name == empirepage::GROUP && empirepage::first().is_some() => open_empire(a, g),
                             [g] if !has_more(net) => (a.group, a.list_at, a.level) = (g, 1, Level::List),
                             _ => a.level = Level::Home,
                         },
@@ -1551,6 +1546,8 @@ fn act_on(act: u32) {
                     alleypage::open(a);
                 } else if act & CONFIRM != 0 && a.net == UNDERWORLD && a.home_at == shown.len() + 1 {
                     hitpage::open(a);
+                } else if act & CONFIRM != 0 && a.net == UNDERWORLD && a.home_at == shown.len() + 2 {
+                    a.ranks = true;
                 } else if act & CONFIRM != 0 && a.net == MARKET && a.home_at == shown.len() {
                     PANEL.store(true, std::sync::atomic::Ordering::Release);
                     close_now = true;
@@ -1558,8 +1555,6 @@ fn act_on(act: u32) {
                     let g = shown[a.home_at];
                     if only_sells(&groups[g]) {
                         sellpage::open(a);
-                    } else if groups[g].name == empirepage::GROUP && empirepage::first().is_some() {
-                        open_empire(a, g);
                     } else {
                         a.group = g;
                         a.list_at = 1;
@@ -1570,7 +1565,7 @@ fn act_on(act: u32) {
                 }
                 at_text = match shown.get(a.home_at) {
                     Some(&g) => format!("{}: {}", TABS[tab_of(&groups[g].name)].0, groups[g].name),
-                    None if a.net == UNDERWORLD => if a.home_at == shown.len() { "Silk Alley" } else { hitpage::NAME }.to_owned(),
+                    None if a.net == UNDERWORLD => ["Silk Alley", hitpage::NAME, rankpage::NAME][(a.home_at - shown.len()).min(2)].to_owned(),
                     None => "Vehicles: text list".to_owned(),
                 };
             }
@@ -1615,10 +1610,7 @@ fn act_on(act: u32) {
                 if !live.is_empty() {
                     a.item_at = a.item_at.min(live.len() - 1);
                 }
-                if act & (LEFT | RIGHT | PREV_PAGE | NEXT_PAGE) != 0 && empirepage::is_op(a.item) {
-                    (a.item, a.item_at) = (empirepage::next(a.item, act & (LEFT | PREV_PAGE) != 0), 0);
-                    a.notice = None;
-                } else if act & (UP | DOWN) != 0 && !live.is_empty() {
+                if act & (UP | DOWN) != 0 && !live.is_empty() {
                     a.item_at = moved(a.item_at, live.len(), act & (UP | DOWN));
                 } else if act & CONFIRM != 0 && live.get(a.item_at).is_some_and(|x| x.target == Target::Link || (x.key != a.item && opens(x.key))) {
                     // A link only opens the other listing, even if it has no child buttons.
@@ -1648,8 +1640,6 @@ fn act_on(act: u32) {
                             a.item = item;
                             a.item_at = at;
                         }
-                        // (An operation has no list behind it.)
-                        None if empirepage::is_op(a.item) => a.level = if straight(&groups, a.net) { Level::Hub } else { Level::Home },
                         None => a.level = Level::List,
                     }
                 }
@@ -1757,6 +1747,7 @@ fn redraw() {
         if a.tunes.open { return Some(tunepage::page(a, notice)); }
         if a.alley.open { return Some(alleypage::page(a, notice)); }
         if a.hits.open { return Some(hitpage::page(a, notice)); }
+        if a.ranks { return Some(rankpage::page()); }
         if a.quit.open { return Some(quitpage::page(a)); }
         if a.crew.open { return Some(crewpage::page(a)); }
         if a.garage.open { return Some(garagepage::page(a, cash, notice, notice_refused)); }
@@ -1800,6 +1791,7 @@ fn redraw() {
                     let hits = shop::hitlist::view();
                     let value = if hits.targets.iter().any(|t| t.taken) { Some(tr("Active")) } else { Some(hits.targets.len()).filter(|&n| n > 0).map(|n| n.to_string()) };
                     rows.push(Row { value, more: true, face: Some(AppIcon::Hits), ..Row::item(None, hitpage::NAME) });
+                    rows.extend(rankpage::name().map(|name| Row { value: Some(tr(name)), more: true, face: Some(AppIcon::Ranks), ..Row::item(None, tr(rankpage::NAME)) }));
                 }
                 if a.net == MARKET && more_rows(MARKET) > 0 {
                 rows.push(Row { more: true, ..Row::item(Some('\u{2261}'), tr("The full list")) });
@@ -1865,7 +1857,6 @@ fn redraw() {
                 });
                 Page { title: group_word(&g.name), back: true, back_to: Some(if a.net != CREW && straight(&groups, a.net) { "VC Network".into() } else { tr(NET[a.net].1) }), kicker, chosen: Some(a.list_at.min(rows.len() - 1)), rows, notice, notice_refused, footer, money: cash, ..Page::default() }
             }
-            Level::Item if empirepage::is_op(a.item) => return empirepage::page(a.item, &actions(a.item), a.item_at, notice),
             Level::Item => {
                 let name = groups.iter().flat_map(|g| &g.items).find(|i| i.0 == a.item).map_or_else(|| title_of(a.item), |i| i.1.clone());
                 let d = details.iter().find(|d| d.key == a.item);

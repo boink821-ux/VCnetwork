@@ -315,9 +315,9 @@ pub(crate) fn install() {
             continue;
         }
         let mut parent = None;
-        let (group, about, folder) = if e.key == crate::shopempire::BUYER_ROW {
+        let (group, about, folder) = if let Some(b) = crate::shopempire::buyer_of(e.key) {
             // Where the operations' goods are sold.
-            (14, crate::shopempire::BUYER_ABOUT.to_owned(), "buildings")
+            (14, b.about.to_owned(), "buildings")
         } else if crate::shopempire::is_ours(e.key) {
             // List the summary and operations, with supplies and upgrades on each page.
             let (summary, op) = (e.key & 0xfff0 == 0xfff0, (e.key >> 4 & 0xfff) as usize);
@@ -326,10 +326,10 @@ pub(crate) fn install() {
             }
             let about = match crate::shopempire::OPS.get(op) {
                 _ if crate::shoprooms::trap::is_ours(e.key) => crate::shoprooms::trap::ABOUT.to_owned(),
-                Some(o) if op == crate::shopempire::ACID => format!("Fill the supplies and it makes {} by itself. Collect them in the lab in Key Lento, then take them to the buyer.", o.product),
-                Some(_) if op == crate::shopempire::LAB => "Get supplies and cook at the stove, a batch at a time. Pick up the meth and it goes in your stock. Sell it on Silk Alley, to buyers all over the map.".to_owned(),
+                Some(o) if op == crate::shopempire::ACID => format!("Fill the supplies. It makes {} while you're there, or all the time with a cook from Silk Alley. Sell them on Silk Alley or in Key Lento.", o.product),
+                Some(_) if op == crate::shopempire::LAB => "Get supplies and cook at the stove, a batch at a time. Or hire a cook in Silk Alley. Sell it on Silk Alley, to buyers all over the map, or in Key Lento.".to_owned(),
                 Some(o) if !summary => format!(
-                    "Load {} here and take them to the buyer in Key Lento.",
+                    "Load {} here and take them to a buyer.",
                     o.product
                 ),
                 _ => "Your operations, their stock, your load and the money owed to you.".to_owned(),
@@ -451,8 +451,8 @@ pub(crate) fn install() {
         // The names without the panel's prefixes and prices.
         let name = if e.key == hangar::AIRFIELD || e.key == menu::PANDAMART {
             Some(e.name.clone())
-        } else if e.key == crate::shopempire::BUYER_ROW {
-            Some(crate::shopempire::SELL_POINTS[0].name.to_owned())
+        } else if let Some(b) = crate::shopempire::buyer_of(e.key) {
+            Some(b.name.to_owned())
         } else if crate::shopempire::is_ours(e.key) {
             let op = (e.key >> 4 & 0xfff) as usize;
             Some(if crate::shoprooms::trap::is_ours(e.key) { crate::shoprooms::trap::HOUSE.to_owned() } else if e.key & 0xfff0 == 0xfff0 { "Summary".to_owned() } else { crate::shopempire::OPS.get(op).map_or_else(String::new, |o| o.name.to_owned()) })
@@ -1095,17 +1095,17 @@ fn live_tick(image: usize, handler: usize, now: u64) {
             },
         ));
         // (Nothing to press but his waypoint: a line of state.)
-        live.push((
-            crate::shopempire::BUYER_ROW,
+        live.extend(crate::shopempire::SELL_POINTS.iter().enumerate().map(|(j, b)| (
+            crate::shopempire::BUYER_ROW | j as u32,
             menu::Live {
                 button: Some("Carrying".into()),
                 // ("16 pills from Sunrise RV Park Trailer": the goods alone.)
                 tag: Some(v.load.as_deref().map_or("Nothing", |l| l.split(" from ").next().unwrap_or(l)).to_owned()),
                 disabled: true,
-                price: Some("Key Lento".into()),
+                price: Some(b.town.into()),
                 ..Default::default()
             },
-        ));
+        )));
         for op in &v.ops {
             let mut l = menu::Live::default();
             let index = (op.key >> 4 & 0xfff) as usize;
@@ -1191,11 +1191,6 @@ fn live_tick(image: usize, handler: usize, now: u64) {
     if let Some((buttons, hidden)) = crate::shopempire::rent_live() {
         live.extend(buttons);
         menu::set_hidden_part("lab_rent", hidden);
-    }
-    // The labs' stock in a bag for Key Lento.
-    if let Some((buttons, hidden)) = crate::shopempire::whole::live() {
-        live.extend(buttons);
-        menu::set_hidden_part("wholesale", hidden);
     }
     // The upgrades: buttons on owned businesses' and operations' pages.
     let (ups, hidden) = crate::business::upgrades::live();

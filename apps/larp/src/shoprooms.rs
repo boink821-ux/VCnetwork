@@ -157,6 +157,9 @@ pub(crate) mod lucia;
 /// The Accountant's one text a day (shopbooks.rs).
 #[path = "shopbooks.rs"]
 pub(crate) mod books;
+/// The IAA Agent: up to five stars, and away (shopstranger.rs).
+#[path = "shopstranger.rs"]
+pub(crate) mod stranger;
 /// The Stash Bag on his back (shopworn.rs).
 #[path = "shopworn.rs"]
 pub(crate) mod worn;
@@ -164,6 +167,9 @@ pub(crate) mod worn;
 #[path = "shophits.rs"]
 pub(crate) mod hits;
 
+/// Respect, as in San Andreas (shoprespect.rs).
+#[path = "shoprespect.rs"]
+pub(crate) mod respect;
 /// La Casita: the crack bench, its radio, the cook (shopcasita.rs).
 #[path = "shopcasita.rs"]
 pub(crate) mod casita;
@@ -194,12 +200,12 @@ pub(crate) mod flight;
 #[path = "shopgang.rs"]
 mod gang;
 
-/// The speedometer (shopspeedo.rs).
-#[path = "shopspeedo.rs"]
-mod speedo;
-/// Harder police (shoppolice.rs).
-#[path = "shoppolice.rs"]
+/// What is asked about the police (shopcops.rs).
+#[path = "shopcops.rs"]
 pub(crate) mod police;
+/// Leonida Law, the police mod, and what it is given (shoplaw.rs).
+#[path = "shoplaw.rs"]
+pub(crate) mod law;
 /// His own car's icon on the map, and what is left of one he sold (shopmine.rs).
 #[path = "shopmine.rs"]
 pub(crate) mod mine;
@@ -207,9 +213,15 @@ pub(crate) mod mine;
 #[path = "shopchaos.rs"]
 mod chaos;
 
-/// Street pickups at night.
-#[path = "shopstreet.rs"]
-pub(crate) mod street;
+/// The guards at La Casita's door (shopdoormen.rs).
+#[path = "shopdoormen.rs"]
+mod doormen;
+
+/// The cooks he hires for the three labs (shopcooks.rs).
+#[path = "shopdealer.rs"]
+pub(crate) mod dealer;
+#[path = "shopcooks.rs"]
+pub(crate) mod cooks;
 
 /// The cash and the bag a buyer and the player pass each other (shophands.rs).
 #[path = "shophands.rs"]
@@ -2653,7 +2665,7 @@ fn sync_extras(image: usize, s: &mut Rooms, pos: [f32; 3], now: u64) {
                     p.state = PropState::Deleted;
                     p.until = now;
                     // (One he picked up is not wanted again at its place.)
-                    if let Some(k) = p.extra.filter(|k| crate::shopempire::is_pile(*k)) {
+                    if let Some(k) = p.extra.filter(|k| *k == grouper::SITE || crate::shopempire::is_pile(*k)) {
                         TAKEN.lock().unwrap_or_else(|e| e.into_inner()).push((k, p.at));
                         for x in EXTRAS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|x| x.0 == k) {
                             x.2.retain(|w| w.at != p.at);
@@ -4785,9 +4797,11 @@ unsafe fn step(image: usize, handler: usize, s: &mut Rooms, now: u64) -> bool {
                     worn::maker_tick(image, me, &mut s.props, now);
                     gang::maker_tick(image, maker, me, now);
                     chaos::maker_tick(image, maker, me, now);
-                    street::maker_tick(image, maker, me, now);
-                    police::maker_tick(image, maker, me, now);
-                    speedo::maker_tick(image, me, now);
+                    doormen::maker_tick(image, maker, me, now);
+                    cooks::maker_tick(image, maker, me, now);
+                    dealer::maker_tick(image, maker, me, now);
+                    crate::shopbank::on_screen(now);
+                    respect::on_screen(now);
                     mine::maker_tick(image, me, now);
                     raid::maker_tick(image, maker, me, now);
                     flight::maker_tick(image, maker, me, now);

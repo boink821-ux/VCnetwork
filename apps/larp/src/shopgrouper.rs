@@ -6,18 +6,25 @@
 //! coming close to it, without a prompt, so that nothing is in the way at the
 //! wheel. What it holds is the game's own weed, in the game's own bag.
 //!
+//! His three big jobs (the Coast Guard's station, the air base, Hamlet's police
+//! station) are a box or a pile to take
+//! from: what comes out of it is the mod's own load (shopcargo.rs), no item of
+//! the game's.
+//!
 //! The script thread keeps the run and its texts (kept with the save, tag
 //! `pete`); the rooms' maker thread makes the bales (a site's extras) and
 //! Skeeter.
 
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, Ordering};
 use crate::shopbrian::{Lab, Says};
 use super::{call, lottest, mm3, place, ray, read, spawn_allowed, staff, u64_at, unplace, vehicles_near, Extra, IS_MODEL_IN_CDIMAGE};
 use crate::modaddr::Addr;
 use crate::modsave;
 use crate::shopconfig::{self, K};
 use crate::shopmap::{Marker, Status, Want};
+use crate::shop::Item;
 use crate::shopmoney::money;
-use crate::shopprompt::{self, Source};
+use crate::shopprompt::{self, Hang, Source};
 use larp_hle::settings::shop::{self as menu, chat::{Contact, Line, Sticker, Who}};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -146,7 +153,7 @@ const TALK: f32 = 2.6;
 const HOUR: i64 = 3_600;
 /// He writes, and takes no for an answer, between these hours.
 const DUSK: i64 = 20;
-const LAST_CALL: i64 = 3;
+const LAST_CALL: i64 = 4;
 /// What a run gets, and when he says that little of it is left.
 const A_DAY: i64 = 24 * HOUR;
 const LOW_AT: i64 = 4 * HOUR;
@@ -221,12 +228,79 @@ const LAB_OWE: u8 = 48;
 const LAB_SQUARE: u8 = 49;
 /// Out of nowhere: of no job (shopchat.rs says when).
 const CHATS: u8 = 50;
-const KINDS: u8 = 51;
+// The big jobs: the Coast Guard's station, and the air base.
+const C_HEY: u8 = 51;
+const C_JOB: u8 = 52;
+const C_PAY: u8 = 53;
+const C_GO: u8 = 54;
+const C_COPS: u8 = 55;
+const C_PAID: u8 = 56;
+const C_LATE: u8 = 57;
+const B_HEY: u8 = 58;
+const B_JOB: u8 = 59;
+const B_PAY: u8 = 60;
+const B_GO: u8 = 61;
+const B_COPS: u8 = 62;
+const B_OUT: u8 = 63;
+const B_PAID: u8 = 64;
+const B_LATE: u8 = 65;
+/// He died with it.
+const R_LOST: u8 = 66;
+/// Keep his name out of it.
+const R_NAME: u8 = 67;
+const R_GOOD: u8 = 68;
+const R_LOW: u8 = 69;
+const C_OUT: u8 = 70;
+const N_FIRST: u8 = 71;
+const N_LOADED: u8 = 72;
+/// He asks for a big job; ME_ASK is for the boat run.
+const ME_BIGJOB: u8 = 73;
+const BIG_WAIT: u8 = 74;
+/// The owner's own plan, on paper (2027-01-01): "Hey boss man any jobs", then
+/// Brian says what there is, then Jason picks.
+const ME_JOBS: u8 = 75;
+const ME_NONE: u8 = 76;
+/// (`v`: 1, he has a big job; 2, a drop; 3, both.)
+const MENU: u8 = 77;
+const GOT: u8 = 78;
+/// Hamlet's police station (the owner, 2027-01-01: "You crazy enough to rob a
+/// police department?", "Ugh yea...", "It was nice knowing you", "all in your
+/// own words"). What he says to it, in place of ME_YES.
+const ME_CRAZY: u8 = 79;
+const P_HEY: u8 = 80;
+const P_JOB: u8 = 81;
+const P_PAY: u8 = 82;
+const P_BYE: u8 = 83;
+const P_GO: u8 = 84;
+const P_COPS: u8 = 85;
+const P_OUT: u8 = 86;
+const P_PAID: u8 = 87;
+const P_LATE: u8 = 88;
+/// What is different this time ("so they stay fun to replay", the owner,
+/// 2027-01-01): where the goods are (`v`: a hundred times the place, and the
+/// line), and what Skeeter adds for (`v`: the extra, a whole hundred, and the
+/// line).
+const S_COAST: u8 = 89;
+const S_BASE: u8 = 90;
+const T_QUIET: u8 = 91;
+const T_FAST: u8 = 92;
+const T_NIGHT: u8 = 93;
+const T_RIVALS: u8 = 94;
+const T_KEPT: u8 = 95;
+const T_MISSED: u8 = 96;
+/// Skeeter waits at his old shack this time.
+const R_OLD: u8 = 97;
+/// The police station is a job for once.
+const P_ONCE: u8 = 98;
+/// He has not made enough for a big one yet (`v`: what is missing, a whole
+/// hundred, and the line).
+const BIG_LOCKED: u8 = 99;
+const KINDS: u8 = 100;
 
 fn who(kind: u8) -> Who {
     match kind {
-        ..=ME_OFF | ME_BIG | ME_RENT..=ME_OWE => Who::Me,
-        N_BALE | N_SOLD | N_RENTED | N_GAVE => Who::Note,
+        ..=ME_OFF | ME_BIG | ME_BIGJOB | ME_JOBS | ME_NONE | ME_CRAZY | ME_RENT..=ME_OWE => Who::Me,
+        N_BALE | N_SOLD | N_RENTED | N_GAVE | N_FIRST | N_LOADED => Who::Note,
         _ => Who::Friend,
     }
 }
@@ -235,23 +309,35 @@ fn who(kind: u8) -> Who {
 fn text(kind: u8, v: u32) -> String {
     let pick = |all: &[&str]| all[v as usize % all.len()].to_owned();
     match kind {
-        ME_ASK => "Got any work?".into(),
+        ME_ASK => "I'll take the drop".into(),
         ME_WHAT => "Depends. What's the job?".into(),
         ME_YES => "I'm in. Send the spot".into(),
         ME_NO => "Not tonight".into(),
         ME_BIG => "Give me the cocaine".into(),
+        ME_BIGJOB => "Give me the big job".into(),
+        ME_JOBS => "Hey boss man, any jobs?".into(),
+        ME_NONE => "Nothing right now".into(),
+        MENU => {
+            let all: &[&str] = match v % 4 {
+                1 => &["i got something big. you want it?", "no drop tonight. but i got a big one sitting here", "my pilot is off. big job though. you in?"],
+                2 => &["nothing big right now. but i got a drop coming in tonight", "big one needs more time. theres a drop tonight if you want it", "just a drop coming in tonight. bring the boat"],
+                _ => &["you want the big one? i also got a drop coming in tonight", "i got a big one, and a drop coming in tonight. pick", "depends how brave you are. big job, or the drop coming in tonight", "two things. a big one, and a drop tonight. which one"],
+            };
+            all[(v / 4) as usize % all.len()].into()
+        }
+        GOT => pick(&["alright heres what i got", "ok listen. heres what i got", "alright. sit down for this one", "good. i was hoping you said that", "ok heres the job"]),
         BIG => format!("or 6 bales of the white stuff. {} but its hot. your call", money(v.into())),
         BIG_SPOT => pick(&["marked it. 6 of them. everybody wants this load so dont hang around", "its on your map. grab all 6 and get out of there"]),
         BIG_COPS => pick(&["they know about the white. every cop in the county is coming", "somebody sold us out. lose them before you go near skeeter"]),
         ME_WAY => "On my way".into(),
         ME_OFF => "Call it off".into(),
-        HEY => pick(&["you got a boat? i got work", "no moon tonight. my pilot is going up. you around?", "plane is loaded. i need a man with a boat", "want to commit a federal crime? i pay good", "my last boat guy got lazy. dont be like him", "i got a load coming in tonight. you want in or not", "phone is on, plane is on. are you on", "got a load and nobody to carry it. thats you", "you awake? good. get your boat wet"]),
+        HEY => pick(&["a little birdy told me a plane comes in low tonight. you still got that boat?", "good. my pilot is going up and i need a man on the water", "you ever pick up something that fell out of the sky", "good. no moon tonight, and a load with no driver", "you got good timing. my last boat guy got lazy", "birdy says the coast is quiet tonight. good night for a boat ride", "how do you feel about a federal crime on the water", "good. its wet work. get your boat", "good. i got a load and nobody to carry it"]),
         JOB => pick(&["my pilot drops 4 bales at dark. you fetch. dont make me wait", "same deal. he drops 4 bales, you pick up, i get rich", "he comes in low over the glades, no lights. 4 bales. you go get them", "easy one. 4 bales, dark water, no questions", "he drops 4, you find 4. dont bring me 3"]),
         PAY => format!("you got one day to get them to skeeter. {} cash", money(v.into())),
         SPOT => pick(&["marked on your map. some may hit mud. get out and walk", "its on your map, all spread out. every one you grab, somebody may see"]),
         NOPE => pick(&["your loss. ill ask around", "fine. more for me", "you sound like my ex wife. the second one", "ok. ill call somebody hungry", "no? in this economy?", "suit yourself. boat guys are everywhere"]),
-        DAY => pick(&["not in daylight. ask me after dark", "my planes dont go up in the sun. tonight", "sun is up. go to the beach like a normal person", "you want to do this at lunch? after dark man"]),
-        RESTING => pick(&["let the swamp cool off. tomorrow night", "too hot right now. give it a night", "my pilot is drunk. tomorrow", "i call you when i got a load. not now", "plane needs a part. tomorrow", "nothing tonight. enjoy your legal evening"]),
+        DAY => pick(&["boat runs start at 8. ask me after", "my planes dont go up in the sun. ask me after 8 tonight", "not in daylight. after 8 you get your boat wet", "sun is up. go to the beach like a normal person. ask me after 8", "you want to do this at lunch? after 8 man"]),
+        RESTING => pick(&["let the swamp cool off. ask me tomorrow night", "no run tonight. water is too hot right now", "my pilot is drunk. try me tomorrow night", "no planes, no bales, no nothing. ask me tomorrow", "plane needs a part. tomorrow night", "no boats tonight. enjoy your legal evening"]),
         // (`v`: the place.)
         GO if v == u32::from(OLD) => "thats all of them. skeeter moved tonight, old shack on the point".into(),
         GO => "thats all of them. skeeter is on the boardwalk at the swamp camp".into(),
@@ -291,14 +377,126 @@ fn text(kind: u8, v: u32) -> String {
         LAB_OWE => format!("yeah you do. {}. put it in your bank and ill take it", money(v.into())),
         LAB_SQUARE => pick(&["nah youre good. i take it out of your bank every day", "were square. for today", "all paid up. go make something"]),
         CHATS => pick(&["radar was down for an hour. best hour of my week", "my pilot bought a hat. now he thinks hes a pilot", "you ever land on water by accident. my guy has. twice", "somebody asked what i do. i said logistics", "second ex wife wants the boat. she can swim for it", "watched a movie about smugglers. all wrong. good snacks", "a pelican is living in my plane. he pays no rent", "in 82 we did this with no gps and no pants", "skeeter sent me a photo of a gator. no words. just gator", "my doctor said less stress. i said less doctors", "if a man in a windbreaker says hi you dont know me", "my lawyer has a lawyer now. thats how good it is going", "quiet week. i hate a quiet week", "got a new phone. got rid of the old one. in the ocean", "you know what never goes down. the price of ice", "mechanic says the plane is unsafe. i said thats the look", "i miss pagers. nobody sent me a sticker on a pager", "skeeter wants a birthday cake. where do you even send it", "buy land. or a boat. land dont sink though", "my accountant quit. he read the books"]),
+        C_HEY => pick(&["the coast guard seized a crate full of drugs off some boat. vice dale, downtown", "a little birdy told me theres a big bust at the vice dale coast guard, downtown", "you didnt hear this from me. vice dale coast guard station, downtown. big load", "saw the news? vice dale coast guard got lucky. maybe you get lucky too", "birdy says the coast guard seized something pretty. its downtown, vice dale", "a guy i know lost a load to the vice dale coast guard. id like it found", "big bust, coast guard station downtown. you might want to check it out", "they took a boat off the keys today. its all at the vice dale station downtown", "you like boats? vice dale coast guard has a storage problem you can fix", "my cousin mops floors at the coast guard downtown. he says the room is full", "sirens on the bay all night. now i know why. coast guard, downtown. big load"]),
+        C_JOB => pick(&["its just sitting there at the station. go get it", "one big box, still sealed. they burn it friday. breaks my heart", "white stuff, a big bag of it. walk in, walk out, try not to get shot", "its in a box under their own noses. they think nobody is that dumb", "a box with a little evidence sticker on it. fill your bag", "they weighed it twice. by morning i want it to weigh zero", "its a whole duffle worth. the same people who took it guard it", "one box, one bag, a lot of guys in nice shoes. bring a boat", "they left it in a box like its leftovers. go eat", "a duffle full, going to the furnace. thats not justice, thats waste"]),
+        C_PAY => offer(v),
+        C_GO => pick(&["marked it on your map. the dock side is quieter than the front", "its on your map. go in quiet. if nobody sees you, nobody chases you", "marked it. sneak in, sneak out. nobody has to know", "on your map now. have a boat waiting. trust me on that", "its marked. dont wave at the cameras", "marked. if somebody salutes, salute back and keep walking", "on your map. fill the bag, dont stop to read the label"]),
+        C_OUT => pick(&["take it to skeeter, swamp camp, on the boardwalk. he pays double what others do", "yasmani will lowball you. skeeter will pay you more. swamp camp, boardwalk", "dont sell it to just anybody. skeeter pays more. hes at the swamp camp", "anybody will buy it. skeeter will pay you more. swamp camp, on the boardwalk", "skeeter pays more than any fence in town. swamp camp. if the boats are on you, lose them first", "you could dump it in the city for half. or see skeeter at the swamp camp", "skeeter will pay you more than tyrone will. swamp camp, he put a clean shirt on"]),
+        C_COPS => pick(&["thats the alarm. everybody with a badge is coming. swim if you have to", "they know. get off that island before they raise the bridge", "i can hear it on the scanner. they sound upset. move", "scanner just lit up like christmas. lose them, then skeeter", "they counted and came up short. run", "you woke them up. lose them before you go near skeeter"]),
+        C_PAID => pick(&["its on the news. they said professionals. i laughed", "the coast guard says a clerical error. thats you. youre the error", "skeeter hugged somebody. never seen that before", "they never lost that much in one night. i looked it up", "somebody over there is getting yelled at. beautiful", "stole it back from the government. my father would cry", "channel 7 called it bold. i call it tuesday"]),
+        C_LATE => pick(&["they burned it. i could smell it from here", "too late. they moved it to the furnace with an escort", "its gone. the whole box, up a chimney. im going to lie down", "they burned it early. whole neighborhood is very awake", "clock ran out. load went up in smoke and so did my weekend"]),
+        B_HEY => pick(&["mile zero. the national guard seized a crate full of money from some general", "little birdy told me a plane full of cash got grabbed. its at mile zero", "you ever rob a government. what about two", "i got something big. mile zero big. you sitting down?", "birdy says theres money on the air base that belongs to nobody", "my guy on goose key saw them unload a box. took four men", "how do you feel about soldiers. be honest. its at mile zero", "a general down south lost his savings. a birdy told me where it landed", "mile zero got a delivery today. no flag on the plane", "i have a bad idea and its worth a fortune", "remember when i said never go near the air base. forget that"]),
+        B_JOB => pick(&["its just sitting there on the base. go get it", "marked bills off some dictators plane. a duffle full. no paperwork", "a duffle full of somebody elses war money. every bill is marked", "a regime down there paid for missiles. we kept the money. its marked", "seized from people who dont like us. marked bills, a whole duffle", "a big box of marked bills. they wont report it. they cant", "their general wants it back, our general wants to keep it. you take it", "payoff money, all marked. stealing it is almost patriotic", "its in a box on the base till two governments stop arguing"]),
+        B_PAY => offer(v),
+        B_GO => pick(&["marked it. soldiers shoot first over there. dont stop to explain", "on your map. front gate is a bad idea. the west shore is a better one", "its marked. if you see a tank, be somewhere else", "marked. come by water and stay low. if nobody sees you, you were never there", "on your map now. wear a vest. wear two", "its marked. in and out. they have jets, you have legs", "marked. if they catch you, we met never"]),
+        B_COPS => pick(&["every soldier on that rock is looking for you. hurry up", "they know. if something flies over you its not a pelican", "thats the base alarm. ive only heard it in movies. move", "you got the army mad. fill the bag and go", "they locked the gate. so dont use the gate"]),
+        B_OUT => pick(&["skeeter is at the swamp camp. he will pay you more than any fence", "fences give you half for marked bills. skeeter pays more. swamp camp", "now vanish. then skeeter, swamp camp, boardwalk. nobody pays more than him", "yasmani takes marked bills too, but skeeter will pay you more. swamp camp", "seen? lose them. then skeeter at the swamp camp, he pays double the others", "dont sell that in the city. skeeter will pay you more. swamp camp, boardwalk", "be a ghost for a while, then see skeeter. he pays more. swamp camp, boardwalk"]),
+        B_PAID => pick(&["two governments mad at you and neither can say why. beautiful", "money is clean and in your bank. i need a drink", "its washed. smelled like cigars and jet fuel", "they told the news it was a drill. a drill!", "you robbed the army. i tell nobody, but i want to tell everybody", "its in your bank. somewhere a general is throwing a phone", "in 40 years nobody did that. i tried once. we dont talk about it"]),
+        B_LATE => pick(&["plane left with the money. i watched it go over my house", "too late. its in dc now with the other thieves", "they flew it out. i waved", "gone. a day i gave you. it took them 20 minutes", "clock ran out. that money is somebody elses problem now"]),
+        R_LOST => pick(&["they took all of it back. be glad they didnt keep you", "you lost it all. happens. not to me, but it happens", "no bag, no money. go heal up, we never spoke", "them one, you zero. rest up", "i heard. its gone, every bit. at least youre breathing"]),
+        R_NAME => pick(&["dont mention my name. not even to yourself", "and hey. my name stays out of your mouth", "anybody asks, you thought of this on your own", "if this goes bad i sell fishing rods and i never met you", "delete this after. my name was never in it", "you dont know a brian. brian who. exactly", "no names. specially not mine"]),
+        R_GOOD => pick(&["good. breathe. dont run till you have to", "atta boy. i have the scanner on", "ok. im not nervous. youre nervous", "good luck. i mean that, and i never mean that", "ok. if it gets loud, keep moving", "go. i feel young again"]),
+        R_LOW => pick(&["few hours left, then its gone for good", "they move it soon. if youre going, go now", "clock is almost out. what are you doing. fishing?", "last call on this one. few hours"]),
+        BIG_LOCKED => {
+            let all: &[&str] = if v % 2 == 0 {
+                &["i got bigger stuff but nobody knows you yet. be a Soldier first", "big jobs are for Soldiers and up. you are not one yet", "not yet. get your respect up. when they call you a Soldier we talk"]
+            } else {
+                &["i got bigger stuff but nobody knows you yet. sell more first", "big jobs are for people with a name. go make one", "not yet. get your money up first, then we talk"]
+            };
+            all[v as usize / 2 % all.len()].into()
+        }
+        BIG_WAIT => pick(&["nothing big yet. ask me later", "birdies are quiet. give it a day or two", "too soon. big jobs need time to cool off", "not yet. they are still counting whats missing from the last one", "you did a big one already. be rich for a minute, then ask me", "nothing big right now. i can smell one coming though", "patience. a job like that dont come every day"]),
+        ME_CRAZY => pick(&["Ugh... yeah, I guess", "Ugh. Fine. Yeah", "Yeah... probably am", "Ugh, why not", "Yeah... don't tell my mom"]),
+        P_HEY => pick(&["how crazy are you. rob a police station crazy?", "be honest. would you ever steal from a building full of cops", "you dumb enough or brave enough to walk into a police station and take stuff", "question. you scared of cops? like a whole building of them", "you ever want to rob the people who arrest robbers", "on a scale of one to police station, how crazy are you feeling", "i got a job nobody else said yes to. its inside a police station", "you wake up today and think, i should rob some cops? because i did"]),
+        P_JOB => pick(&["hamlet police department. a pile of seized drugs upstairs. go collect it", "its the hamlet station. they seized a load and left it sitting upstairs", "hamlet cops took a load off somebody. its in their own building, upstairs", "seized drugs, hamlet police department. no safe, no lock. just cops", "its all stacked up inside the hamlet station. evidence, they call it", "hamlet pd. bales of the white stuff on the floor. they weigh it monday", "the drugs are upstairs at hamlet police. so is everybody with a gun"]),
+        P_BYE => pick(&["well. was good knowing you", "i always liked you. i want you to know that", "ok. any last words? i can text them to somebody", "nice working with you. can i have your car", "wow. ok. ill wear something black", "you said yes?? ok. it was a pleasure, kid", "ill pour one out for you. a cheap one"]),
+        P_GO => pick(&["marked on your map. walk in like you lost your dog", "its on your map. go in quiet. if nobody sees you, nobody chases you", "marked it. fill your bag fast, they only need a minute", "on your map now. park close. park very close", "its marked. go up the stairs and dont say good morning", "marked. nobody knows youre coming. sneak in, sneak out, leave the donuts"]),
+        P_COPS => pick(&["every cop in hamlet just stood up at once. get out of there", "the scanner is only screaming. thats you. run", "they know. you are inside their house. leave their house", "thats the alarm. the whole shift is coming and so is the next one", "they are all coming back from lunch. move"]),
+        P_OUT => pick(&["you are alive?? ok. skeeter, swamp camp, boardwalk. he pays double", "nice. skeeter is at the swamp camp. he pays more than any fence", "i owe somebody twenty bucks now. go see skeeter, swamp camp, boardwalk", "cops on you? shake them. then skeeter, swamp camp. fences give you half", "you made it out. dont sell it cheap. skeeter pays more, swamp camp"]),
+        P_PAID => pick(&["the police got robbed and had to call the police. i cant breathe", "i already sold your funeral flowers. glad youre ok", "they put up a sign now. please do not steal the evidence", "you robbed the cops and lived. im telling my grandkids", "skeeter asked where its from. i told him. he sat down", "the chief said no comment. best comment i ever heard"]),
+        P_LATE => pick(&["they moved it to the lab in vice city. with a lot of escorts", "too late. they weighed it and burned it. what a waste", "its gone. they finally bought a lock", "clock ran out. honestly i think you got lucky"]),
+        P_PAY => offer(v),
+        S_COAST => {
+            let all: &[&str] = match v / 100 {
+                1 => &["they moved it outside, by the cargo. fresh air, more eyes", "its out by the cargo this time. no doors to open at least", "look outside by the shipping stuff. they ran out of room indoors"],
+                2 => &["its out by the helipad. they want to fly it somewhere", "they put it next to the helipad. a bird comes for it tomorrow", "helipad this time. if you hear a chopper, hide"],
+                _ => &["its inside the station. act like you work there", "they keep it indoors this time. doors, hallways, people with guns", "its inside. quiet shoes"],
+            };
+            all[(v % 100) as usize % all.len()].into()
+        }
+        S_BASE => {
+            let all: &[&str] = match v / 100 {
+                1 => &["its on the yard by the big hangar. they unload there", "they left it out by the hangar. a lot of open ground, watch yourself", "hangar yard this time. keep something between you and the soldiers"],
+                2 => &["its down the south end where the trucks go in and out", "south end of the base, by the truck road. less eyes there", "they moved it south, near the trucks. it leaves soon"],
+                3 => &["its on the east side this time, past the hangar", "east side. they think nobody walks that far", "they moved it east of the hangar. bring a car if you find one"],
+                _ => &["same corner as always. north of the hangar, out in the open", "north of the hangar. a box nobody signed for", "its up north of the hangar. easy to see, for you and for them"],
+            };
+            all[(v % 100) as usize % all.len()].into()
+        }
+        T_QUIET => {
+            let m = money((v / 100 * 100).into());
+            match v % 100 % 4 {
+                0 => format!("skeeter adds {m} if no cop comes after you. not one star"),
+                1 => format!("do it like a ghost. no stars till skeeter, {m} extra"),
+                2 => format!("{m} on top if you bring it with no heat. none at all"),
+                _ => format!("nobody sees you, skeeter adds {m}. one siren and its off"),
+            }
+        }
+        T_FAST => {
+            let m = money((v / 100 * 100).into());
+            match v % 100 % 4 {
+                0 => format!("skeeter has a boat waiting. get it there in 12 hours, {m} extra"),
+                1 => format!("he wants it quick. 12 hours and he adds {m}"),
+                2 => format!("half a day, not a whole one, and you get {m} on top"),
+                _ => format!("be at skeeters in 12 hours. {m} more. hes impatient"),
+            }
+        }
+        T_NIGHT => {
+            let m = money((v / 100 * 100).into());
+            match v % 100 % 4 {
+                0 => format!("open it between 10 at night and 5. skeeter adds {m}"),
+                1 => format!("night job. grab it after 10, before 5, {m} extra"),
+                2 => format!("go when its dark, 10 to 5. nobody looks at a clock for {m} more"),
+                _ => format!("do it after 10 at night and before 5. {m} on top"),
+            }
+        }
+        T_RIVALS => {
+            let m = money((v / 100 * 100).into());
+            match v % 100 % 4 {
+                0 => format!("kingfishers want it too. they come by boat. {m} extra for the trouble"),
+                1 => format!("somebody told the kingfishers. skeeter adds {m} for the risk"),
+                2 => format!("watch the water, kingfishers heard about it. {m} on top"),
+                _ => format!("kingfishers say its theirs. its not. {m} extra if you show up"),
+            }
+        }
+        T_KEPT => pick(&["skeeter paid the extra. he never pays the extra", "you got the bonus. dont get used to it", "extra money for doing it right. i should try that", "he added it without me asking. i might cry"]),
+        T_MISSED => pick(&["no extra this time. its fine. im not mad. im a little mad", "you missed the bonus. still a good day", "skeeter kept the extra. bought himself a hat", "no bonus. next time, slower. or faster. you know which"]),
+        R_OLD => pick(&["skeeter moved. hes at the old shack on the point tonight. he pays double", "not the swamp camp. skeeter is at the old shack on the point. he pays more", "somebody was watching the camp. skeeter waits at the old shack on the point", "old shack on the point this time. skeeter says the camp has new neighbors"]),
+        P_ONCE => pick(&["hamlet is done for good. they bought locks. and a dog", "we never do hamlet again. nobody gets that lucky twice", "thats the last time for hamlet. i want you to get old"]),
+        N_FIRST => "You opened the box".into(),
+        N_LOADED => "The bag is full".into(),
         _ => String::new(),
+    }
+}
+
+/// What he offers for a big job, and what a fence gives (`v`: his price, a whole
+/// hundred, and which line): "to Skeeter and he will pay you more or sell it to
+/// fence for less up to you" (the owner's plan).
+fn offer(v: u32) -> String {
+    let (m, f) = (money((v / 100 * 100).into()), money(street(v).into()));
+    match v % 100 % 5 {
+        0 => format!("get it to skeeter for {m} or a fence for {f}. up to you. one day"),
+        1 => format!("skeeter pays {m}. a fence gives you {f}. your call. one day"),
+        2 => format!("{m} from skeeter, {f} from any fence. up to you. you got one day"),
+        3 => format!("fence it for {f} if youre lazy. skeeter pays {m}. one day"),
+        _ => format!("bring it to skeeter, its {m}. fences pay less, {f}. one day"),
     }
 }
 
 fn sticker(kind: u8) -> Sticker {
     match kind {
         RESTING => Sticker::Beer,
-        PAID => Sticker::Laugh,
+        PAID | C_PAID | B_PAID | P_PAID => Sticker::Laugh,
         _ => Sticker::None,
     }
 }
@@ -346,13 +544,150 @@ struct Kept {
     big_pay: u32,
     /// He said that time is running out.
     warned: bool,
+    /// The big jobs.
+    raid: Raid,
     unread: u32,
     log: Vec<(u8, u32)>,
+}
+
+/// What a run is when it is none of the usual ones.
+const COAST: u8 = 1;
+const BASE: u8 = 2;
+const STATION: u8 = 3;
+/// Where its goods are (the number of a drop, after the usual ones).
+const RAID_DROP: u8 = 100;
+/// So many packs filled one bag of a job before dev368 (its goods were items of
+/// the game's then, in two bags): for saves of that time.
+const A_BAG: u32 = 12;
+/// The bag is full at this; it takes so long, while he stands by the box.
+const FULL: u32 = 1_000;
+const FILL_MS: u64 = 6_000;
+/// The filling waits this long for the bag to be on his back.
+const BAG_WAITS: u64 = 4_000;
+const FILLS_AT: f32 = 3.0;
+/// The game's kinds of marked bills (shopfence.rs).
+const MARKED: [u32; 5] = [0x38aa_25df, 0x0e75_d177, 0x20b8_75fc, 0x4d39_4efd, 0xfaef_2a6a];
+const BOXES: [&str; 8] = ["prop_am_crate_wood_01a", "prop_am_crate_wood_02a", "prop_am_crate_wood_03a", "prop_am_crate_wood_04a", "prop_am_crate_wood_05a", "prop_am_crate_wood_06a", "prop_am_crate_wood_07a", "prop_am_ld_wine_crate_large_01a"];
+/// This near to the box for its line.
+const BOX_TALK: f32 = 2.2;
+/// This far from it he is off with what he has.
+const OFF_WITH_IT: f32 = 250.0;
+/// Two days of the game's clock (the owner, 2027-01-01).
+const RAID_REST: i64 = 2 * A_DAY;
+/// An offer waits this long for an answer.
+const RAID_WAITS: i64 = A_DAY;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Raid {
+    /// COAST, BASE or STATION while it is offered or on; 0: a usual run, or none.
+    job: u8,
+    /// How many he has offered: which one is next, and what he says.
+    offers: u32,
+    /// None offered before this; while one is: till when it waits.
+    rest: i64,
+    /// How full his bag is with its load, of `FULL`.
+    fill: u32,
+    /// Of a save from before dev368: items of the game's still to be taken off
+    /// him (what they stood for is in `fill`), and whose.
+    old: u32,
+    old_job: u8,
+    /// The police station is sold: it was for once (the owner, 2027-01-01:
+    /// "just leave the hamlet police as one job and done the others
+    /// replayable").
+    hamlet: bool,
+    /// What Skeeter adds something for this time (T_*, 0: nothing), and
+    /// whether it is still to be had.
+    twist: u8,
+    good: bool,
+}
+
+/// What he adds: so much of the price, in hundredths.
+const EXTRA: u32 = 20;
+/// In so long after his yes, and between these hours.
+const FAST: i64 = 12 * HOUR;
+const LATE_IS: i64 = 22;
+const EARLY_IS: i64 = 5;
+
+fn at_night(epoch: i64) -> bool {
+    hour(epoch) >= LATE_IS || hour(epoch) < EARLY_IS
+}
+
+impl Raid {
+    /// The three in turn, the Coast Guard's first; the two that come back once
+    /// the police station is done.
+    fn next_job(self) -> u8 {
+        if self.hamlet { [COAST, BASE][self.offers as usize % 2] } else { [COAST, BASE, STATION][self.offers as usize % 3] }
+    }
+
+    /// Which of its places the goods are at: the owner's own the first time,
+    /// then another each time.
+    fn place(self) -> u8 {
+        self.line() as u8 % spots_of(self.job).len().max(1) as u8
+    }
+
+    /// What is asked of him this time: nothing the first time. (As many as
+    /// don't go into the number of places: twelve times before one comes again.)
+    fn asks(self) -> u8 {
+        let n = self.line() as usize;
+        match self.job {
+            _ if n == 0 => 0,
+            COAST => [T_RIVALS, T_QUIET, T_NIGHT, T_FAST][n % 4],
+            BASE => [T_FAST, T_QUIET, T_NIGHT][n % 3],
+            _ => 0,
+        }
+    }
+
+    /// Where Skeeter waits.
+    fn waits(self) -> u8 {
+        if self.job != STATION && self.line() % 5 == 2 { OLD } else { CAMP }
+    }
+
+    /// What Skeeter adds to `pay`.
+    fn extra(self, pay: u32) -> u32 {
+        if self.twist > 0 && self.good { (u64::from(pay) * u64::from(EXTRA) / 10_000) as u32 * 100 } else { 0 }
+    }
+
+    /// Which of each list of lines: one further each time the same job comes,
+    /// and the lists are of different lengths, so the mix is another one.
+    fn line(self) -> u32 {
+        self.offers.saturating_sub(1) / if self.hamlet { 2 } else { 3 }
+    }
+
+    fn what(self) -> &'static str {
+        if self.job == BASE { "cash" } else { "drugs" }
+    }
+
+    /// What its load was in the game's items before dev368.
+    fn items(self) -> &'static [u32] {
+        if self.job == BASE { &MARKED } else { &[COCAINE] }
+    }
+
+    fn of(self, coast: u8, base: u8, station: u8, usual: u8) -> u8 {
+        match self.job {
+            COAST => coast,
+            BASE => base,
+            STATION => station,
+            _ => usual,
+        }
+    }
 }
 
 const KEEP: usize = 14;
 
 impl Kept {
+    /// How many there are to take.
+    fn of(&self) -> usize {
+        match self.raid.job {
+            // (One box.)
+            COAST | BASE | STATION => 1,
+            _ => load_of(self.big),
+        }
+    }
+
+    /// He may have the cocaine run too.
+    fn trusts(&self) -> bool {
+        self.runs >= TRUST && self.raid.job == 0
+    }
+
     /// Whether it shows as a bubble (shoppopup.rs).
     fn say(&mut self, kind: u8, v: u32) -> bool {
         self.log.push((kind, v));
@@ -374,7 +709,7 @@ impl Kept {
             Run::Fetch { drop, got, until } => format!("2 {drop} {got} {until}"),
             Run::Deliver { got, until } => format!("3 0 {got} {until}"),
         };
-        vec![format!("pete {run} {} {} {} {} p={} s={} h={} k={} b={} c={} w={}{}", self.rest, self.runs, self.loaded, self.unread, self.pay, self.place, self.hot, self.gang, u8::from(self.big), self.big_pay, u8::from(self.warned), self.log.iter().map(|(k, v)| format!(" {k}.{v}")).collect::<String>())]
+        vec![format!("pete {run} {} {} {} {} p={} s={} h={} k={} b={} c={} w={} j={} o={} t={} f={} q={} m=1 g={} v={}{}", self.rest, self.runs, self.loaded, self.unread, self.pay, self.place, self.hot, self.gang, u8::from(self.big), self.big_pay, u8::from(self.warned), self.raid.job, self.raid.offers, self.raid.rest, self.raid.fill, self.raid.old * 10 + u32::from(self.raid.old_job), u8::from(self.raid.hamlet), u32::from(self.raid.twist) * 10 + u32::from(self.raid.good), self.log.iter().map(|(k, v)| format!(" {k}.{v}")).collect::<String>())]
     }
 
     fn parse(lines: &[String]) -> Kept {
@@ -382,7 +717,18 @@ impl Kept {
         let n = |i: usize| w.get(i).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
         // (A run of when it ended with the sun gets the day too.)
         let more = if w.iter().any(|x| x.starts_with("w=")) { 0 } else { A_DAY };
-        let (drop, got) = (n(1).clamp(0, PLACES_OF_DROPS as i64 - 1) as u8, n(2).clamp(0, (1 << BALES) - 1) as u8);
+        let job = tagged(&w, "j=").min(STATION.into()) as u8;
+        let drop = if job > 0 { raid_drop(n(1), job) } else { n(1).clamp(0, PLACES_OF_DROPS as i64 - 1) as u8 };
+        let (drop, got) = (drop, n(2).clamp(0, (1 << BALES) - 1) as u8);
+        let loaded = n(6).clamp(0, 99) as u32;
+        let (fill, old, old_job) = if w.iter().any(|x| x.starts_with("f=")) {
+            let q = tagged(&w, "q=");
+            (tagged(&w, "f=").min(FULL), (q / 10).min(99), (q % 10).min(STATION.into()) as u8)
+        } else if job > 0 && n(0) >= 2 {
+            from_items(loaded, tagged(&w, "x=").count_ones(), tagged(&w, "y="), job)
+        } else {
+            (0, 0, 0)
+        };
         Kept {
             run: match n(0) {
                 1 => Run::Offered { told: n(1) == 1 },
@@ -392,7 +738,7 @@ impl Kept {
             },
             rest: n(4),
             runs: n(5).clamp(0, 1_000_000) as u32,
-            loaded: n(6).clamp(0, 99) as u32,
+            loaded: if job > 0 { 0 } else { loaded },
             pay: tagged(&w, "p=").min(20_000_000),
             place: tagged(&w, "s=").min(1) as u8,
             hot: tagged(&w, "h=").min(BALES as u32) as u8,
@@ -400,6 +746,8 @@ impl Kept {
             big: tagged(&w, "b=") == 1,
             big_pay: tagged(&w, "c=").min(20_000_000),
             warned: tagged(&w, "w=") == 1,
+            raid: Raid { job, // (New first lines since dev369: told from the start, the next job the same.)
+            offers: if w.contains(&"m=1") { tagged(&w, "o=") } else { tagged(&w, "o=") % 2 }, rest: w.iter().find_map(|x| x.strip_prefix("t=")?.parse().ok()).unwrap_or(0), fill, old, old_job, hamlet: tagged(&w, "g=") == 1, twist: Some((tagged(&w, "v=") / 10) as u8).filter(|t| (T_QUIET..=T_RIVALS).contains(t)).unwrap_or(0), good: tagged(&w, "v=") % 10 == 1 },
             unread: n(7).clamp(0, 9) as u32,
             log: w.iter().skip(8).filter_map(|p| {
                 let (k, v) = p.split_once('.')?;
@@ -407,6 +755,15 @@ impl Kept {
             }).take(KEEP).collect(),
         }
     }
+}
+
+/// A job of before dev368 that is on: how full the bag would be now, and the
+/// units of the game's items that go for it.
+fn from_items(loaded: u32, packs: u32, sold: u32, job: u8) -> (u32, u32, u8) {
+    let left = loaded.saturating_sub(sold);
+    // (Ten packs or more were a full bag.)
+    let packs = if packs >= 10 || job == COAST && loaded >= 2 * A_BAG { A_BAG } else { packs };
+    (FULL * (A_BAG + packs) * left / (2 * A_BAG * loaded.max(1)), left, if left > 0 { job } else { 0 })
 }
 
 fn tagged(w: &[&str], tag: &str) -> u32 {
@@ -465,6 +822,53 @@ fn pays(full: u32, bales: u32, of: usize, loaded: u32, carried: u32) -> u32 {
     (p / 100 * 100) as u32
 }
 
+/// What other buyers pay for the whole load of a big job: half of Skeeter's
+/// (the owner, 2027-01-01: "make the stash value 120k but skeeter pays 250k").
+fn street(pay: u32) -> u32 {
+    pay / 200 * 100
+}
+
+/// What his load is worth to the other buyers.
+fn load_of_job(k: &Kept) -> Option<crate::shopcargo::Load> {
+    let on = k.raid.job > 0 && match k.run { Run::Fetch { got, .. } => got != 0, Run::Deliver { .. } => true, _ => false };
+    let full = street(k.pay);
+    on.then(|| crate::shopcargo::Load { worth: share(full, k.raid.fill).into(), full: full.into() })
+}
+
+/// What a bag so full brings, of `full`.
+fn share(full: u32, fill: u32) -> u32 {
+    (u64::from(full) * u64::from(fill.min(FULL)) / u64::from(FULL) / 100 * 100) as u32
+}
+
+/// The game's own fences who take such a load too (the owner, 2027-01-01:
+/// "tyrone is a fence vanila game same with yovanni"). They can't see what is
+/// the mod's, so the line is ours, on whoever is nearest to the fence's own
+/// place (others stand about in both rooms). Both places are the game's:
+/// Tyrone's flat has its floor at 7.0, Yasmani's desk.
+struct Fence {
+    name: &'static str,
+    at: Pos,
+    r: f32,
+    low: f32,
+    high: f32,
+}
+const FENCES: [Fence; 2] = [
+    Fence { name: "Tyrone", at: [-811.37, 1422.82, 7.9], r: 9.0, low: 6.3, high: 11.0 },
+    Fence { name: "Yasmani", at: [-1220.98, 83.69, 0.86], r: 6.0, low: -1.5, high: 4.0 },
+];
+/// This near to him.
+const FENCE_TALK: f32 = 3.0;
+/// So far from his place he may be.
+const FENCE_ROOM: f32 = 4.0;
+
+fn apart(a: Pos, b: Pos) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn fence_near(pos: Pos) -> Option<&'static Fence> {
+    FENCES.iter().find(|f| (f.at[0] - pos[0]).hypot(f.at[1] - pos[1]) < f.r && (f.low..f.high).contains(&pos[2]))
+}
+
 struct Actor {
     task: Option<(usize, [u64; 4], u64)>,
     entity: Entity,
@@ -485,6 +889,9 @@ struct State {
     /// It is night by the clock he sees (with Real time on, not the mod's own).
     seen_dark: bool,
     photo: Option<Option<PathBuf>>,
+    /// He said what he has: a big job, a drop (not kept with the save: he asks
+    /// again).
+    menu: Option<(bool, bool)>,
     /// He asked whether he means to give the lab back.
     asks: bool,
     /// The weed of bale n on its way into the bag, since when, and tries.
@@ -495,6 +902,10 @@ struct State {
     ashore: [bool; BALES],
     /// The ground under each, once the game had it.
     land: [Option<f32>; BALES],
+    /// The ground found for a big job's goods at a place that isn't the
+    /// owner's own, and how many points were looked at.
+    spot: Option<Pos>,
+    tried: usize,
     /// Put at its exact height.
     settled: [bool; BALES],
     /// The bales' lowest and highest point about their origin.
@@ -523,11 +934,21 @@ struct State {
     ground_since: Option<u64>,
     look_ground: u64,
     said: Option<(String, u64)>,
+    /// The bag is being filled: since when he waits for it on his back, and the
+    /// last time some went in.
+    filling: Option<(u64, u64)>,
+    /// A fence of the game's beside him, looked for at this time.
+    fence: (u64, Option<(f32, &'static str)>),
+    /// The game's items of a job of before dev368, to be taken off him: whose,
+    /// how many are left, when, tries.
+    lose: Option<(u8, u32, u64, u8)>,
+    /// Bags the police have that were emptied then: to go too.
+    empties: Vec<[u32; 4]>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    kept: Kept { run: Run::None, rest: 0, runs: 0, loaded: 0, pay: 0, place: 0, hot: 0, gang: 0, big: false, big_pay: 0, warned: false, unread: 0, log: Vec::new() },
-    generation: 0, due: Vec::new(), next: 0, epoch: 0, seen_dark: false, photo: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], ashore: [false; BALES], land: [None; BALES], settled: [false; BALES], size: None, afloat: [None; BALES], waves: [f32::MAX, f32::MIN], bobbed: 0, waves_at: 0, looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, groups: Vec::new(), again: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None,
+    kept: Kept { run: Run::None, rest: 0, runs: 0, loaded: 0, pay: 0, place: 0, hot: 0, gang: 0, big: false, big_pay: 0, warned: false, raid: Raid { job: 0, offers: 0, rest: 0, fill: 0, old: 0, old_job: 0, hamlet: false, twist: 0, good: false }, unread: 0, log: Vec::new() },
+    generation: 0, due: Vec::new(), next: 0, epoch: 0, seen_dark: false, photo: None, menu: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], ashore: [false; BALES], land: [None; BALES], spot: None, tried: 0, settled: [false; BALES], size: None, afloat: [None; BALES], waves: [f32::MAX, f32::MIN], bobbed: 0, waves_at: 0, looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, groups: Vec::new(), again: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None, filling: None, fence: (0, None), lose: None, empties: Vec::new(),
 });
 
 fn state() -> MutexGuard<'static, State> {
@@ -538,7 +959,7 @@ fn state() -> MutexGuard<'static, State> {
 /// Nothing between them that a word about nothing would get into.
 pub(crate) fn idle() -> bool {
     let s = state();
-    s.kept.run == Run::None && s.due.is_empty() && !s.asks
+    s.kept.run == Run::None && s.due.is_empty() && !s.asks && s.menu.is_none()
 }
 
 /// He writes, of no job: the line after the last one of these, or `luck`'s.
@@ -558,13 +979,23 @@ pub(crate) fn restore(lines: &[String]) {
     tracing::info!("pete: {:?}, {} runs, rest till {}", kept.run, kept.runs, kept.rest);
     let mut s = state();
     s.kept = kept;
-    s.asks = false;
+    (s.asks, s.menu) = (false, None);
     s.due.clear();
     (s.taking, s.selling, s.said, s.last) = (None, None, None, None);
     (s.ground, s.ground_since, s.talk) = (None, None, None);
+    (s.spot, s.tried) = (None, 0);
     // (Those of before the load are gone with it.)
     (s.raid, s.groups) = (None, Vec::new());
     s.patrol.clear();
+    (s.filling, s.fence) = (None, (0, None));
+    s.empties.clear();
+    crate::shopcargo::carry(None, 0);
+    crate::shopcargo::taken();
+    let r = s.kept.raid;
+    s.lose = (r.old > 0).then(|| {
+        tracing::info!("pete: a job of before dev368: {} of the game's items go for a bag {} of {FULL} full", r.old, r.fill);
+        (r.old_job, r.old, crate::shop::now_ms() + 8_000, 0)
+    });
     s.bales_at = [None; BALES];
     (s.ashore, s.land, s.settled) = ([false; BALES], [None; BALES], [false; BALES]);
     drop(s);
@@ -580,6 +1011,10 @@ pub(crate) fn markers() -> Vec<Marker> {
     let s = state();
     let pin = |n: u32, at: Pos, name: &str| Marker::new(Want { key: BLIP | n, at, sprite: BLIP_SPRITE, label: 0 }, name, Status::Destination);
     match s.kept.run {
+        // (They lie close together, inside: one mark for the place.)
+        Run::Fetch { drop, .. } if s.kept.raid.job > 0 => s.spot.or_else(|| fixed(drop, 0)).map(|p| {
+            pin(1, p, if s.kept.raid.job == BASE { "Seized cash" } else { "Seized drugs" })
+        }).into_iter().collect(),
         Run::Fetch { drop, got, until } => (0..load_of(s.kept.big)).filter(|i| got & 1 << i == 0).map(|i| {
             let p = bale(drop, until, i);
             pin(i as u32 + 1, [p[0], p[1], 1.0], "Brian's bale")
@@ -593,9 +1028,66 @@ pub(crate) fn markers() -> Vec<Marker> {
     }
 }
 
+/// The places of the big jobs' goods, with the height of the floor (the owner
+/// stood at each, 2027-01-01).
+const COAST_AT: [f32; 4] = [1085.26, -11.39, 4.06, 348.1];
+const BASE_AT: [f32; 4] = [-7193.16, -6853.47, 3.01, 31.8];
+/// In Hamlet's police station, upstairs.
+const STATION_AT: [f32; 4] = [-2642.74, -3521.34, 13.77, 336.9];
+
+/// All the places of each, the owner's first. The others are from the game's
+/// own missions there, whose scripts put things on that ground: the cargo on
+/// the Coast Guard's dock (coastguardraid) and its helipad; on the air base the
+/// yard where a car is put down (robbergetvehicle), where the truck sets off
+/// and the middle of the yards (coastguardstealhelis). Theirs are about: open
+/// ground is looked for there (`ground_of_bales`), and if there is none the
+/// goods are at the owner's. (The helipad's is between its height in the script,
+/// 6.93, and the ground of the station, 4.0: with the first alone nothing was
+/// found there, his log of dev387.)
+const COAST_SPOTS: [[f32; 4]; 3] = [COAST_AT, [1161.39, -10.62, 4.6, 348.1], [1018.03, -63.0, 5.2, 348.1]];
+const BASE_SPOTS: [[f32; 4]; 4] = [BASE_AT, [-7140.0, -6920.0, 4.5, 31.8], [-7185.45, -7034.86, 4.23, 31.8], [-7085.26, -6971.97, 3.96, 31.8]];
+const STATION_SPOTS: [[f32; 4]; 1] = [STATION_AT];
+
+fn spots_of(job: u8) -> &'static [[f32; 4]] {
+    match job {
+        BASE => &BASE_SPOTS,
+        STATION => &STATION_SPOTS,
+        _ => &COAST_SPOTS,
+    }
+}
+
+/// A big job's drop: the job, and ten times which of its places. `kept`: that
+/// of a save.
+fn raid_drop(kept: i64, job: u8) -> u8 {
+    let n = (kept - i64::from(RAID_DROP)) / 10;
+    let n = if (0..spots_of(job).len() as i64).contains(&n) { n as u8 } else { 0 };
+    RAID_DROP + job + 10 * n
+}
+
+/// Which of its places that is; 0: the owner's own.
+fn spot_of(drop: u8) -> u8 {
+    drop.saturating_sub(RAID_DROP) / 10
+}
+
+/// Where the box of a big job stands: the floor, and as he looked there.
+fn box_of(drop: u8) -> [f32; 4] {
+    let n = drop.saturating_sub(RAID_DROP);
+    let all = spots_of(n % 10);
+    all.get(usize::from(n / 10)).copied().unwrap_or(all[0])
+}
+
+fn fixed(drop: u8, i: usize) -> Option<Pos> {
+    drop.checked_sub(RAID_DROP)?;
+    let c = box_of(drop);
+    (i == 0).then_some([c[0], c[1], c[2]])
+}
+
 /// Where bale `i` came down; `until` turns those at sea (it is kept with the
 /// run, so they stay where they are).
 fn bale(drop: u8, until: i64, i: usize) -> [f32; 2] {
+    if let Some(p) = fixed(drop, i) {
+        return [p[0], p[1]];
+    }
     let drop = usize::from(drop) % PLACES_OF_DROPS;
     if let Some(shore) = drop.checked_sub(DROPS.len()) {
         return SHORES[shore][i];
@@ -678,6 +1170,9 @@ fn sways(now: u64, i: usize) -> [f32; 3] {
 
 /// The middle of a drop.
 fn middle(drop: u8) -> [f32; 2] {
+    if let Some(p) = fixed(drop, 0) {
+        return [p[0], p[1]];
+    }
     let drop = usize::from(drop) % PLACES_OF_DROPS;
     drop.checked_sub(DROPS.len()).map_or_else(|| DROPS[drop], |k| [0, 1].map(|x| SHORES[k].iter().map(|p| p[x]).sum::<f32>() / BALES as f32))
 }
@@ -696,19 +1191,22 @@ fn lab_replies(lab: Lab, asks: bool) -> Vec<(u8, u32)> {
 }
 
 /// All he can text him now, the runs first.
-fn all_replies(run: Run, trusts: bool, lab: Lab, asks: bool) -> Vec<(u8, u32)> {
-    let runs = if lab.rented && asks { vec![] } else { replies(run, trusts) };
-    runs.into_iter().map(|k| (k, 0)).chain(lab_replies(lab, asks)).collect()
+fn all_replies(run: Run, trusts: bool, menu: Option<(bool, bool)>, lab: Lab, asks: bool) -> Vec<(u8, u32)> {
+    let runs = if lab.rented && asks { vec![] } else { replies(run, trusts, menu) };
+    // (While he waits for which of his jobs it is, nothing of the lab.)
+    let lab = if run == Run::None && menu.is_some() && !asks { vec![] } else { lab_replies(lab, asks) };
+    runs.into_iter().map(|k| (k, 0)).chain(lab).collect()
 }
 
-/// `trusts`: he has cocaine for him too.
-fn replies(run: Run, trusts: bool) -> Vec<u8> {
-    match run {
-        Run::None => vec![ME_ASK],
-        Run::Offered { told: false } => vec![ME_WHAT, ME_NO],
-        Run::Offered { told: true } if trusts => vec![ME_YES, ME_BIG, ME_NO],
-        Run::Offered { told: true } => vec![ME_YES, ME_NO],
-        Run::Fetch { .. } | Run::Deliver { .. } => vec![ME_WAY, ME_OFF],
+/// `trusts`: he has cocaine for him too. `menu`: what he said he has.
+fn replies(run: Run, trusts: bool, menu: Option<(bool, bool)>) -> Vec<u8> {
+    match (run, menu) {
+        (Run::None, Some((big, drop))) => [(big, ME_BIGJOB), (drop, ME_ASK), (true, ME_NONE)].into_iter().filter(|x| x.0).map(|x| x.1).collect(),
+        (Run::None, None) => vec![ME_JOBS],
+        (Run::Offered { told: false }, _) => vec![ME_WHAT, ME_NO],
+        (Run::Offered { told: true }, _) if trusts => vec![ME_YES, ME_BIG, ME_NO],
+        (Run::Offered { told: true }, _) => vec![ME_YES, ME_NO],
+        (Run::Fetch { .. } | Run::Deliver { .. }, _) => vec![ME_WAY, ME_OFF],
     }
 }
 
@@ -722,11 +1220,12 @@ impl State {
         let c = chance(self.epoch, self.kept.runs);
         self.kept.pay = tonight(shopconfig::money(K::PETE_PAY), c);
         self.kept.run = Run::Offered { told: true };
-        self.later(now, soon, JOB, self.kept.runs);
-        self.later(now, soon * 2, PAY, self.kept.pay);
+        self.later(now, soon, HEY, self.kept.runs);
+        self.later(now, soon * 2, JOB, self.kept.runs);
+        self.later(now, soon * 3, PAY, self.kept.pay);
         if self.kept.runs >= TRUST {
             self.kept.big_pay = tonight(shopconfig::money(K::PETE_BIG_PAY), c.rotate_right(17));
-            self.later(now, soon * 3, BIG, self.kept.big_pay);
+            self.later(now, soon * 4, BIG, self.kept.big_pay);
         }
     }
 
@@ -735,26 +1234,138 @@ impl State {
         if self.kept.pay > 0 { self.kept.pay } else { shopconfig::money(K::PETE_PAY) }
     }
 
+    /// The big job he has for who asks: every two days, at any hour; or the one
+    /// that is being tested, always.
+    fn big_job(&self) -> Option<u8> {
+        let on = |k| shopconfig::int(k) != 0;
+        let r = self.kept.raid;
+        if on(K::RAID_TEST_STATION) { Some(STATION) } else if on(K::RAID_TEST_COAST) { Some(COAST) } else if on(K::RAID_TEST_BASE) { Some(BASE) } else { (self.epoch >= r.rest && super::respect::big_jobs()).then(|| r.next_job()) }
+    }
+
+    /// He asked for work, and there is a big one.
+    fn offer_raid(&mut self, job: u8, now: u64, soon: u64) {
+        let mut r = Raid { job, offers: self.kept.raid.offers + 1, rest: self.epoch + RAID_WAITS, fill: 0, ..self.kept.raid };
+        (r.twist, r.good) = (r.asks(), true);
+        self.kept.raid = r;
+        self.later(now, soon, GOT, r.offers - 1);
+        self.later(now, soon * 2, r.of(C_HEY, B_HEY, P_HEY, HEY), r.line());
+        self.tell_raid(now + soon * 2, soon);
+        tracing::info!("pete: big job {} offered (offer {}, place {}, asks {}, Skeeter at {})", r.job, r.offers, r.place(), r.twist, r.waits());
+    }
+
+    /// The big job he told of is not taken: there again for the next who asks.
+    fn no_raid(&mut self) {
+        (self.kept.raid.job, self.kept.raid.rest) = (0, 0);
+        self.kept.run = Run::None;
+    }
+
+    /// What he tells of a big job.
+    fn tell_raid(&mut self, now: u64, soon: u64) {
+        let (r, v) = (self.kept.raid, self.kept.raid.line());
+        let pay = shopconfig::money(match r.job {
+            BASE => K::RAID_BASE_PAY,
+            STATION => K::RAID_STATION_PAY,
+            _ => K::RAID_COAST_PAY,
+        }) / 100 * 100;
+        self.kept.pay = pay;
+        self.kept.run = Run::Offered { told: true };
+        self.later(now, soon, r.of(C_JOB, B_JOB, P_JOB, JOB), v);
+        self.later(now, soon * 2, r.of(C_PAY, B_PAY, P_PAY, PAY), pay + v % 100);
+        if r.twist > 0 {
+            self.later(now, soon * 3, r.twist, r.extra(pay) + v % 100);
+        }
+    }
+
+    /// He goes for it.
+    fn start_raid(&mut self, now: u64, soon: u64) {
+        let (r, v) = (self.kept.raid, self.kept.raid.line());
+        let drop = RAID_DROP + r.job + 10 * r.place();
+        self.kept.big = r.job != BASE;
+        self.kept.place = r.waits();
+        (self.spot, self.tried, self.land[0]) = (None, 0, None);
+        // (The first one he touches sets off the alarm; no Kingfishers.)
+        (self.kept.hot, self.kept.gang, self.kept.loaded, self.kept.warned) = (1, 0, 0, false);
+        (self.kept.raid.fill, self.filling) = (0, None);
+        (self.ground, self.ground_since) = (None, None);
+        self.kept.run = Run::Fetch { drop, got: 0, until: self.epoch + A_DAY };
+        self.later(now, soon, r.of(C_GO, B_GO, P_GO, SPOT), v);
+        if r.job == STATION {
+            // (First of all.)
+            self.later(now, soon / 2, P_BYE, v);
+        } else {
+            self.later(now, soon * 2, if r.job == BASE { S_BASE } else { S_COAST }, 100 * u32::from(r.place()) + v % 100);
+            self.later(now, soon * 3, R_NAME, r.offers - 1);
+        }
+        tracing::info!("pete: big job {} (offer {}) for {}, till {}", r.job, r.offers, self.kept.pay, self.epoch + A_DAY);
+        menu::status(if r.job == BASE { "Brian marked the money on your map. You have one day." } else { "Brian marked the seized drugs on your map. You have one day." });
+        crate::shopmap::refresh();
+    }
+
+    /// The police station is sold, for good.
+    fn once(&mut self, now: u64) {
+        let r = self.kept.raid;
+        self.kept.raid.hamlet = true;
+        self.later(now, 10_000, P_ONCE, r.line());
+    }
+
     fn end(&mut self) {
+        let raid = self.kept.raid.job > 0;
+        (self.kept.raid.job, self.kept.raid.fill, self.filling) = (0, 0, None);
         self.kept.run = Run::None;
         self.kept.loaded = 0;
         (self.kept.hot, self.kept.gang, self.kept.big, self.kept.warned) = (0, 0, false, false);
         // (Nothing of this run is told, or comes, in the next.)
         self.talk = None;
-        self.due.retain(|d| !matches!(d.1, GO | WALK | COPS | BIG_COPS | GANG | LOW));
-        self.kept.rest = self.epoch + REST;
+        self.due.retain(|d| !matches!(d.1, GO | WALK | COPS | BIG_COPS | GANG | LOW | C_OUT | C_COPS | B_COPS | B_OUT | P_COPS | P_OUT | R_LOW | R_OLD));
+        if raid {
+            self.kept.raid.rest = self.epoch + RAID_REST;
+        } else {
+            self.kept.rest = self.epoch + REST;
+        }
         self.taking = None;
         self.drop_bales();
     }
 
+    /// The text that stands for reply `k` now, and which of its lines.
+    fn worded(&self, k: u8) -> (u8, u32) {
+        if k == ME_YES && self.kept.raid.job == STATION { (ME_CRAZY, self.kept.raid.line()) } else { (k, 0) }
+    }
+
     fn sent(&mut self, reply: u8, now: u64) {
-        if !replies(self.kept.run, self.kept.runs >= TRUST).contains(&reply) {
+        // (His yes to the police station has words of its own.)
+        let (word, which) = self.worded(if reply == ME_CRAZY { ME_YES } else { reply });
+        let reply = if reply == ME_CRAZY { ME_YES } else { reply };
+        if !replies(self.kept.run, self.kept.trusts(), self.menu).contains(&reply) {
             return;
         }
         let v = self.kept.runs;
-        self.kept.say(reply, 0);
+        self.kept.say(word, which);
+        self.menu = None;
+        // (Picked before he was done writing.)
+        self.due.retain(|d| d.1 != MENU);
         const SOON: u64 = 1_800;
         match reply {
+            // (A big job with two days between, or the boat, from 8 pm to 4 am.)
+            ME_JOBS => {
+                let (big, drop) = (self.big_job().is_some(), self.epoch >= self.kept.rest);
+                let luck = now as u32 / 1_000 % 1_000;
+                let locked = !big && !super::respect::big_jobs();
+                if locked {
+                    // (With the ranks off he names none.)
+                    self.later(now, SOON, BIG_LOCKED, luck * 2 + u32::from(super::respect::standing().0.is_empty()));
+                }
+                if big || drop {
+                    self.menu = Some((big, drop));
+                    self.later(now, if locked { SOON * 2 } else { SOON }, MENU, u32::from(big) + 2 * u32::from(drop) + 4 * luck);
+                } else if !locked {
+                    self.later(now, SOON, BIG_WAIT, luck);
+                }
+            }
+            ME_NONE => self.later(now, SOON, NOPE, now as u32 / 1_000),
+            ME_BIGJOB => match self.big_job() {
+                Some(job) => self.offer_raid(job, now, SOON),
+                None => self.later(now, SOON, BIG_WAIT, now as u32 / 1_000),
+            },
             ME_ASK => {
                 if self.epoch < self.kept.rest {
                     self.later(now, SOON, RESTING, v);
@@ -764,6 +1375,14 @@ impl State {
                     self.tell(now, SOON);
                 }
             }
+            ME_WHAT if self.kept.raid.job > 0 => self.tell_raid(now, SOON),
+            ME_YES if self.kept.raid.job > 0 => self.start_raid(now, SOON),
+            ME_NO if self.kept.raid.job > 0 => {
+                let v = self.kept.raid.offers;
+                self.no_raid();
+                self.later(now, SOON, NOPE, v);
+            }
+            ME_WAY if self.kept.raid.job > 0 => self.later(now, SOON, R_GOOD, now as u32 / 1_000),
             ME_WHAT => self.tell(now, SOON),
             ME_YES | ME_BIG => {
                 self.kept.big = reply == ME_BIG;
@@ -834,10 +1453,14 @@ impl State {
     /// What the clock brings.
     fn clock(&mut self, now: u64) {
         let v = self.kept.runs;
+        let r = self.kept.raid;
         match self.kept.run {
-            Run::None if self.epoch >= self.kept.rest && self.dark() && self.due.is_empty() => {
-                self.kept.run = Run::Offered { told: false };
-                self.later(now, 0, HEY, v);
+            // (He never writes first of work: the owner, 2027-01-01, "he doesnt
+            // text you first you text him".)
+            Run::Offered { .. } if r.job > 0 => {
+                if self.epoch >= r.rest && self.due.is_empty() {
+                    self.no_raid();
+                }
             }
             Run::Offered { .. } if !self.dark() && self.due.is_empty() => {
                 // (Another night.)
@@ -846,18 +1469,36 @@ impl State {
             Run::Fetch { until, .. } | Run::Deliver { until, .. } if self.epoch >= until && self.taking.is_none() && self.selling.is_none() => {
                 tracing::info!("pete: the day is over: {:?}", self.kept.run);
                 self.end();
-                self.later(now, 0, LATE, v);
-                menu::status("Too late. Brian's load is gone.");
+                self.later(now, 0, r.of(C_LATE, B_LATE, P_LATE, LATE), if r.job > 0 { r.line() } else { v });
+                menu::status(if r.job == BASE { "Too late. The cash is gone." } else { "Too late. Brian's load is gone." });
             }
             Run::Fetch { until, .. } | Run::Deliver { until, .. } if self.epoch >= until - LOW_AT && !self.kept.warned => {
                 self.kept.warned = true;
-                self.later(now, 0, LOW, v);
+                self.later(now, 0, if r.job > 0 { R_LOW } else { LOW }, if r.job > 0 { r.offers } else { v });
             }
+            Run::Fetch { until, .. } | Run::Deliver { until, .. } if r.job > 0 && r.twist == T_FAST && r.good && self.epoch > until - A_DAY + FAST => self.no_extra("The 12 hours are over. Skeeter won't add the extra."),
             _ => {}
         }
     }
 
+    /// What Skeeter would have added is gone.
+    fn no_extra(&mut self, why: &'static str) {
+        self.kept.raid.good = false;
+        tracing::info!("pete: no extra ({}): {why}", self.kept.raid.twist);
+        menu::status(why);
+    }
+
+    /// The goods aren't where he was told: they are at the owner's own place.
+    fn at_the_first(&mut self) {
+        let Run::Fetch { got: 0, until, .. } = self.kept.run else { return };
+        self.kept.run = Run::Fetch { drop: RAID_DROP + self.kept.raid.job, got: 0, until };
+        (self.spot, self.tried, self.land[0]) = (None, 0, None);
+        menu::status("They moved it. Brian marked the new place on your map.");
+        crate::shopmap::refresh();
+    }
+
     fn drop_bales(&mut self) {
+        (self.spot, self.tried) = (None, 0);
         self.bales_at = [None; BALES];
         (self.ashore, self.land, self.settled) = ([false; BALES], [None; BALES], [false; BALES]);
         super::set_site(SITE, [0.0; 3], 0.0);
@@ -870,7 +1511,23 @@ impl State {
         let got = got | 1 << i;
         let n = bales_of(got);
         self.bales_at[i] = None;
-        let of = load_of(self.kept.big);
+        let of = self.kept.of();
+        let r = self.kept.raid;
+        if r.job > 0 {
+            self.kept.run = Run::Fetch { drop, got, until };
+            self.kept.hot = 0;
+            // (No alarm of ours: what stars he gets there are the game's own,
+            // so he can sneak in and out. The owner, 2027-01-01: "just leave
+            // it native", "let the player sneak in", "same with the other big
+            // jobs".)
+            self.filling = Some((now, 0));
+            if r.twist == T_NIGHT && !at_night(self.epoch) {
+                self.no_extra("Opened by day. Skeeter won't add the extra.");
+                return;
+            }
+            menu::status(if r.job == STATION { "Stay by the drugs while the bag fills up." } else { "Stay by the crate while the bag fills up." });
+            return;
+        }
         self.kept.say(N_BALE, n + 100 * of as u32);
         tracing::info!("pete: bale {n} of {of} ({} units so far)", self.kept.loaded);
         let v = self.kept.runs;
@@ -901,6 +1558,28 @@ impl State {
             self.site(drop);
             menu::status(format!("Bale {n} of {of} on board."));
         }
+        crate::shopmap::refresh();
+    }
+
+    /// Off to Skeeter with what he has of the box.
+    fn off_with_it(&mut self, now: u64) {
+        let Run::Fetch { got, until, .. } = self.kept.run else { return };
+        self.filling = None;
+        if self.kept.raid.fill >= FULL {
+            self.kept.say(N_LOADED, 0);
+        }
+        self.kept.run = Run::Deliver { got, until };
+        self.drop_bales();
+        let r = self.kept.raid;
+        self.later(now, 4_500, if self.kept.place == OLD { R_OLD } else { r.of(C_OUT, B_OUT, P_OUT, GO) }, r.line());
+        if r.twist == T_RIVALS {
+            // (As on a boat run: they come once he is by the water.)
+            self.groups = groups(chance(self.epoch, r.offers), false);
+            self.again = 0;
+            self.raid = Some(now + 20_000);
+        }
+        tracing::info!("pete: off with a bag {} of {FULL} full", self.kept.raid.fill);
+        menu::status(format!("Take the {} to Skeeter. He is on your map.", self.kept.raid.what()));
         crate::shopmap::refresh();
     }
 
@@ -980,13 +1659,14 @@ pub(crate) fn contact(shown: bool) -> Contact {
             _ if lab.owed > 0 => "Wants his rent",
             Run::Offered { .. } => "Has work for you",
             Run::Fetch { .. } | Run::Deliver { .. } => "On a job",
+            Run::None if s.big_job().is_some() => "Has a big job",
             Run::None if s.epoch < s.kept.rest => "Laying low",
             Run::None if lab.rented => "Your landlord",
             Run::None => "Works at night",
         },
         near: false,
         lines: s.kept.log.iter().map(|&(k, v)| Line { who: who(k), text: kept(text(k, v)), sticker: sticker(k) }).collect(),
-        replies: all_replies(run, s.kept.runs >= TRUST, lab, s.asks).into_iter().map(|(k, v)| (k, kept(text(k, v)))).collect(),
+        replies: all_replies(run, s.kept.trusts(), s.menu, lab, s.asks).into_iter().map(|(k, v)| if k == ME_YES { s.worded(k) } else { (k, v) }).map(|(k, v)| (k, kept(text(k, v)))).collect(),
         unread: s.kept.unread,
         typing: s.due.iter().any(|d| d.0 < now + 1_800),
     }
@@ -1019,10 +1699,32 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         s.due.sort_by_key(|d| d.0);
         while s.due.first().is_some_and(|d| d.0 <= now) {
             let (_, kind, v) = s.due.remove(0);
-            if !s.kept.say(kind, v) && matches!(kind, HEY | LATE) {
+            if !s.kept.say(kind, v) && matches!(kind, LATE | C_LATE | B_LATE | P_LATE) {
                 menu::status("Brian texted you. Open Messages in VC Network.");
             }
         }
+        // (Sold before this was kept here.)
+        if !s.kept.raid.hamlet && s.kept.raid.job == 0 && super::stranger::sold(STATION) {
+            s.kept.raid.hamlet = true;
+            tracing::info!("pete: the police station is done: not offered again");
+        }
+        if s.kept.raid.job > 0 || s.lose.is_some() {
+            let me = call(original, &[]);
+            if me[0] != 0 {
+                let inventory = call(image + crate::shop::INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
+                lost(image, inventory, [me[0], me[1]], &mut s, now);
+            }
+        }
+        if crate::shopcargo::taken() && load_of_job(&s.kept).is_some() {
+            tracing::info!("pete: big job {} sold to another buyer", s.kept.raid.job);
+            super::stranger::job_done(s.kept.raid.job);
+            if s.kept.raid.job == STATION {
+                s.once(now);
+            }
+            s.end();
+            menu::status("All of it is sold. Brian's job is done.");
+        }
+        crate::shopcargo::carry(load_of_job(&s.kept), now);
         if matches!(s.kept.run, Run::None | Run::Offered { .. }) && s.selling.is_none() && s.said.is_none() {
             shopprompt::offer(Source::Pete, None);
             return;
@@ -1037,9 +1739,13 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         let speed = s.last.filter(|l| now > l.1).map_or(0.0, |(p, t)| (p[0] - pos[0]).hypot(p[1] - pos[1]) * 1000.0 / (now - t) as f32);
         s.last = Some((pos, now));
         if let Run::Fetch { drop, got, until } = s.kept.run {
-            fetch(image, inventory, &mut s, (drop, until), got, pos, speed, now);
+            fetch(image, me, inventory, &mut s, (drop, until), got, pos, speed, now);
         }
         let wanted = call(image + GET_WANTED, &me)[0] as i32;
+        let r = s.kept.raid;
+        if wanted > 0 && r.job > 0 && r.twist == T_QUIET && r.good && matches!(s.kept.run, Run::Fetch { got: 1.., .. } | Run::Deliver { .. }) {
+            s.no_extra("The cops are after you. Skeeter won't add the extra.");
+        }
         if s.talk.is_some_and(|t| now >= t) {
             s.talk = None;
             let stars = if s.kept.big { BIG_STARS } else { STARS };
@@ -1049,19 +1755,86 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                 menu::status("Somebody talked. Lose the cops before you see Skeeter.");
             }
         }
-        sell(image, inventory, &mut s, pos, wanted, now);
+        // (At the box its own line shows.)
+        if s.kept.raid.job > 0 && matches!(s.kept.run, Run::Fetch { .. }) {
+            return;
+        }
+        sell(image, me, inventory, &mut s, pos, wanted, now);
+    }
+}
+
+/// He died with any of a big job's load: all of it is lost (the owner,
+/// 2027-01-01). And what a save from before dev368 still has of such a load in
+/// the game's own items goes: in his bags, in his hand, with the police.
+///
+/// # Safety
+/// As `tick`.
+unsafe fn lost(image: usize, inventory: u32, me: Entity, s: &mut State, now: u64) {
+    // SAFETY: by contract, throughout.
+    unsafe {
+        let dead = call(image + DEAD_OR_DYING, &[me[0], me[1], 1])[0] & 0xff != 0;
+        if dead && load_of_job(&s.kept).is_some() {
+            let raid = s.kept.raid;
+            tracing::info!("pete: he died with a bag {} of {FULL} full of big job {}: lost", raid.fill, raid.job);
+            s.end();
+            s.later(now, 15_000, R_LOST, raid.offers);
+            menu::status(if raid.job == BASE { "You died. The cash is gone." } else { "You died. The drugs are gone." });
+        }
+        // Once he is up again.
+        let Some((job, left, at, tries)) = s.lose else { return };
+        if dead || now < at || crate::shopbag::busy() {
+            return;
+        }
+        let items = Raid { job, ..Raid::default() }.items();
+        let next = items.iter().map(|&i| (i, crate::shopbag::carried(image, inventory, i).clamp(0, 999) as u32)).find(|x| x.1 > 0);
+        s.lose = None;
+        if let Some((item, n)) = next.filter(|_| left > 0 && tries < 6) {
+            let n = n.min(left);
+            let ticket = crate::shopbag::sell(image, inventory, item, n);
+            tracing::info!("pete: {n} of {item:08x} taken off him: {ticket:?}");
+            s.lose = Some((job, if ticket.is_ok() { left - n } else { left }, now + 3_000, tries + 1));
+            return;
+        }
+        // The bags emptied here, if nothing else is in them.
+        for bag in std::mem::take(&mut s.empties) {
+            if let Some(b) = crate::shop::get_item(image, inventory, bag)
+                && matches!(b.id, crate::shopmoney::STASH_BAG | 0x970d_49ae)
+                && crate::shop::children(image, inventory, bag).is_empty()
+            {
+                tracing::info!("pete: the emptied bag {:08x}: gone {}", b.id, crate::shopbag::remove_away(image, inventory, &b, b.count.max(1)));
+            }
+        }
+        if left == 0 || tries >= 6 {
+            (s.kept.raid.old, s.kept.raid.old_job) = (0, 0);
+            return;
+        }
+        let mut left = left;
+        // (In his hand or in a car first.)
+        let mut away = crate::shopbag::away(image, inventory, items);
+        away.sort_by_key(|a| a.seized);
+        for a in &away {
+            let n = left.min(a.goods.count.clamp(0, 999) as u32);
+            if n > 0 && crate::shopbag::remove_away(image, inventory, &a.goods, n.into()) {
+                tracing::info!("pete: {n} of {:08x} taken out of a bag that is not on him", a.goods.id);
+                left -= n;
+                s.empties.push(a.bag);
+            }
+        }
+        s.lose = Some((job, left, now + 4_000, tries + if s.empties.is_empty() { 2 } else { 1 }));
     }
 }
 
 /// # Safety
 /// As `tick`.
 #[expect(clippy::too_many_arguments)]
-unsafe fn fetch(image: usize, inventory: u32, s: &mut State, (drop, until): (u8, i64), got: u8, pos: Pos, speed: f32, now: u64) {
-    let c = middle(drop);
+unsafe fn fetch(image: usize, me: Entity, inventory: u32, s: &mut State, (drop, until): (u8, i64), got: u8, pos: Pos, speed: f32, now: u64) {
+    let c = s.spot.map_or_else(|| middle(drop), |p| [p[0], p[1]]);
     let far = (c[0] - pos[0]).hypot(c[1] - pos[1]);
     // SAFETY: by contract, throughout.
     unsafe {
-        if far < SEEN + 40.0 && now >= s.looked {
+        if s.kept.raid.job > 0 {
+            the_box(image, me, s, got, pos, now);
+        } else if far < SEEN + 40.0 && now >= s.looked {
             s.looked = now + 2_000;
             let mut b = BALE.lock().unwrap_or_else(|e| e.into_inner());
             if b.is_none() {
@@ -1073,7 +1846,7 @@ unsafe fn fetch(image: usize, inventory: u32, s: &mut State, (drop, until): (u8,
             std::mem::drop(b);
             s.size = size;
             let mut moved = false;
-            for i in (0..load_of(s.kept.big)).filter(|i| got & 1 << i == 0) {
+            for i in (0..s.kept.of()).filter(|i| got & 1 << i == 0) {
                 let p = bale(drop, until, i);
                 // (Where the game knows of no surface: the sea's own height.)
                 let top = [20.0, 120.0].into_iter().find_map(|z| crate::shopphotos::water(image, p[0], p[1], z)).unwrap_or(0.0);
@@ -1132,7 +1905,32 @@ unsafe fn fetch(image: usize, inventory: u32, s: &mut State, (drop, until): (u8,
             }
             return;
         }
-        if speed < SLOW {
+        if s.kept.raid.job > 0 {
+            let d = (c[0] - pos[0]).hypot(c[1] - pos[1]);
+            // (Nothing there to open till its ground is found.)
+            let shown = spot_of(drop) == 0 || s.spot.is_some();
+            let z = s.spot.map_or(box_of(drop)[2], |p| p[2]);
+            let by_it = |r: f32| shown && d < r && (z + 1.0 - pos[2]).abs() < 1.5;
+            let at_it = by_it(BOX_TALK);
+            // (His own goods and the job's share the bag; it has to be with him.)
+            if at_it && crate::shopcargo::street_left() {
+                shopprompt::offer(Source::Pete, Some((d, "Your backpack isn't with you. Get it first.".into())));
+                return;
+            }
+            if s.filling.is_some() {
+                shopprompt::offer(Source::Pete, by_it(FILLS_AT).then(|| (d, if s.kept.raid.job == STATION { "Filling the bag. Stay by the drugs.".into() } else { "Filling the bag. Stay by the crate.".into() })));
+                return;
+            }
+            // (On the box, or the pile.)
+            shopprompt::offer_at(Source::Pete, at_it.then(|| (d, if s.kept.raid.job == STATION { COLLECT.into() } else if got == 0 { "Hold Y   Open the crate".into() } else { "Hold Y   Keep filling the bag".into() })), Some(Hang::At([c[0], c[1], z + 0.6])));
+            if at_it && shopprompt::pressed(Source::Pete) {
+                if got == 0 {
+                    s.took(0, now);
+                } else {
+                    s.filling = Some((now, 0));
+                }
+            }
+        } else if speed < SLOW {
             let near = (0..load_of(s.kept.big)).filter(|i| got & 1 << i == 0).find(|&i| s.bales_at[i].is_some_and(|b| (b[0] - pos[0]).hypot(b[1] - pos[1]) < if s.ashore[i] { REACH_LAND } else { REACH } && (b[2] - pos[2]).abs() < REACH_UP));
             if let Some(i) = near {
                 s.taking = Some((i, None, 0, 0));
@@ -1141,9 +1939,116 @@ unsafe fn fetch(image: usize, inventory: u32, s: &mut State, (drop, until): (u8,
     }
 }
 
+/// The owner's words (2027-01-01: "hold y to collect seized drugs").
+const COLLECT: &str = "Hold Y   Collect seized drugs";
+/// The police station's pile: so many bales, and the model and size of one.
+const PILE: usize = 3;
+static PILED: Mutex<Option<(u64, Pos, Pos)>> = Mutex::new(None);
+
+/// The bales still there with the bag so full: two side by side and one on
+/// them, which goes first. Places of their origins; `at`: the floor and how
+/// he looked there.
+fn pile(at: [f32; 4], lo: Pos, hi: Pos, fill: u32) -> Vec<Pos> {
+    let (sin, cos) = at[3].to_radians().sin_cos();
+    let side = (hi[0] - lo[0]) / 2.0 + 0.02;
+    let left = PILE - (fill.min(FULL - 1) as usize * PILE / FULL as usize);
+    [(-side, 0.0), (side, 0.0), (0.0, hi[2] - lo[2])].iter().take(left).map(|&(x, up)| [at[0] + x * cos, at[1] + x * sin, at[2] - lo[2] + up]).collect()
+}
+
+/// The box and its size about its origin.
+static BOX: Mutex<Option<(u64, Pos, Pos)>> = Mutex::new(None);
+
+/// How much more goes in the bag in `ms`.
+fn more(ms: u64) -> u32 {
+    (u64::from(FULL) * ms.min(500) / FILL_MS) as u32
+}
+
+/// A big job's box, and his bag filling up beside it.
+///
 /// # Safety
 /// As `tick`.
-unsafe fn sell(image: usize, inventory: u32, s: &mut State, pos: Pos, wanted: i32, now: u64) {
+unsafe fn the_box(image: usize, me: Entity, s: &mut State, got: u8, pos: Pos, now: u64) {
+    let Run::Fetch { drop, .. } = s.kept.run else { return };
+    let mut c = box_of(drop);
+    if let Some(p) = s.spot {
+        c[..3].copy_from_slice(&p);
+    }
+    let far = (c[0] - pos[0]).hypot(c[1] - pos[1]);
+    if let Some((since, last)) = s.filling {
+        // SAFETY: by contract.
+        let up = unsafe { call(image + DEAD_OR_DYING, &[me[0], me[1], 1]) }[0] & 0xff == 0;
+        if far > FILLS_AT || !up {
+            s.filling = None;
+        } else if last > 0 {
+            s.kept.raid.fill = (s.kept.raid.fill + more(now - last)).min(FULL);
+            s.filling = Some((since, now));
+        } else if super::worn::job_ready() || now > since + BAG_WAITS {
+            s.filling = Some((since, now));
+        }
+    }
+    if got != 0 && (s.kept.raid.fill >= FULL || far > OFF_WITH_IT && s.kept.raid.fill > 0) {
+        s.off_with_it(now);
+        return;
+    }
+    if far > SEEN || now < s.looked || spot_of(drop) > 0 && s.spot.is_none() {
+        return;
+    }
+    s.looked = now + 1_000;
+    let floor = s.land[0].unwrap_or(c[2]);
+    if s.kept.raid.job == STATION {
+        let mut b = PILED.lock().unwrap_or_else(|e| e.into_inner());
+        if b.is_none() {
+            // SAFETY: by contract.
+            *b = unsafe { BALE_MODELS.iter().map(|m| mm3(m)).filter(|&m| call(image + IS_MODEL_IN_CDIMAGE, &[m])[0] & 0xff != 0).find_map(|m| super::dims(image, m).map(|(lo, hi)| (m, lo, hi))) };
+            if b.is_some() {
+                tracing::info!("pete: the seized drugs are {b:?}");
+            }
+        }
+        let Some((model, lo, hi)) = *b else { return };
+        super::set_site(SITE, [c[0], c[1], c[2]], 150.0);
+        super::set_site_extras(SITE, pile([c[0], c[1], floor, c[3]], lo, hi, s.kept.raid.fill).into_iter().map(|at| Extra { model, at, heading: c[3], nosnap: true, tilt: 0.0 }).collect());
+        return;
+    }
+    // SAFETY: by contract.
+    let Some((_, model, lo)) = (unsafe { crate_model(image) }) else { return };
+    super::set_site(SITE, [c[0], c[1], c[2]], 150.0);
+    super::set_site_extras(SITE, vec![Extra { model, at: [c[0], c[1], floor - lo[2]], heading: c[3], nosnap: true, tilt: 0.0 }]);
+}
+
+/// The crate of the big jobs: its name, model and low corner. La Casita's stock
+/// is in the same one (shopcasita.rs).
+///
+/// # Safety
+/// As `call`.
+pub(crate) unsafe fn crate_model(image: usize) -> Option<(&'static str, u64, Pos)> {
+    let mut b = BOX.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: by contract.
+    unsafe {
+        if b.is_none() {
+            let all: Vec<_> = BOXES.iter().map(|m| mm3(m)).filter(|&m| call(image + IS_MODEL_IN_CDIMAGE, &[m])[0] & 0xff != 0).filter_map(|m| super::dims(image, m).map(|(lo, hi)| (m, lo, hi))).collect();
+            *b = biggest(&all);
+            if b.is_some() {
+                tracing::info!("pete: the box is {b:?}, of {all:?}");
+            }
+        }
+    }
+    let (model, lo, _) = (*b)?;
+    Some((BOXES.iter().find(|n| mm3(n) == model)?, model, lo))
+}
+
+/// A big box that he can still reach over: the biggest of those not over a
+/// metre high and 1.7 m long.
+fn biggest(all: &[(u64, Pos, Pos)]) -> Option<(u64, Pos, Pos)> {
+    let size = |b: &(u64, Pos, Pos)| [0, 1, 2].map(|i| b.2[i] - b.1[i]);
+    all.iter().filter(|b| { let d = size(b); (0.4..=1.0).contains(&d[2]) && d[0].max(d[1]) <= 1.7 && d[0].min(d[1]) >= 0.5 })
+        .max_by(|a, b| size(a).iter().product::<f32>().total_cmp(&size(b).iter().product()))
+        .or_else(|| all.iter().filter(|b| size(b).iter().all(|d| (0.3..=1.7).contains(d))).max_by(|a, b| size(a).iter().product::<f32>().total_cmp(&size(b).iter().product())))
+        .copied()
+}
+
+/// # Safety
+/// As `tick`.
+unsafe fn sell(image: usize, me: Entity, inventory: u32, s: &mut State, pos: Pos, wanted: i32, now: u64) {
     if let Some((line, until)) = &s.said {
         if now < *until {
             shopprompt::offer(Source::Pete, Some((0.0, line.clone())));
@@ -1174,18 +2079,49 @@ unsafe fn sell(image: usize, inventory: u32, s: &mut State, pos: Pos, wanted: i3
             shopprompt::offer(Source::Pete, None);
             return;
         };
+        if s.kept.raid.job > 0 && super::worn::at_trunk() {
+            if super::worn::other_bag() {
+                shopprompt::offer(Source::Pete, Some((0.0, "Put your other bag down first, then take the backpack.".into())));
+                return;
+            }
+            shopprompt::offer_at(Source::Pete, Some((0.0, format!("Hold Y   {TAKE_PACK}"))), super::worn::trunk());
+            if pressed {
+                tracing::info!("pete: he takes the backpack out of the trunk");
+                super::worn::take_out();
+            }
+            return;
+        }
+        let there = s.skeeter.as_ref().is_some_and(|a| a.ready && (a.at[0] - pos[0]).hypot(a.at[1] - pos[1]) < TALK);
+        if s.kept.raid.job > 0 && crate::shopcargo::away() && (there || fence_near(pos).is_some()) {
+            shopprompt::offer(Source::Pete, Some((0.0, "Your bag isn't with you. It is marked on the map.".into())));
+            return;
+        }
+        if s.kept.raid.job > 0 && to_a_fence(image, me, s, pos, wanted, pressed, now) {
+            return;
+        }
         let here = s.skeeter.as_ref().filter(|a| a.ready).map(|a| (a.at[0] - pos[0]).hypot(a.at[1] - pos[1]) + if (a.at[2] - pos[2]).abs() < 3.0 { 0.0 } else { 100.0 });
         let Some(d) = here.filter(|&d| d < TALK) else {
             shopprompt::offer(Source::Pete, None);
             return;
         };
+        // (At his chest: he stands still.)
+        let on_him = s.skeeter.as_ref().map(|a| Hang::At([a.at[0], a.at[1], pos[2] + 0.1]));
         if wanted > 0 {
             shopprompt::offer(Source::Pete, Some((d, "Skeeter won't deal with the cops around. Lose them first.".into())));
             return;
         }
+        if s.kept.raid.job > 0 {
+            let pay = share(s.full(), s.kept.raid.fill);
+            let pay = pay + s.kept.raid.extra(pay);
+            shopprompt::offer_at(Source::Pete, Some((d, format!("Hold Y   Sell the {} for {}", s.kept.raid.what(), money(pay.into())))), on_him);
+            if pressed {
+                paid(s, pay, now);
+            }
+            return;
+        }
         let carried = crate::shopbag::carried(image, inventory, goods(s.kept.big)).clamp(0, 999) as u32;
-        let pay = pays(s.full(), got.into(), load_of(s.kept.big), s.kept.loaded, carried);
-        shopprompt::offer(Source::Pete, Some((d, format!("Hold Y   Sell the bales for {}", money(pay.into())))));
+        let pay = pays(s.full(), got.into(), s.kept.of(), s.kept.loaded, carried);
+        shopprompt::offer_at(Source::Pete, Some((d, format!("Hold Y   Sell the bales for {}", money(pay.into())))), on_him);
         if !pressed {
             return;
         }
@@ -1211,13 +2147,138 @@ unsafe fn sell(image: usize, inventory: u32, s: &mut State, pos: Pos, wanted: i3
     }
 }
 
+/// The words of the prompt on a fence, as the owner wrote them (2027-01-01: hold LT on
+/// him, then "sell your contraband" on Y; B stays the game's own sale). What it
+/// pays is in the line at the top right.
+/// At the trunk, where a press of Y opens and shuts it: see shophud.rs.
+pub(crate) const TAKE_PACK: &str = "Take the backpack";
+pub(crate) const SELL_FENCE: &str = "Sell your contraband";
+
+/// The fence he stands with, for the title's prompt on him.
+static FENCE_PED: Mutex<Option<(Entity, &'static str)>> = Mutex::new(None);
+
+pub(crate) fn fence_ped() -> Option<(Entity, &'static str)> {
+    *FENCE_PED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Who at a fence's is the fence himself. Another man stands about by the
+/// game's Tyrone, and the nearest of the two changed as he walked: the prompt
+/// came and went with them ("it showed up for a split second then i couldnt find
+/// it", the owner, 2027-01-01; his log, 06:56:39 to 06:56:43). The one he can
+/// aim at takes the prompt up, so that one it is; one who doesn't is not.
+struct Aim {
+    right: Option<Entity>,
+    wrong: Vec<Entity>,
+    /// Since when LT is held at the one asked for, not taken up.
+    since: Option<(Entity, std::time::Instant)>,
+}
+static AIM: Mutex<Aim> = Mutex::new(Aim { right: None, wrong: Vec::new(), since: None });
+const AIMED_FOR: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The prompt stands on `him`: LT is down, and the game has taken it up.
+pub(crate) fn aimed(him: Entity, trigger: bool, taken: bool) {
+    let mut a = AIM.lock().unwrap_or_else(|e| e.into_inner());
+    if taken {
+        (a.right, a.since) = (Some(him), None);
+        a.wrong.retain(|w| *w != him);
+    } else if trigger {
+        if a.since.is_none_or(|s| s.0 != him) {
+            a.since = Some((him, std::time::Instant::now()));
+        }
+    } else if a.since.take().is_some_and(|s| s.0 == him && s.1.elapsed() >= AIMED_FOR) && a.right != Some(him) && !a.wrong.contains(&him) {
+        // (Only once LT is up: no change under his thumb.)
+        tracing::info!("pete: {him:x?} is not the fence: he can't be aimed at");
+        a.wrong.push(him);
+    }
+}
+
+/// Which of `all` (the nearest to the fence's own place first).
+fn the_fence(a: &mut Aim, all: &[Entity], now: Option<Entity>) -> Option<Entity> {
+    if all.iter().all(|e| a.wrong.contains(e)) {
+        a.wrong.clear();
+    }
+    a.right.filter(|r| all.contains(r)).or(now.filter(|n| all.contains(n) && !a.wrong.contains(n))).or_else(|| all.iter().copied().find(|e| !a.wrong.contains(e)))
+}
+
+/// He picked his other goods: the game's own prompt on the fence has the word
+/// for so long, or until he walks off.
+static OTHER: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// (Long: the game's whole sale goes through its own prompt.)
+const OTHER_FOR: std::time::Duration = std::time::Duration::from_secs(300);
+
+pub(crate) fn other_goods() {
+    *OTHER.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+pub(crate) fn others_turn() -> bool {
+    OTHER.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < OTHER_FOR)
+}
+
+/// The line beside one of the game's own fences; whether there is one.
+///
+/// # Safety
+/// As `tick`.
+unsafe fn to_a_fence(image: usize, me: Entity, s: &mut State, pos: Pos, wanted: i32, pressed: bool, now: u64) -> bool {
+    let Some(f) = fence_near(pos) else {
+        *AIM.lock().unwrap_or_else(|e| e.into_inner()) = Aim { right: None, wrong: Vec::new(), since: None };
+        return false;
+    };
+    if now >= s.fence.0 {
+        // SAFETY: by contract.
+        let mut all: Vec<_> = unsafe {
+            super::people_within(image, f.at, FENCE_ROOM)
+                .into_iter()
+                .filter(|p| p.0 != me && (p.2[2] - pos[2]).abs() < 1.5 && call(image + DEAD_OR_DYING, &[p.0[0], p.0[1], 1])[0] & 0xff == 0)
+                .map(|p| (apart(p.2, pos), p.1, p.2, p.0))
+                .filter(|n| n.0 < FENCE_TALK)
+                .collect()
+        };
+        all.sort_by(|a, b| apart(a.2, f.at).total_cmp(&apart(b.2, f.at)));
+        let who = the_fence(&mut AIM.lock().unwrap_or_else(|e| e.into_inner()), &all.iter().map(|p| p.3).collect::<Vec<_>>(), fence_ped().map(|p| p.0));
+        let near = all.iter().copied().find(|p| Some(p.3) == who);
+        if let Some((_, model, at, e)) = near.filter(|n| fence_ped().is_none_or(|p| p.0 != n.3)) {
+            tracing::info!("pete: {} is taken to be {e:x?}, model {model:x} at {at:.2?}, one of {} (he at {pos:.2?})", f.name, all.len());
+        }
+        s.fence = (now + 500, near.map(|n| (n.0, f.name)));
+        *FENCE_PED.lock().unwrap_or_else(|e| e.into_inner()) = near.map(|n| (n.3, f.name));
+    }
+    let Some((d, name)) = s.fence.1 else {
+        *OTHER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return false;
+    };
+    if others_turn() {
+        shopprompt::offer(Source::Pete, None);
+        return true;
+    }
+    if wanted > 0 {
+        shopprompt::offer(Source::Pete, Some((d, format!("{name} won't deal with the cops around. Lose them first."))));
+        return true;
+    }
+    let pay = share(street(s.kept.pay), s.kept.raid.fill);
+    shopprompt::offer(Source::Pete, Some((d, format!("Hold Y   {SELL_FENCE}"))));
+    if pressed {
+        tracing::info!("pete: big job {} sold to {name} for {pay}", s.kept.raid.job);
+        crate::shopbank::put(pay.into(), "Fence, Brian's job");
+        s.end();
+        s.said = Some((format!("{name} paid {}. It is in the Bank of Hialeah.", money(pay.into())), now + 6_000));
+    }
+    true
+}
+
 fn paid(s: &mut State, pay: u32, now: u64) {
-    let v = s.kept.runs;
+    let (v, r) = (s.kept.runs, s.kept.raid);
     crate::shopbank::put(pay.into(), "Brian's run");
     s.kept.say(N_SOLD, pay);
-    s.kept.runs += 1;
+    super::stranger::job_done(r.job);
+    if r.job == 0 {
+        s.kept.runs += 1;
+    } else if r.job == STATION {
+        s.once(now);
+    } else if r.twist > 0 {
+        s.later(now, 9_000, if r.good { T_KEPT } else { T_MISSED }, r.line());
+    }
     s.end();
-    s.later(now, 5_000, PAID, v);
+    s.later(now, 5_000, r.of(C_PAID, B_PAID, P_PAID, PAID), if r.job > 0 { r.line() } else { v });
     s.said = Some((format!("Skeeter paid {}. It is in the Bank of Hialeah.", money(pay.into())), now + 6_000));
     tracing::info!("pete: run {} paid {pay}", s.kept.runs);
 }
@@ -1241,12 +2302,64 @@ unsafe fn stands(image: usize, p: [f32; 2], place: u8) -> Option<f32> {
     (flat && (0.35..4.5).contains(&z)).then_some(z)
 }
 
+/// Points looked at round a big job's place, and so many at a time.
+const AROUND: usize = 40;
+const TRIES: usize = 4;
+
 /// The ground under the bales he is near, for those that came down on land.
 ///
 /// # Safety
 /// As `maker_tick`; rays against the map only.
 unsafe fn ground_of_bales(image: usize, me: Entity, s: &mut State, now: u64) {
     let Run::Fetch { drop, got, until } = s.kept.run else { return };
+    // (The box's floor: from his middle down, whatever is over it.)
+    if let Some(p) = fixed(drop, 0) {
+        // SAFETY: by contract.
+        unsafe {
+            let pos = unplace(&call(image + GET_COORDS, &[me[0], me[1], 1]));
+            let near = (p[0] - pos[0]).hypot(p[1] - pos[1]);
+            if spot_of(drop) > 0 {
+                if s.spot.is_some() || got != 0 || now < s.look_ground || near > GROUND_AT {
+                    return;
+                }
+                s.look_ground = now + 300;
+                // (Some at a time; a yard road too once no other ground was found.)
+                let c = box_of(drop);
+                let found = (0..TRIES).find_map(|k| {
+                    let k = s.tried + k;
+                    let q = super::hits::places::spread([c[0], c[1]], k % AROUND, 1.7);
+                    let g = super::alley::outside(image, q, c[2], c[2], k < AROUND)?;
+                    ((g - c[2]).abs() < 2.5 && vehicles_near(image, [q[0], q[1], g], 4.5).is_empty()).then_some([q[0], q[1], g])
+                });
+                if let Some(p) = found {
+                    tracing::info!("pete: the big job's goods are at {p:.2?}, place {} ({} tried, he at {pos:.1?})", spot_of(drop), s.tried + TRIES);
+                    (s.spot, s.land[0]) = (Some(p), Some(p[2]));
+                    crate::shopmap::refresh();
+                    return;
+                }
+                s.tried += TRIES;
+                if s.tried >= 2 * AROUND {
+                    // (From afar the ground may not have been there yet.)
+                    if near < 45.0 {
+                        let under = [[0.0, 0.0], [6.0, 0.0], [-6.0, 0.0], [0.0, 6.0], [0.0, -6.0]].map(|d: [f32; 2]| ray(image, [c[0] + d[0], c[1] + d[1], c[2] + 60.0], [c[0] + d[0], c[1] + d[1], c[2] - 20.0], 1).map(|h| h.1[2]));
+                        tracing::warn!("pete: no open ground at place {} of the big job (heights there {under:.1?}): it is at the first", spot_of(drop));
+                        s.at_the_first();
+                    } else {
+                        s.tried = 0;
+                    }
+                }
+                return;
+            }
+            if s.land[0].is_none() && now >= s.look_ground && (p[0] - pos[0]).hypot(p[1] - pos[1]) < 30.0 {
+                s.look_ground = now + 1_000;
+                s.land[0] = ray(image, [p[0], p[1], p[2] + 0.9], [p[0], p[1], p[2] - 1.5], 1).map(|h| h.1[2]).filter(|z| (z - p[2]).abs() < 0.6);
+                if let Some(z) = s.land[0] {
+                    tracing::info!("pete: the floor of the big job is at {z:.2}");
+                }
+            }
+        }
+        return;
+    }
     if now < s.look_ground || s.bales_at.iter().all(Option::is_none) {
         return;
     }
@@ -1866,20 +2979,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_fence_stays_the_same_man() {
+        let (a, b) = ([1, 1], [2, 2]);
+        let mut aim = Aim { right: None, wrong: vec![], since: None };
+        assert_eq!(the_fence(&mut aim, &[a, b], None), Some(a));
+        // The other one is nearer now: still the same.
+        assert_eq!(the_fence(&mut aim, &[b, a], Some(a)), Some(a));
+        // He can't be aimed at: the other, and that one from then on.
+        aim.wrong.push(a);
+        assert_eq!(the_fence(&mut aim, &[a, b], Some(a)), Some(b));
+        aim.right = Some(b);
+        assert_eq!(the_fence(&mut aim, &[a, b], Some(a)), Some(b));
+        // Nobody left: from the beginning.
+        aim = Aim { right: None, wrong: vec![a], since: None };
+        assert_eq!((the_fence(&mut aim, &[a], Some(a)), the_fence(&mut aim, &[], Some(a))), (Some(a), None));
+    }
+
+    #[test]
     fn brian_lets_the_lab_and_asks_twice_before_he_takes_it_back() {
         let mut s = state();
         let was = std::mem::take(&mut s.kept);
         let mut lab = Lab { a_day: 5_000, ..Lab::default() };
-        assert_eq!(all_replies(Run::None, false, lab, false).iter().map(|&(k, v)| text(k, v)).collect::<Vec<_>>(), ["Got any work?", "Rent me the lab, $5,000 a day"]);
+        assert_eq!(all_replies(Run::None, false, None, lab, false).iter().map(|&(k, v)| text(k, v)).collect::<Vec<_>>(), ["Hey boss man, any jobs?", "Rent me the lab, $5,000 a day"]);
         assert_eq!(s.sent_lab(ME_RENT, lab, 10), Some(ME_RENT));
         lab = Lab { owned: true, rented: true, ..lab };
         // (Not offered: nothing is sent.)
         assert_eq!((s.sent_lab(ME_RENT, lab, 30), s.sent_lab(ME_SURE, lab, 30)), (None, None));
         assert_eq!(s.sent_lab(ME_BACK, lab, 30), None);
-        assert_eq!(all_replies(Run::None, true, lab, s.asks), [(ME_SURE, 0), (ME_KEEP, 0)]);
+        assert_eq!(all_replies(Run::None, true, None, lab, s.asks), [(ME_SURE, 0), (ME_KEEP, 0)]);
         assert_eq!(s.sent_lab(ME_SURE, lab, 40), Some(ME_SURE));
         // Bought: only the runs are left.
-        assert_eq!(all_replies(Run::None, false, Lab { owned: true, ..Lab::default() }, false), [(ME_ASK, 0)]);
+        assert_eq!(all_replies(Run::None, false, None, Lab { owned: true, ..Lab::default() }, false), [(ME_JOBS, 0)]);
         assert!((0..KINDS).all(|k| !text(k, 3).is_empty() && text(k, 3).is_ascii()));
         s.kept = was;
         s.due.clear();
@@ -1893,11 +3023,11 @@ mod tests {
                 let t = text(k, v);
                 assert!(!t.is_empty() && t.len() <= 80 && t.is_ascii(), "{k}: {t}");
             }
-            assert_eq!(k <= ME_OFF || k == ME_BIG || (ME_RENT..=ME_OWE).contains(&k), who(k) == Who::Me);
+            assert_eq!(k <= ME_OFF || k == ME_BIG || matches!(k, ME_BIGJOB | ME_JOBS | ME_NONE | ME_CRAZY) || (ME_RENT..=ME_OWE).contains(&k), who(k) == Who::Me);
         }
         assert_eq!(kept("same".into()).as_ptr(), kept("same".into()).as_ptr());
         for run in [Run::None, Run::Offered { told: false }, Run::Offered { told: true }, Run::Fetch { drop: 0, got: 0, until: 0 }, Run::Deliver { got: 1, until: 0 }] {
-            assert!([false, true].iter().flat_map(|&t| replies(run, t)).collect::<Vec<_>>().iter().all(|&k| who(k) == Who::Me));
+            assert!([false, true].iter().flat_map(|&t| [None, Some((t, !t)), Some((true, true))].into_iter().flat_map(move |m| replies(run, t, m))).collect::<Vec<_>>().iter().all(|&k| who(k) == Who::Me));
         }
     }
 
@@ -1905,31 +3035,39 @@ mod tests {
     fn he_is_kept_with_the_save() {
         assert!(Kept::default().lines().is_empty());
         for run in [Run::None, Run::Offered { told: true }, Run::Fetch { drop: 28, got: 5, until: 99_000 }, Run::Deliver { got: 4, until: 7 }] {
-            let k = Kept { run, rest: 1_234, runs: 3, loaded: 15, pay: 57_500, place: 1, hot: 3, gang: 4, big: true, big_pay: 150_000, warned: true, unread: 2, log: vec![(PAY, 60_000), (ME_YES, 0), (N_SOLD, 60_000)] };
+            let k = Kept { run, rest: 1_234, runs: 3, loaded: 15, pay: 57_500, place: 1, hot: 3, gang: 4, big: true, big_pay: 150_000, warned: true, raid: Raid { job: 0, offers: 3, rest: 77, fill: 520, old: 12, old_job: COAST, hamlet: true, twist: T_QUIET, good: true }, unread: 2, log: vec![(PAY, 60_000), (ME_YES, 0), (N_SOLD, 60_000)] };
             assert_eq!(Kept::parse(&k.lines()), k);
         }
         // A save of before the prices.
         let old = Kept::parse(&["pete 3 0 4 9 5 1 20 0 7.0 2.0".into()]);
         assert_eq!((old.run, old.loaded, old.pay, old.place, old.log.len()), (Run::Deliver { got: 4, until: 9 + A_DAY }, 20, 0, 0, 2));
-        let odd = Kept::parse(&["pete 2 77 0 5 0 0 0 0 99.1 x 7.0".into()]);
+        let odd = Kept::parse(&["pete 2 77 0 5 0 0 0 0 200.1 x 7.0".into()]);
         assert_eq!((odd.run, odd.log.len()), (Run::Fetch { drop: PLACES_OF_DROPS as u8 - 1, got: 0, until: 5 + A_DAY }, 1));
     }
 
     #[test]
     fn a_run_from_the_offer_to_the_last_bale() {
-        let mut s = State { kept: Kept::default(), generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 12 * HOUR, seen_dark: false, photo: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], ashore: [false; BALES], land: [None; BALES], settled: [false; BALES], size: None, afloat: [None; BALES], waves: [f32::MAX, f32::MIN], bobbed: 0, waves_at: 0, looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, groups: Vec::new(), again: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None };
+        let mut s = State { kept: Kept::default(), generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 12 * HOUR, seen_dark: false, photo: None, menu: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], ashore: [false; BALES], land: [None; BALES], spot: None, tried: 0, settled: [false; BALES], size: None, afloat: [None; BALES], waves: [f32::MAX, f32::MIN], bobbed: 0, waves_at: 0, looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, groups: Vec::new(), again: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None, filling: None, fence: (0, None), lose: None, empties: Vec::new() };
+        // (No big job in this one.)
+        s.kept.raid.rest = i64::MAX;
         // Not by day.
         s.clock(1);
         assert_eq!(s.kept.run, Run::None);
+        s.sent(ME_JOBS, 1);
+        s.due.clear();
         s.sent(ME_ASK, 1);
         assert_eq!((s.kept.run, s.due[0].1), (Run::None, DAY));
         s.due.clear();
         s.epoch += 9 * HOUR;
+        // He never writes first.
         s.clock(2);
-        assert_eq!((s.kept.run, s.due[0].1), (Run::Offered { told: false }, HEY));
+        assert!(s.kept.run == Run::None && s.due.is_empty());
         s.sent(ME_YES, 3);
-        assert_eq!(s.kept.run, Run::Offered { told: false });
-        s.sent(ME_WHAT, 3);
+        assert_eq!(s.kept.run, Run::None);
+        s.sent(ME_JOBS, 3);
+        s.due.clear();
+        s.sent(ME_ASK, 3);
+        assert_eq!((s.kept.run, s.due.iter().map(|d| d.1).collect::<Vec<_>>()), (Run::Offered { told: true }, vec![HEY, JOB, PAY]));
         s.sent(ME_YES, 4);
         let Run::Fetch { got: 0, until, .. } = s.kept.run else { panic!() };
         assert_eq!(until, s.epoch + A_DAY);
@@ -1978,7 +3116,7 @@ mod tests {
     #[test]
     fn after_five_runs_he_has_cocaine_too() {
         let k = Kept { run: Run::Offered { told: false }, runs: TRUST - 1, ..Kept::default() };
-        let mut s = State { kept: k, generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 21 * HOUR, seen_dark: false, photo: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], ashore: [false; BALES], land: [None; BALES], settled: [false; BALES], size: None, afloat: [None; BALES], waves: [f32::MAX, f32::MIN], bobbed: 0, waves_at: 0, looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, groups: Vec::new(), again: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None };
+        let mut s = State { kept: k, generation: 0, due: Vec::new(), next: 0, epoch: 10 * 24 * HOUR + 21 * HOUR, seen_dark: false, photo: None, menu: None, asks: false, taking: None, selling: None, bales_at: [None; BALES], ashore: [false; BALES], land: [None; BALES], spot: None, tried: 0, settled: [false; BALES], size: None, afloat: [None; BALES], waves: [f32::MAX, f32::MIN], bobbed: 0, waves_at: 0, looked: 0, last: None, skeeter: None, ground: None, drop_before: None, talk: None, raid: None, groups: Vec::new(), again: 0, patrol: Vec::new(), ground_since: None, look_ground: 0, said: None, filling: None, fence: (0, None), lose: None, empties: Vec::new() };
         s.sent(ME_WHAT, 1);
         s.sent(ME_BIG, 2);
         assert_eq!((s.kept.run, s.kept.big), (Run::Offered { told: true }, false));
@@ -2004,6 +3142,179 @@ mod tests {
             let hot = (0..4_000).filter(|&i| talks(chance(i, 7), of, percent) > 0).count() / 4;
             assert!(hot.abs_diff(share) < 40, "{hot}");
         }
+    }
+
+    #[test]
+    fn a_big_job_comes_every_two_days_with_other_words() {
+        let mut s = state();
+        let was = std::mem::take(&mut s.kept);
+        s.due.clear();
+        s.epoch = 10 * A_DAY + 12 * HOUR;
+        // A nobody hears what he still has to make, and of the drop alone.
+        crate::shoprooms::respect::restore(&["respect has 70050 made 70050 open 0".into()]);
+        s.sent(ME_JOBS, 0);
+        assert_eq!((s.menu, s.due.iter().map(|d| (d.1, d.2)).collect::<Vec<_>>()), (Some((false, true)), vec![(BIG_LOCKED, 0), (MENU, 2)]));
+        s.sent(ME_BIGJOB, 0);
+        assert!(s.kept.run == Run::None && text(BIG_LOCKED, 2).contains("Soldier") && !text(BIG_LOCKED, 3).contains("Soldier"));
+        crate::shoprooms::respect::restore(&["respect has 375000 made 375000 open 0".into()]);
+        (s.kept, s.menu) = (Kept::default(), None);
+        s.due.clear();
+        let (mut said, mut jobs, mut rounds) = (std::collections::HashSet::new(), Vec::new(), Vec::new());
+        for n in 0..50u64 {
+            // By day too, but only to who asks.
+            s.clock(n);
+            assert!(s.kept.run == Run::None && s.due.is_empty() && s.kept.raid.job == 0);
+            s.sent(ME_JOBS, n);
+            s.due.clear();
+            s.sent(ME_BIGJOB, n);
+            let job = s.kept.raid.job;
+            jobs.push(job);
+            assert!(s.kept.run == Run::Offered { told: true } && s.kept.trusts() == false);
+            s.sent(ME_BIG, n);
+            s.due.sort_by_key(|d| d.0);
+            let mix: Vec<String> = s.due.iter().map(|d| text(d.1, d.2)).collect();
+            let r = s.kept.raid;
+            assert!(mix.len() == 4 + usize::from(r.twist > 0) && s.due[0].1 == GOT, "{mix:?}");
+            assert!(said.insert(mix[1].clone()) || n >= 18, "{mix:?}");
+            // (At night, for the one that is to be done then.)
+            s.epoch = s.epoch / A_DAY * A_DAY + 23 * HOUR;
+            if job != STATION {
+                rounds.push((job, r.place(), r.twist));
+            }
+            let (most, less) = [("$1,000,000", "$500,000"), ("$2,000,000", "$1,000,000"), ("$700,000", "$350,000")][usize::from(job) - 1];
+            assert!(mix[3].contains(most) && mix[3].contains(less) && mix[3].contains("skeeter"), "{mix:?}");
+            let yes = s.worded(ME_YES);
+            s.due.clear();
+            s.sent(yes.0, n);
+            assert_eq!(s.kept.log.last(), Some(&yes));
+            s.due.sort_by_key(|d| d.0);
+            assert_eq!((yes.0 == ME_CRAZY, s.due[0].1 == P_BYE && s.due[1].1 == P_GO), (job == STATION, job == STATION));
+            s.due.clear();
+            assert_eq!(Kept::parse(&s.kept.lines()), s.kept);
+            assert!(load_of_job(&s.kept).is_none());
+            // Where he was told; the place is kept, and the owner's is the last resort.
+            assert_eq!((spot_of(match s.kept.run { Run::Fetch { drop, .. } => drop, _ => 0 }), s.kept.place), (r.place(), r.waits()));
+            if n % 7 == 6 {
+                s.at_the_first();
+                assert!(matches!(s.kept.run, Run::Fetch { drop, .. } if drop == RAID_DROP + job));
+            }
+            s.took(0, n);
+            // (No alarm of ours, and no text of one.)
+            assert!(s.talk.is_none() && !s.due.iter().any(|d| matches!(d.1, C_COPS | B_COPS | P_COPS)) && s.filling.is_some());
+            // The bag fills, and is kept so.
+            assert_eq!(load_of_job(&s.kept).map(|l| (l.worth, l.full)), Some((0, [500_000, 1_000_000, 350_000][usize::from(job) - 1])));
+            s.kept.raid.fill = 520;
+            assert_eq!(Kept::parse(&s.kept.lines()), s.kept);
+            assert_eq!(load_of_job(&s.kept).map(|l| l.worth), Some([260_000, 520_000, 182_000][usize::from(job) - 1]));
+            s.kept.raid.fill = FULL;
+            s.off_with_it(n);
+            assert_eq!((share(s.kept.pay, s.kept.raid.fill), load_of_job(&s.kept).map(|l| l.worth)), [(1_000_000, Some(500_000)), (2_000_000, Some(1_000_000)), (700_000, Some(350_000))][usize::from(job) - 1]);
+            assert!(matches!(s.kept.run, Run::Deliver { .. }) && s.raid.is_some() == (r.twist == T_RIVALS) && s.groups.is_empty() == s.raid.is_none());
+            (s.raid, s.groups) = (None, Vec::new());
+            assert_eq!(s.due.iter().any(|d| d.1 == if r.waits() == OLD { R_OLD } else { B_OUT }), job == BASE || r.waits() == OLD);
+            // A fifth more for doing it as asked.
+            assert_eq!(s.kept.raid.extra(s.kept.pay), if r.twist > 0 { s.kept.pay / 5 } else { 0 });
+            if r.twist == T_FAST && n % 2 == 0 {
+                s.epoch += FAST + 1;
+                s.clock(n);
+                assert!(s.kept.raid.extra(s.kept.pay) == 0 && Kept::parse(&s.kept.lines()) == s.kept);
+            }
+            let pay = s.kept.pay;
+            paid(&mut s, pay, n);
+            assert!(load_of_job(&s.kept).is_none() && s.kept.raid.fill == 0);
+            assert!(s.kept.runs == 0 && s.kept.raid.job == 0 && s.due.iter().any(|d| d.1 == [C_PAID, B_PAID, P_PAID][usize::from(job) - 1]));
+            s.due.clear();
+            // Not before two days are over.
+            s.epoch += RAID_REST - 1;
+            s.kept.rest = i64::MAX;
+            s.sent(ME_JOBS, n);
+            assert!(s.menu.is_none());
+            assert!(s.kept.run == Run::None && s.due.iter().all(|d| d.1 == BIG_WAIT) && !s.due.is_empty());
+            s.due.clear();
+            // A drop tonight, if he has that.
+            s.kept.rest = 0;
+            s.sent(ME_JOBS, n);
+            assert_eq!((s.menu, text(s.due[0].1, 2)), (Some((false, true)), "nothing big right now. but i got a drop coming in tonight".into()));
+            s.sent(ME_BIGJOB, n);
+            assert!(s.kept.run == Run::None && s.kept.raid.job == 0);
+            s.sent(ME_NONE, n);
+            assert!(s.menu.is_none() && s.due.len() == 1 && s.due[0].1 == NOPE);
+            s.due.clear();
+            s.epoch += 1;
+        }
+        // The police station once, the other two in turn.
+        assert!(jobs[..3] == [COAST, BASE, STATION] && !jobs[3..].contains(&STATION) && jobs[3..].windows(2).all(|j| j[0] != j[1]), "{jobs:?}");
+        assert!(rounds[..2] == [(COAST, 0, 0), (BASE, 0, 0)]);
+        for j in [COAST, BASE] {
+            let all: Vec<_> = rounds.iter().filter(|r| r.0 == j).collect();
+            assert!(all.windows(2).all(|r| r[0].1 != r[1].1 && r[0].2 != r[1].2), "{all:?}");
+            assert!(all[1..13].iter().collect::<std::collections::HashSet<_>>().len() >= 11, "{all:?}");
+        }
+        assert!(at_night(23 * HOUR) && at_night(4 * HOUR) && !at_night(5 * HOUR) && !at_night(21 * HOUR));
+        assert_eq!((raid_drop(101, COAST), raid_drop(112, BASE), raid_drop(199, BASE), raid_drop(0, STATION)), (101, 112, 102, 103));
+        // Three bales that go one by one, the one on top first.
+        let heap = |fill| pile([10.0, 20.0, 5.0, 0.0], [-0.3, -0.2, -0.1], [0.3, 0.2, 0.3], fill);
+        assert_eq!([0, 333, 334, 667, FULL].map(|f| heap(f).len()), [3, 3, 2, 1, 1]);
+        let h = heap(0);
+        assert!((h[1][0] - h[0][0] - 0.64).abs() < 1e-3 && (h[0][2] - 5.1).abs() < 1e-3 && (h[2][2] - 5.5).abs() < 1e-3);
+        let all = [(1, [0.0; 3], [0.3, 0.3, 0.3]), (2, [-0.6, -0.5, 0.0], [0.6, 0.5, 0.8]), (3, [0.0; 3], [3.0, 2.0, 2.0])];
+        assert!(biggest(&all).is_some_and(|b| b.0 == 2) && biggest(&all[2..]).is_none());
+        // Six seconds by the box, whatever the steps are.
+        assert_eq!(((0..60).map(|_| more(100)).sum::<u32>() + 50) / 100, FULL / 100);
+        // The owner's save of dev367: 25 of the game's units for a full bag; one
+        // bag only; half of it sold already; an air base job before the box.
+        assert_eq!((from_items(25, 11, 0, COAST), from_items(12, 0, 0, COAST), from_items(24, 12, 12, BASE), from_items(24, 12, 24, BASE)), ((1_000, 25, COAST), (500, 12, COAST), (500, 12, BASE), (1_000 * 0, 0, 0)));
+        let old = Kept::parse(&["pete 3 0 1 9 5 1 25 0 p=250000 s=0 h=0 k=0 b=1 c=0 w=0 j=1 o=8 t=7 x=2047 y=0 66.1".into()]);
+        assert_eq!((old.raid.fill, old.raid.old, old.raid.old_job, old.loaded, old.pay), (FULL, 25, COAST, 0, 250_000));
+        assert_eq!(Kept::parse(&old.lines()), old);
+        assert!(fence_near([-1_221.0, 86.0, 1.0]).is_some_and(|f| f.name == "Yasmani") && fence_near([-812.8, 1_422.5, 8.0]).is_some_and(|f| f.name == "Tyrone"));
+        // (Down in the street before Tyrone's house; Skeeter's camp.)
+        assert!(fence_near([-812.8, 1_420.0, 3.5]).is_none() && fence_near([-3_992.5, -4_132.0, 2.0]).is_none());
+        // Left unanswered for a day, or not wanted: there for the next who asks.
+        for no in [false, true] {
+            s.sent(ME_JOBS, 20);
+            s.due.clear();
+            s.sent(ME_BIGJOB, 20);
+            s.due.clear();
+            if no {
+                s.sent(ME_NO, 20);
+                assert_eq!(s.due[0].1, NOPE);
+            } else {
+                s.epoch += RAID_WAITS;
+                s.clock(20);
+            }
+            assert!(s.kept.run == Run::None && s.kept.raid.job == 0 && s.big_job().is_some());
+            s.due.clear();
+        }
+        // A boat run, big job or not: from eight to four.
+        for (hour, kinds) in [(12, vec![DAY]), (19, vec![DAY]), (4, vec![DAY]), (3, vec![HEY, JOB, PAY]), (20, vec![HEY, JOB, PAY])] {
+            (s.epoch, s.kept.rest, s.kept.run) = (s.epoch / A_DAY * A_DAY + hour * HOUR, 0, Run::None);
+            s.due.clear();
+            s.sent(ME_JOBS, 21);
+            s.due.clear();
+            s.sent(ME_ASK, 21);
+            assert_eq!((s.kept.raid.job, s.due.iter().map(|d| d.1).collect::<Vec<_>>()), (0, kinds), "{hour}");
+        }
+        s.sent(ME_YES, 21);
+        assert!(matches!(s.kept.run, Run::Fetch { drop, .. } if drop < RAID_DROP) && s.big_job().is_some());
+        s.drop_bales();
+        // Every line of theirs fits, and no list says one thing twice.
+        assert!((0..16).all(|v| text(MENU, v).len() <= 80 && text(GOT, v).is_ascii()));
+        for k in (C_HEY..=R_LOW).chain(P_HEY..=P_LATE) {
+            let all: Vec<String> = (0..10).map(|v| text(k, if matches!(k, C_PAY | B_PAY | P_PAY) { 1_400_000 + v } else { v })).collect();
+            assert!(all.iter().all(|t| t.len() <= 80 && t.is_ascii() && !t.contains('\'')), "{all:?}");
+        }
+        for k in S_COAST..=P_ONCE {
+            for v in 0..4 {
+                for of in if k <= S_BASE { vec![0, 100, 200, 300] } else { vec![200_000, 2_000_000] } {
+                    let t = text(k, of + v);
+                    assert!(t.len() <= 80 && t.is_ascii() && !t.contains('\''), "{t}");
+                }
+            }
+        }
+        s.kept = was;
+        s.due.clear();
+        (s.talk, s.raid, s.said, s.epoch) = (None, None, None, 0);
     }
 
     #[test]

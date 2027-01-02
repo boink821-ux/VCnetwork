@@ -160,7 +160,7 @@ mod tests {
         };
         let at = |at, reply| Browser { open: true, at, list: 6, reply, ..Browser::default() };
         show("1", at(At::List, 0), &v);
-        v[6].lines = vec![l(Who::Friend, "its juan. you need product you text me. nobody else"), l(Who::Friend, "what you need")];
+        v[6].lines = vec![l(Who::Friend, "its juan. you need supplies you text me. nobody else"), l(Who::Friend, "what you need")];
         show("2", at(At::Thread(6), 6), &v);
         v[6].lines.extend([l(Who::Me, "Crystal"), l(Who::Friend, "i got that. how much you want")]);
         v[6].replies = vec![(40, "Ounce, 28g: $2,128"), (41, "Quarter pound, 113g: $8,158"), (42, "Pound, 453g: $30,985"), (43, "Kilo, 1,000g: $64,600"), (50, "Something else")];
@@ -193,7 +193,7 @@ mod tests {
         show("3", At::Thread(7), &v);
         show("4", At::List, &v);
         // (Nine: more than fit at once.)
-        v.push(c("Tyrone", "tyrone", "Selling at La Casita", "cash goes on the counter. come get it when you want"));
+        v.push(c("Raymond", "tyrone", "Selling at La Casita", "cash goes on the counter. come get it when you want"));
         v[8].unread = 3;
         let all = "Morning. Your businesses made $92,350, it's in your bank. Vice Dock $12,400, The Rusty Anchor $9,800, Dynamix Fitness $8,000, The Vault $7,900, Riverbank Waterside Bar $7,400, Paradise Garage $6,900, Electric Boulevard $6,200, Empowered Electronics $5,900, 24/7 Bayside $5,300, Thorpe Adventures $4,600, Liquor Store NW 1st $4,400, PeeWee's Belville $4,250, Salon Belle $3,800, VC Network $3,000.";
         v.push(c("Accountant", "accountant", "Keeps your books", all));

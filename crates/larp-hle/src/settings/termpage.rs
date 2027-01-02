@@ -13,7 +13,7 @@ use shop::empire::{self, Op, Stand};
 use shop::{Detail, bank, chat, hitlist, shillow, weather};
 use std::path::PathBuf;
 
-const TABS: [&str; 8] = ["Overview", "Empire", "Money", "Police", "Garage", "Crew", "Contracts", "Weather"];
+const TABS: [&str; 8] = ["Overview", "Places", "Money", "Police", "Garage", "Crew", "Contracts", "Weather"];
 const OVERVIEW: usize = 0;
 const EMPIRE: usize = 1;
 const MONEY: usize = 2;
@@ -22,6 +22,8 @@ const SKY: usize = 7;
 /// The lawyer's two favours (apps/larp shopbribes.rs).
 const CLEAR: u32 = 0x4252_0001;
 const LOOK: u32 = 0x4252_0002;
+/// Out of Leonida Law's cell: only listed while he sits in it.
+const BOND: u32 = 0x4252_0003;
 /// The words of the shop's own waypoint button.
 const WAYPOINT: &str = "Set waypoint";
 
@@ -272,9 +274,9 @@ fn cash(details: &[Detail]) -> Vec<Thing> {
     all
 }
 
-/// The crooked lawyer's two favours, then the rules.
+/// The crooked lawyer's favours.
 fn law(details: &[Detail]) -> Vec<Thing> {
-    let mut all: Vec<Thing> = [CLEAR, LOOK].iter().filter_map(|k| details.iter().find(|d| d.key == *k)).map(|d| {
+    let all: Vec<Thing> = [CLEAR, LOOK, BOND].iter().filter(|k| **k != BOND || shop::live(BOND).price.is_some()).filter_map(|k| details.iter().find(|d| d.key == *k)).map(|d| {
         let l = shop::live(d.key);
         let word = l.tag.clone().filter(|_| l.disabled).unwrap_or_default();
         let price = price_word(&super::price_text(d.key));
@@ -289,9 +291,6 @@ fn law(details: &[Detail]) -> Vec<Thing> {
             t.with(tr("Pay for it"), price, Does::Ask(d.key))
         }
     }).collect();
-    let mut t = plain("rules", AppIcon::Police, None, tr("Police settings"), tr("Stars, chases, fines and Highway Patrol"), String::new());
-    t.side.line = tr("How hard the police are on you: when you get a star, how long it stays, and how many patrol cars come.");
-    all.push(t.with(tr("Open Settings"), String::new(), Does::App(SETTINGS)));
     all
 }
 
@@ -459,7 +458,7 @@ fn boxes(details: &[Detail]) -> Vec<TermBox> {
     vec![
         TermBox { title: tr("Into your bank, last 7 days"), value: dollars(b.week.iter().sum()), graph, ..TermBox::default() },
         TermBox {
-            title: tr("Empire"),
+            title: tr("Your places"),
             value: tr_args("{0} of {1} places", &[&(his.len() + mine).to_string(), &(v.ops.len() + shops.len()).to_string()]),
             facts: vec![(tr("Stock"), dollars(his.iter().map(|o| o.worth).sum())), (tr("Fill all supplies"), if fill > 0 { dollars(fill) } else { tr("Full") }), (tr("Businesses"), mine.to_string())],
             ..TermBox::default()
@@ -618,12 +617,16 @@ fn run(a: &mut App, does: Does, said: (String, String)) {
             a.notice_refused = false;
             a.notice = Some((format!("{name}: {what}..."), std::time::Instant::now()));
         }
+        Does::Item(key) if is_op(key) => {
+            a.net = UNDERWORLD;
+            super::alleypage::open_at(a, key);
+        }
         Does::Item(key) => {
             let details = shop::details();
             let own = details.iter().find(|d| d.key == key);
             // (A page that a button opens is in the group of what it belongs to.)
             let group = own.and_then(|d| d.parent).and_then(|p| details.iter().find(|d| d.key == p)).or(own).map_or("", |d| d.group.as_str());
-            a.net = if is_op(key) { UNDERWORLD } else { net_of(group) };
+            a.net = net_of(group);
             (a.item, a.item_at, a.level) = (key, 0, Level::Item);
             a.came_from.clear();
             a.term.item = true;

@@ -19,7 +19,7 @@ use crate::modsave;
 use crate::shopempire::whole;
 use crate::shopmap::{Marker, Status, Want};
 use crate::shopmoney::money;
-use crate::shopprompt::{self, Source};
+use crate::shopprompt::{self, Hang, Source};
 use larp_hle::settings::shop as menu;
 use std::sync::{Mutex, MutexGuard};
 
@@ -105,6 +105,8 @@ struct Kept {
     /// Which goods (`GOODS`), how many units; none is 0.
     w: usize,
     units: u32,
+    /// How much of it, in a thousand, a cook of his made.
+    cook: u32,
     /// The next flight is possible from then on.
     rest: i64,
     flights: u32,
@@ -128,7 +130,7 @@ fn worth(w: usize, n: u32) -> i64 {
 
 impl Kept {
     fn line(&self) -> Option<String> {
-        (*self != Kept::default()).then(|| format!("flight of {} units {} rest {} flights {}", self.w, self.units, self.rest, self.flights))
+        (*self != Kept::default()).then(|| format!("flight of {} units {} rest {} flights {} cook {}", self.w, self.units, self.rest, self.flights, self.cook))
     }
 
     fn parse(lines: &[String]) -> Kept {
@@ -137,6 +139,7 @@ impl Kept {
         Kept {
             w: of.min(GOODS - 1),
             units: if of < GOODS { modsave::field(&w, "units").unwrap_or(0).min(most(of)) } else { 0 },
+            cook: modsave::field::<u32>(&w, "cook").unwrap_or(0).min(1_000),
             rest: modsave::field(&w, "rest").unwrap_or(0),
             flights: modsave::field(&w, "flights").unwrap_or(0),
         }
@@ -193,11 +196,13 @@ struct State {
     truck: Truck,
     /// The bag's size is known and it was put there.
     bags: bool,
+    /// Where his line's prompt hangs.
+    hang: Option<Hang>,
 }
 
 const FRESH: State = State {
-    kept: Kept { w: 0, units: 0, rest: 0, flights: 0 }, flight: None, epoch: 0, generation: 0, next: 0, said: None, post: None, near: None, looked: 0,
-    men: [Man::Due; MEN.len()], tries: 0, fights: false, at: 0, truck: Truck::Due, bags: false,
+    kept: Kept { w: 0, units: 0, cook: 0, rest: 0, flights: 0 }, flight: None, epoch: 0, generation: 0, next: 0, said: None, post: None, near: None, looked: 0,
+    men: [Man::Due; MEN.len()], tries: 0, fights: false, at: 0, truck: Truck::Due, bags: false, hang: None,
 };
 
 static STATE: Mutex<State> = Mutex::new(FRESH);
@@ -287,13 +292,18 @@ pub(crate) fn refuses() -> Option<&'static str> {
     }
 }
 
-/// `units` of place `w`'s goods lie at Southpoint now.
-pub(crate) fn puts(w: usize, units: u32) {
+/// `units` of place `w`'s goods lie at Southpoint now, so much in a thousand of
+/// them a cook's.
+pub(crate) fn puts(w: usize, units: u32, cook: u32) {
     let mut s = state();
-    (s.kept.w, s.kept.units) = (w, units);
+    (s.kept.w, s.kept.units, s.kept.cook) = (w, units, cook);
     tracing::info!("flight: {} at Southpoint", amount(w, units));
     drop(s);
     crate::shopmap::refresh();
+}
+
+pub(crate) fn by_cook() -> u32 {
+    state().kept.cook
 }
 
 /// Units of place `w` that wait there, not in the air.
@@ -329,12 +339,14 @@ impl State {
     }
 
     fn sold(&mut self, now: u64, how: &str) {
-        let pay = self.worth();
+        let all = self.worth();
+        let cut = super::cooks::share(all, 1_000, self.kept.cook);
+        let pay = all - cut;
         crate::shopbank::put(pay, "Drug flight");
         self.kept.flights += 1;
         self.kept.rest = self.epoch + DAY;
-        tracing::info!("flight: {} {how} for {pay} at {}, flight {}", amount(self.kept.w, self.kept.units), FIELDS[self.at].name, self.kept.flights);
-        self.says(now, format!("{} is in the Bank of Hialeah.", money(pay)));
+        tracing::info!("flight: {} {how} for {pay} ({cut} the cook's) at {}, flight {}", amount(self.kept.w, self.kept.units), FIELDS[self.at].name, self.kept.flights);
+        self.says(now, if cut > 0 { format!("{} is in the Bank of Hialeah. {} went to your cook.", money(pay), money(cut)) } else { format!("{} is in the Bank of Hialeah.", money(pay)) });
         self.ends();
     }
 
@@ -409,9 +421,11 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
         let pos = unplace(&call(image + GET_COORDS, &[me[0], me[1], 1]));
         let pressed = shopprompt::pressed(Source::Flight);
         if s.kept.units > 0 {
-            let line = if s.flight.is_some() { flies(image, me, pos, s, pressed, now) } else { loads(image, me, pos, s, pressed, now) };
+            let was = s.hang.take();
+            let line = if s.flight.is_some() { flies(image, me, pos, s, pressed, now) } else { loads(image, me, pos, s, was, pressed, now) };
             if let Some((d, line)) = line {
-                shopprompt::offer(Source::Flight, Some((d, line)));
+                let hang = s.hang;
+                shopprompt::offer_at(Source::Flight, Some((d, line)), hang);
                 return;
             }
         }
@@ -426,7 +440,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
 ///
 /// # Safety
 /// As `tick`.
-unsafe fn loads(image: usize, me: Entity, pos: Pos, s: &mut State, pressed: bool, now: u64) -> Option<(f32, String)> {
+unsafe fn loads(image: usize, me: Entity, pos: Pos, s: &mut State, was: Option<Hang>, pressed: bool, now: u64) -> Option<(f32, String)> {
     if flat(pos, [hangar::PAD[0], hangar::PAD[1]]) > 260.0 {
         return None;
     }
@@ -457,6 +471,11 @@ unsafe fn loads(image: usize, me: Entity, pos: Pos, s: &mut State, pressed: bool
             crate::shopmap::refresh();
             return None;
         }
+        // (On its side toward him, where he first came to it.)
+        let at = unplace(&call(image + GET_COORDS, &[plane[0], plane[1], 1]));
+        let k = (1.2 / d.max(1.2)).min(1.0);
+        let side = [pos[0] + (at[0] - pos[0]) * k, pos[1] + (at[1] - pos[1]) * k, pos[2] + 0.1];
+        s.hang = Some(match was { Some(Hang::At(p)) if flat(pos, [p[0], p[1]]) < 2.0 => Hang::At(p), _ => Hang::At(side) });
         Some((d.min(2.0), format!("Hold Y   Load the plane ({what})")))
     }
 }
@@ -527,6 +546,7 @@ unsafe fn flies(image: usize, me: Entity, pos: Pos, s: &mut State, pressed: bool
         }
         let post = s.post?;
         let d = flat(pos, [post[0], post[1]]);
+        s.hang = Some(Hang::At([post[0], post[1], pos[2] + 0.1]));
         let (up, came) = s.stand();
         if d > 60.0 || (pos[2] - post[2]).abs() > 8.0 {
             return None;
@@ -877,7 +897,7 @@ mod tests {
 
     #[test]
     fn a_load_is_kept_with_the_save() {
-        let k = Kept { w: 1, units: 60, rest: 86_400, flights: 2 };
+        let k = Kept { w: 1, units: 60, cook: 250, rest: 86_400, flights: 2 };
         assert_eq!(Kept::parse(&[k.line().unwrap()]), k);
         assert_eq!((Kept::default().line(), Kept::parse(&[])), (None, Kept::default()));
         assert_eq!(Kept::parse(&["flight of 99 units 500 rest 0 flights 0".into()]).units, 0);

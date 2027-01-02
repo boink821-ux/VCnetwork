@@ -46,6 +46,18 @@ pub static ENTRIES: &[Entry] = &[
     native("IS_PLAYER_TARGETTING_ENTITY", 0xf000_0002, "hits", 0xe9977585d8076023),
     // The item definitions (shopbucklimit.rs). Only read, and what is found
     // there is checked before anything is changed. Optional.
+    // (When the game's own arrest, and its death, last ended: 0x5f183e0 writes them.)
+    Entry { name: "LAST_ARREST_ENDED", legacy: 0x9e24f20, group: "jail", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
+    native("GET_CONTROL_NORMAL", 0x4bca980, "jail", 0xacd84a9c13c36472),
+    native("VI_ACTIVATE_CONTROL_CONTEXT_WITH_VALUE", 0x4bc6130, "jail", 0xfcf521abe199e7ef),
+    native("VI_DEACTIVATE_CONTROL_CONTEXT", 0x4bc9180, "jail", 0xb02b860c01d73770),
+    native("DISABLE_CONTROL_ACTION", 0x4bc94f0, "jail", 0xf863094301664992),
+    native("GET_GAMEPLAY_CAM_RELATIVE_HEADING", 0x3cd1f00, "jail", 0xfb7667553b540ac9),
+    native("GET_GAMEPLAY_CAM_RELATIVE_PITCH", 0x3cd1f60, "jail", 0x57fc07d866552144),
+    native("VI_DISABLE_PED_WEAPONS", 0x4a80b10, "jail", 0x91c88489a4b3c205),
+    native("VI_ENABLE_PED_WEAPONS", 0x4a81440, "jail", 0xf3ec1be581569450),
+    native("VI_GET_CONTROL_CONTEXT_SLOT", 0x4bcadb0, "jail", 0xbb1b5fae4489db07),
+    Entry { name: "LAST_DEATH_ENDED", legacy: 0x9e24f24, group: "jail", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     Entry { name: "ITEM_DEFS", legacy: 0xabb75a0, group: "buckme_limit", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     Entry { name: "ITEM_DEFS_READY", legacy: 0xabb6920, group: "buckme_limit", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     // The Weather app (shopweather.rs). Optional; the list only read.
@@ -77,6 +89,8 @@ pub static ENTRIES: &[Entry] = &[
     Entry { name: "POWER_GRIDS", legacy: 0x7528988, group: "power", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
     native("_DISABLE_FAR_ARTIFICIAL_LIGHTS", 0x3c07380, "power", 0x953d811632d7b1d0),
     native("VI_SET_WANTED_INCIDENT_ESCAPE_TIME", 0x3e91aa0, "police", 0x058300c864b3a9b4),
+    native("VI_SET_WANTED_INCIDENT_DISPATCH_ENABLED", 0x3e90830, "police", 0x37c62ca51cfffbff),
+    native("VI_SET_WANTED_INCIDENT_CAN_BE_EVADED", 0x3e900b0, "police", 0xa60f156aff14261a),
     native("VI_HAS_LAW_LOST_SIGHT_OF_PLAYER", 0x3e88ec0, "police", 0x67f550cea2069617),
     native("SET_VEHICLE_CHEAT_POWER_INCREASE", 0x4a92630, "police", 0xad41e5e73182066b),
     native("MODIFY_VEHICLE_TOP_SPEED", 0x4a8be20, "police", 0x8b353295ca526c73),
@@ -84,6 +98,11 @@ pub static ENTRIES: &[Entry] = &[
     native("TASK_VEHICLE_DRIVE_WANDER", 0x44c9430, "police", 0x62cc82ffb7febd6a),
     native("SET_ENTITY_AS_NO_LONGER_NEEDED", 0x3c13010, "police", 0xe9d4698bb68e2d07),
     native("SET_DRIVE_TASK_CRUISE_SPEED", 0x44c2d50, "police", 0x82ce26f7a3647b42),
+    native("SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", 0x44c3dc0, "police", 0x5341b1229c649bd0),
+    native("TASK_LEAVE_VEHICLE", 0x44c74a0, "police", 0x5b6f41fd2c24319e),
+    native("VI_GET_ENTRY_POINT_POSITION_FOR_SEAT", 0x4bf41b0, "police", 0xbb2c8fcdbc316df1),
+    native("TASK_VEHICLE_PARK", 0x44c9c00, "police", 0x9715c8b1f0c1cb16),
+    native("TASK_VEHICLE_ESCORT", 0x44c9520, "police", 0xa0cfdbfff0591b48),
     native("TASK_VEHICLE_CHASE", 0x44c8f40, "police", 0xfc9c4cacc3f7571c),
     native("SET_DRIVER_AGGRESSIVENESS", 0x4bd6800, "police", 0x35efb1c358ce09f7),
     native("REPORT_CRIME", 0x3e8f370, "police", 0xf787567009fc7988),
@@ -130,6 +149,17 @@ pub static ENTRIES: &[Entry] = &[
     Entry { name: "ENTITY_RESOLVE", legacy: 0x4372d0, group: "speedo", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
     Entry { name: "ENGINE_OF_VEHICLE", legacy: 0x50572a0, group: "speedo", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
     Entry { name: "POLICE_LEARN_LOOK", legacy: 0x113f060, group: "cop_looks", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
+    // What the police make of his criminal profile (leonidalaw/police.rs). Optional.
+    Entry { name: "MAY_BE_TAKEN_ALIVE", legacy: 0x1147520, group: "profile", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
+    Entry { name: "POLICE_STAND_DOWN", legacy: 0x9b0d70, group: "profile", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
+    Entry { name: "CHARACTER_OF_PED", legacy: 0x51ccaf0, group: "profile", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
+    // Which law faction sends a police car (shoppolice.rs). Optional.
+    Entry { name: "SENT_BY_FACTION", legacy: 0x9a7200, group: "lhp_dispatch", kind: Kind::Function, how: How::GameBuild(1_794_606_036) },
+    Entry { name: "LAW_FACTION_COUNT", legacy: 0xa9e8ae0, group: "lhp_dispatch", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
+    Entry { name: "LAW_FACTIONS", legacy: 0xa9e8ae8, group: "lhp_dispatch", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
+    native("IS_THIS_MODEL_A_JETSKI", 0x4a89900, "lhp_dispatch", 0xb9874e62fb539c94),
+    native("GET_NUM_MODELS_IN_POPULATION_SET", 0x45008c0, "lhp_dispatch", 0x2f1b8a9b5e1ce8e1),
+    native("GET_PED_MODEL_NAME_IN_POPULATION_SET", 0x4500a30, "lhp_dispatch", 0xcc48ec61c1505e3a),
     // The TV's channels by the map's areas (shoptv.rs). Optional.
     native("_FIND_SCRIPT_AREA_AT_COORDS", 0x3e84240, "tv", 0xd502d51366aa74f3),
     native("_PICK_NEXT_SCRIPT_AREA_ENTRY", 0x3e8e830, "tv", 0x7924f9ab59d03afb),
@@ -179,7 +209,6 @@ pub static ENTRIES: &[Entry] = &[
     native("SET_VEHICLE_ALARM", 0x4a91ba0, "yard_boat", 0xaf1b44ade11a2ab3),
     native("_BLOCK_PED_CRIME_TYPE", 0x3e82d00, "yard_boat", 0x6943d1b100141a55),
     native("IS_PED_RAGDOLL", 0x4bd1410, "guards", 0xa7e3a4aab81b1688),
-    native("_IS_PED_PRESSING_HORN", 0x4bd1390, "street", 0x379ec409c764e2e7),
     native("VI_GET_PERSISTENT_CHARACTER", 0x4bd3b00, "home_story", 0xcff4391aeed220a9),
     native("_IS_PERSISTENT_CHARACTER_PERMANENTLY_DEAD", 0x4bd1f30, "home_story", 0x39740738427ebd93),
     native("IS_ENTITY_DEAD", 0x3c0ddb0, "yard_boat", 0x18afb44582a4e077),
@@ -491,6 +520,9 @@ pub static ENTRIES: &[Entry] = &[
     native("IS_MODEL_IN_CDIMAGE", 0x44699e0, "rooms", 0x8e930071290c4928),
     native("IS_THREAD_ACTIVE", 0x4469a40, "rooms", 0x27059be8b91651c9),
     native("REMOVE_IPL", 0x4469d40, "rooms", 0x4bfeb469a5c1a308),
+    native("GET_WEAPONTYPE_GROUP", 0x4a87c60, "vault", 0xae6600da1235eb35),
+    native("IS_EXPLOSION_IN_SPHERE", 0x3c0e9d0, "vault", 0x27d3446f29d227b9),
+    native("IS_ENTITY_PLAYING_ANIM", 0x3c0e3e0, "vault", 0x593b6eb7211b62a3),
     native("GET_ENTITY_COLLISION_DISABLED", 0x3c09ca0, "shipbounds", 0xf0ba562555d0522c),
     native("SET_ENTITY_COLLISION", 0x3c134d0, "shipbounds", 0xf6bac47309907df6),
     native("GET_INTERIOR_FROM_COLLISION", 0x3e93280, "shipbounds", 0xde705969afab2e5a),
@@ -598,6 +630,9 @@ pub static ENTRIES: &[Entry] = &[
     native("GET_OPTION", 0x4500eb0, "hud", 0xe6beecfbd2fd1986), // _0xE6BEECFBD2FD1986
     native("COMPLETED", 0x44ff740, "hud", 0xbbcac00c33d6cc3c), // _GET_HAS_INTERACTION_BEEN_COMPLETED
     native("DISABLE_OPTION", 0x45029d0, "hud", 0x5960d85e51d7d4e1), // _0x5960D85E51D7D4E1
+    native("PROMPT_OFF", 0x4502580, "hud", 0xee180f2c60d99935),
+    native("PROMPT_ON", 0x45024e0, "hud", 0x2be0c75f0255927c),
+    native("GET_PED_CONFIG_FLAG", 0x4bcc150, "hud", 0x376d4aec811acee7),
     native("PROMPT_SETTING", 0x4507350, "hud", 0x476d759f624bd885), // _0x476D759F624BD885
     native("_SET_INTERACTION_ACTION_TEXT", 0x45077b0, "hud", 0xda932caee92f54fb),
     native("SET_INTERACTION_ACTION_LABEL", 0x4507870, "probe", 0x6377bda09140ef83),
@@ -696,6 +731,7 @@ pub static ENTRIES: &[Entry] = &[
     native("GET_PED_MONEY", 0x4bcd440, "shop", 0x45784518c096eba4),
     native("GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH", 0x4bcd640, "guards", 0xe84e1c71bd022f0f),
     native("GET_PED_RELATIONSHIP_GROUP_HASH", 0x4bcd6a0, "guards", 0x9d26a0fb82422fb7),
+    native("GET_PED_SOURCE_OF_DEATH", 0x4bcd860, "rooms", 0x147b8d736c3749b2),
     native("_GET_PED_STAMINA", 0x4bcd8d0, "rooms", 0x76c5574a88a5e358),
     native("IS_PED_DEAD_OR_DYING", 0x4bd0030, "empire", 0x7736afc7cce82124),
     native("IS_PED_GROUP_MEMBER", 0x4bd0840, "guards", 0xcb98ee6e644fe1c7),
@@ -749,6 +785,9 @@ pub static ENTRIES: &[Entry] = &[
     native("DRAW_LIGHT_WITH_RANGE", 0x3c07a90, "casita", 0xf206d80b2d261fb3),
     native("DELETE_OBJECT", 0x4c12de0, "rooms", 0x78dd3d9c6ce6ebd9),
     native("PLACE_OBJECT_ON_GROUND_PROPERLY", 0x4c16080, "rooms", 0x11df055ca757af15),
+    native("SET_RAGDOLL_BLOCKING_FLAGS", 0x4bdb3b0, "door_guards", 0x988d727bd996a138),
+    native("SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT", 0x4bd8330, "door_guards", 0x16f545da2066c11a),
+    native("VI_SET_PED_RAGDOLL_ON_COLLISION", 0x4bda460, "door_guards", 0x12d28ec456982957),
     // Other functions, globals and tables. Ordered so that a signature
     // scoped to another entry comes after it.
     //
@@ -994,6 +1033,14 @@ pub static ENTRIES: &[Entry] = &[
     global("GARAGE_SAFEHOUSES", 0xa9e9104, "tools", &[
         Sig { scope: Scope::Code, pattern: "8B 2D ?? ?? ?? ?? 0F B7 46 12 39 C5 0F 86 ?? ?? ?? ?? 48 63 C5", pick: Pick::Rel { disp: 2, end: 6 } },
         Sig { scope: Scope::Code, pattern: "66 89 6E 12 48 89 5E 08 89 E8 8B 2D ?? ?? ?? ??", pick: Pick::Rel { disp: 12, end: 16 } },
+    ]),
+    func("SUBTITLE_SAY", 0x27f76f0, "police", &[
+        Sig { scope: Scope::Code, pattern: "41 56 56 57 55 53 48 83 EC 20 4D 89 C6 89 D5", pick: Pick::At(0) },
+        Sig { scope: Scope::Code, pattern: "48 89 E9 89 C2 4D 89 E8 E8 ?? ?? ?? ?? 48 89 F1", pick: Pick::Rel { disp: 9, end: 13 } },
+    ]),
+    global("SUBTITLES", 0xab83dc8, "police", &[
+        Sig { scope: Scope::Code, pattern: "C4 C1 7A 10 4F 78 48 8B 3D ?? ?? ?? ?? E8 ?? ?? ?? ?? C5 FA 59 05 ?? ?? ?? ??", pick: Pick::Rel { disp: 9, end: 13 } },
+        Sig { scope: Scope::Code, pattern: "E9 ?? ?? ?? ?? CC CC CC CC CC CC 48 8B 05 ?? ?? ?? ?? 8B 51 10", pick: Pick::Rel { disp: 14, end: 18 } },
     ]),
     global("GARAGE_STORED", 0xa9e9110, "tools", &[
         Sig { scope: Scope::Code, pattern: "48 8D 0D ?? ?? ?? ?? 48 89 05 ?? ?? ?? ?? 66 89 05 ?? ?? ?? ?? 66 89 05 ?? ?? ?? ??", pick: Pick::Rel { disp: 3, end: 7 } },

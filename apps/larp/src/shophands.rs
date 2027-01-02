@@ -68,15 +68,23 @@ pub(super) fn looks(v: [f32; 2]) -> [f32; 2] {
 /// # Safety
 /// As the rooms' `call`.
 pub(super) unsafe fn ask(image: usize, props: &mut Vec<Prop>, at: [f32; 3], cash: &str, bag: &str, now: u64) {
-    for (channel, name) in [(CASH, cash), (BAG, bag)] {
-        if props.iter().any(|p| p.channel == channel && p.until > now) {
-            continue;
-        }
+    for what in [(CASH, cash), (BAG, bag)] {
+        // SAFETY: by contract.
+        unsafe { ask_one(image, props, at, what, now) };
+    }
+}
+
+/// One thing, by its channel.
+///
+/// # Safety
+/// As the rooms' `call`.
+pub(super) unsafe fn ask_one(image: usize, props: &mut Vec<Prop>, at: [f32; 3], (channel, name): (u8, &str), now: u64) {
+    if !props.iter().any(|p| p.channel == channel && p.until > now) {
         let model = mm3(name);
         // SAFETY: by contract.
         if unsafe { call(image + IS_MODEL_IN_CDIMAGE, &[model])[0] } & 0xff == 0 {
             tracing::warn!("hands: {name} is not in the game");
-            continue;
+            return;
         }
         let mut p = Prop::new(model, [at[0], at[1], at[2] - 4.0 - f32::from(channel - CASH)], 0.0, true, None, u64::MAX, now);
         p.channel = channel;
@@ -91,6 +99,15 @@ pub(super) unsafe fn ask(image: usize, props: &mut Vec<Prop>, at: [f32; 3], cash
 pub(super) unsafe fn give(image: usize, props: &[Prop], is_cash: bool, who: Entity, now: u64) {
     let channel = if is_cash { CASH } else { BAG };
     let what = if is_cash { "cash" } else { "bag" };
+    // SAFETY: by contract.
+    unsafe { holds(image, props, channel, what, who, now) };
+}
+
+/// The thing of `channel` into the right hand of `who`.
+///
+/// # Safety
+/// As `give`.
+pub(super) unsafe fn holds(image: usize, props: &[Prop], channel: u8, what: &str, who: Entity, now: u64) {
     let Some(p) = props.iter().find(|p| p.channel == channel && p.until > now && p.state == PropState::Made) else {
         tracing::info!("hands: the {what} is not there yet, they go on without it");
         return;
@@ -111,6 +128,13 @@ pub(super) unsafe fn give(image: usize, props: &[Prop], is_cash: bool, who: Enti
         call(image + ATTACH, &[e[0], e[1], who[0], who[1], bone as u64, off[0], off[1], turn[0], turn[1], 0, 0, 0, 0, 2]);
     }
     tracing::info!("hands: the {what} is in a hand");
+}
+
+/// The things of these channels put away.
+pub(super) fn drops(props: &mut [Prop], channels: &[u8], now: u64) {
+    for p in props.iter_mut().filter(|p| channels.contains(&p.channel) && p.until > now) {
+        p.until = now;
+    }
 }
 
 /// The cash, the bag or both put away.

@@ -407,6 +407,21 @@ pub unsafe fn call_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), De
     unsafe { patch(target, old, &call) }
 }
 
+/// # Safety
+/// As on Windows.
+pub unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), DetourError> {
+    if target == 0 || old[0] != 0xe8 {
+        return Err(DetourError::OtherCode(target));
+    }
+    // SAFETY: by contract; a whole stub.
+    let adapter = host::get().and_then(|h| unsafe { h.near_stub(&crate::jump_to(hook)) }).ok_or(DetourError::NoRoom(target))?;
+    let distance = i32::try_from(adapter as i64 - (target as i64 + 5)).map_err(|_| DetourError::NoRoom(target))?;
+    let mut call = [0xe8; 5];
+    call[1..].copy_from_slice(&distance.to_le_bytes());
+    // SAFETY: by contract.
+    unsafe { patch(target, old, &call) }
+}
+
 /// Replaces `old` at `target` with `new` (the same length or shorter).
 ///
 /// # Safety

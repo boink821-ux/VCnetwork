@@ -17,7 +17,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub mod pengvin;
 #[cfg(target_os = "linux")]
-pub use linux::{call_stub, host, patch, stage_entry, win};
+pub use linux::{call_site, call_stub, host, patch, stage_entry, win};
 
 #[cfg(windows)]
 use std::sync::Mutex;
@@ -36,7 +36,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect};
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
+    CreateMutexW, GetCurrentProcess, GetCurrentProcessId, ReleaseMutex, WaitForSingleObject, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
     THREAD_SUSPEND_RESUME,
 };
 
@@ -206,6 +206,8 @@ unsafe fn jumps_to(target: usize) -> Option<usize> {
 /// 1 KB; `hook` has its signature.
 #[cfg(windows)]
 pub unsafe fn detour_found(target: usize, end: usize, hook: usize, original: &AtomicUsize) -> Result<(), DetourError> {
+    // (From the first look at the code to the write.)
+    let _turn = Turn::take();
     // Behind someone else's detour: ours goes first and calls theirs, which
     // calls the function. Only the jump's five bytes are written.
     // SAFETY: by contract.
@@ -280,6 +282,36 @@ pub unsafe fn call_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), De
     }
 }
 
+/// `jmp [rip + 0]` and where to.
+fn jump_to(hook: usize) -> [u8; 14] {
+    let mut jump = [0xff, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    jump[6..].copy_from_slice(&(hook as u64).to_le_bytes());
+    jump
+}
+
+/// Makes the direct call at `target` (the five bytes `old`) call `hook`, which has
+/// the shape of the function it stands in for at this one place.
+///
+/// # Safety
+/// `target` is a direct call in the mapped title; `hook` lives as long as it does.
+#[cfg(windows)]
+pub unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), DetourError> {
+    if target == 0 || old[0] != 0xe8 {
+        return Err(DetourError::OtherCode(target));
+    }
+    let adapter = stub_near(target)?;
+    let distance = i32::try_from(adapter as i64 - (target as i64 + 5)).map_err(|_| DetourError::NoRoom(target))?;
+    let mut call = [0xe8; 5];
+    call[1..].copy_from_slice(&distance.to_le_bytes());
+    let jump = jump_to(hook);
+    // SAFETY: an unused STUB-sized slot; the call is checked and changed by `patch`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(jump.as_ptr(), adapter as *mut u8, jump.len());
+        FlushInstructionCache(GetCurrentProcess(), adapter as *const _, jump.len());
+        patch(target, old, &call)
+    }
+}
+
 /// Replaces `old` at `target` with `new` (the same length or shorter).
 ///
 /// # Safety
@@ -295,6 +327,38 @@ pub unsafe fn patch(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourE
     unsafe { write_stopped(target, new, Some(old)) }
 }
 
+/// One of these mods at a time: two that stop each other's threads stop for good.
+#[cfg(windows)]
+struct Turn(HANDLE);
+
+#[cfg(windows)]
+impl Turn {
+    fn take() -> Self {
+        let name: Vec<u16> = format!("Local\\phonemod-patch-{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
+        // SAFETY: a named mutex of this process's mods; waited for 10 s at most.
+        unsafe {
+            let m = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            if !m.is_null() {
+                WaitForSingleObject(m, 10_000);
+            }
+            Turn(m)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: our own handle.
+            unsafe {
+                ReleaseMutex(self.0);
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 /// Writes `bytes` at `at` with every other thread of the process suspended
 /// and none of them executing inside the bytes. Allocates nothing while
 /// threads are stopped (one of them may hold the heap's lock).
@@ -303,6 +367,7 @@ pub unsafe fn patch(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourE
 /// `at` is code; the bytes are valid code there.
 #[cfg(windows)]
 unsafe fn write_stopped(at: usize, bytes: &[u8], expected: Option<&[u8]>) -> Result<(), DetourError> {
+    let _turn = Turn::take();
     let ids = other_threads();
     let mut handles: Vec<HANDLE> = Vec::with_capacity(ids.len());
     for _ in 0..200 {

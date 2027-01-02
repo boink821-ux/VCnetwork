@@ -24,13 +24,13 @@
 
 use crate::modaddr::Addr;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use larp_hle::settings::shop as menu;
 
 use crate::shop::call;
-use crate::shopprompt::Source;
+use crate::shopprompt::{Hang, Source};
 
 /// The PE time stamp of build 1794606036.
 const BUILD: u32 = 0x6af7_83d4;
@@ -60,7 +60,25 @@ const GROUP_NAME: (Addr, u64) = (Addr(0x450_73a0), 0xa8eb_713b_c9ea_dfd5);
 const GET_OPTION: (Addr, u64) = (Addr(0x450_0eb0), 0xe6be_ecfb_d2fd_1986);
 pub(crate) const COMPLETED: (Addr, u64) = (Addr(0x44f_f740), 0xbbca_c00c_33d6_cc3c);
 const DISABLE_OPTION: (Addr, u64) = (Addr(0x450_29d0), 0x5960_d85e_51d7_d4e1);
-const PERSON: [(Addr, u64); 5] = [NAME_LT, GROUP_NAME, GET_OPTION, COMPLETED, DISABLE_OPTION];
+/// A whole prompt off and on again without removing it (one bit, +0x148 & 2):
+/// the scripts do it all the time.
+const PROMPT_OFF: (Addr, u64) = (Addr(0x450_2580), 0xee18_0f2c_60d9_9935);
+const PROMPT_ON: (Addr, u64) = (Addr(0x450_24e0), 0x2be0_c75f_0255_927c);
+const PERSON: [(Addr, u64); 7] = [NAME_LT, GROUP_NAME, GET_OPTION, COMPLETED, DISABLE_OPTION, PROMPT_OFF, PROMPT_ON];
+/// The prompt the game's own contacts (Yasmani, its Tyrone) have on them
+/// [S: the contacts' shared script]. Two on one person: only the game's is
+/// drawn (the owner's log of 2027-01-01, 04:24 UTC: ours was never taken up).
+/// So the game's is off while ours stands, and on again with it gone.
+const CONTACTS: u32 = 0xdc03_3ac1;
+/// In a prompt's object: what it hangs on, its definition, its handle
+/// [D: 0x1ab4aa0, 0x4513e70].
+const HANGS_ON: usize = 0x20;
+const ITS_KIND: usize = 0xa0;
+const ITS_HANDLE: usize = 0x150;
+/// "No lock-on prompts for the player": the contacts' script greys out with it.
+const PCF_NO_LOCKON_PROMPTS: u64 = 712;
+const PED_FLAG: Addr = Addr(0x4bd_8670);
+const HAS_PED_FLAG: Addr = Addr(0x4bc_c150);
 /// The scripts' group for one person and its two options.
 const PERSON_GROUP: u64 = 0x797c_52b2;
 const OPTIONS: [u64; 2] = [0xfa7c_d27f, 0x7c4e_820a];
@@ -186,13 +204,31 @@ struct Shown {
     y_seen: Option<Instant>,
     /// The place of one with a ring.
     ring: Option<[f32; 3]>,
+    /// The place its source told.
+    hang: Option<Hang>,
 }
 
-/// The title's prompt on the buyer.
+/// From one place to another (a crate, then the trunk): made anew there. What
+/// only shifts a little stays where it is.
+fn elsewhere(was: Option<Hang>, is: Option<Hang>) -> bool {
+    match (was, is) {
+        (Some(Hang::At(a)), Some(Hang::At(b))) => (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]) > 0.8,
+        (a, b) => a != b,
+    }
+}
+
+/// The title's prompt on a person: a buyer, or Tyrone.
 struct OnHim {
     him: [u64; 2],
+    name: &'static str,
     group: u32,
     option: u32,
+    /// At a fence: the second choice, and the game's prompt put off for ours.
+    second: Option<u32>,
+    games: Option<u32>,
+    looked: Instant,
+    /// Since when the trigger is down without ours being taken up.
+    dim: Option<Instant>,
     text: String,
     /// The press was counted; since when Y is down.
     done: bool,
@@ -326,7 +362,7 @@ const OURS: f32 = 1.25;
 /// The things he uses from close by, at their own places: the ring from a few
 /// steps off, the button only at them.
 fn ringed(src: Source) -> bool {
-    matches!(src, Source::Home | Source::Couch | Source::Desk | Source::Chair | Source::Casita | Source::Door)
+    matches!(src, Source::Home | Source::Couch | Source::Desk | Source::Chair | Source::Casita | Source::Dealer | Source::Door)
 }
 const GET_ENTITY_HEADING: Addr = Addr(0x3c0_9ed0);
 /// The HUD log object (FUN_145809fc0): the objective's text at +0x130 (512
@@ -401,6 +437,45 @@ pub(crate) fn object(image: usize, id: u32) -> Option<usize> {
     read(base + 0x18 + slot * stride, 8).map(|b| u64::from_le_bytes(b.try_into().unwrap_or_default()) as usize).filter(|&o| o != 0)
 }
 
+/// Every prompt and action object there is now.
+fn objects(image: usize) -> Vec<usize> {
+    let u64_of = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap_or_default()) as usize;
+    let u32_of = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap_or_default());
+    let Some(head) = read(image + HANDLE_POOL, 8).and_then(|b| read(u64_of(&b, 0), 0x38)) else { return Vec::new() };
+    let (base, stride, capacity, flags, mask) = (u64_of(&head, 0), u32_of(&head, 8) as usize, u32_of(&head, 0xc) as usize, u64_of(&head, 0x28), u32_of(&head, 0x30));
+    if base == 0 || !(0x20..=0x400).contains(&stride) || capacity == 0 || capacity > 20_000 || mask == 0 {
+        return Vec::new();
+    }
+    let Some(f) = read(flags, capacity * 4) else { return Vec::new() };
+    (0..capacity)
+        .filter(|slot| u32_of(&f, slot * 4) & mask == mask)
+        .filter_map(|slot| read(base + 0x18 + slot * stride, 8).map(|b| u64_of(&b, 0)).filter(|&o| o != 0))
+        .collect()
+}
+
+/// Of the contacts' prompts (what each hangs on, its handle) the one on the
+/// same person as ours; the only one there is, should that not tell.
+fn same_person(ours: &[u8], all: &[(Vec<u8>, u32)]) -> Option<u32> {
+    all.iter().find(|g| g.0 == ours).or(if all.len() == 1 { all.first() } else { None }).map(|g| g.1)
+}
+
+/// The game's own prompt on the contact who has our prompt `group` on him.
+fn games_prompt(image: usize, group: u32) -> Option<u32> {
+    let ours = object(image, group)?;
+    let (kind, on) = (read(ours, 8)?, read(ours + HANGS_ON, 16)?);
+    let all: Vec<(Vec<u8>, u32)> = objects(image)
+        .into_iter()
+        .filter(|&o| o != ours && read_u32(o + ITS_KIND) == Some(CONTACTS) && read(o, 8).as_ref() == Some(&kind))
+        .filter_map(|o| Some((read(o + HANGS_ON, 16)?, read_u32(o + ITS_HANDLE).filter(|&h| object(image, h) == Some(o))?)))
+        .collect();
+    let found = same_person(&on, &all);
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    if SAID.swap(group, Ordering::Relaxed) != group {
+        tracing::info!("hud: ours hangs on {on:02x?}; the contacts' prompts {all:02x?}; the game's on him {found:x?}");
+    }
+    found
+}
+
 /// Height of a place prompt over the place's ground point (chest height).
 const PLACE_UP: f32 = 1.1;
 /// The same at a business, an operation or a buyer: low, by the goods (their
@@ -431,15 +506,17 @@ fn place(src: Source, pos: [f32; 3]) -> Option<[f32; 3]> {
         Source::Alley => return crate::shoprooms::alley::beside(),
         // On the bench's front edge.
         Source::Casita => return crate::shoprooms::casita::sign(),
+        Source::Dealer => return crate::shoprooms::dealer::sign(),
         Source::Chair => return crate::shoprooms::chair::sign(),
         Source::Desk => return crate::shoprooms::desk::sign(),
         Source::Couch => return crate::shoprooms::couch::sign(),
         Source::IslandSafe => Some(crate::shoprooms::islandcouriers::SAFE),
         Source::Business => near(&mut crate::business::BUSINESSES.iter().map(|b| [b.spot[0], b.spot[1], b.spot[2]])),
         Source::Empire => near(&mut crate::shopempire::line_at().into_iter()),
-        // A source added in another branch (a room's furniture): on the player.
-        #[allow(unreachable_patterns)]
-        _ => None,
+        // These tell where theirs hangs with the line itself (shopprompt::offer_at).
+        Source::Pete | Source::Flight | Source::Yacht => None,
+        // Only told, nothing to hold Y at; and the parking lot's, in his car.
+        Source::Guards | Source::Bribes | Source::Hits | Source::Drunk | Source::Stranger | Source::Lot | Source::Respect => None,
     }?;
     if matches!(src, Source::Business | Source::Empire) {
         return Some([ground[0], ground[1], pos[2] - 1.0 + PLACE_LOW]);
@@ -543,8 +620,14 @@ fn reanchor_door(src: Source, previous: &str, next: &str) -> bool {
 unsafe fn remove(h: &mut Hud) {
     if let Some(p) = h.on_him.take() {
         // SAFETY: by contract.
-        unsafe { call(h.image + REMOVE_PROMPT.0, &[u64::from(p.group)]) };
-        tracing::info!("hud: the prompt {:#x} on the buyer removed ({})", p.group, p.text);
+        unsafe {
+            call(h.image + REMOVE_PROMPT.0, &[u64::from(p.group)]);
+            if let Some(g) = p.games.filter(|&g| object(h.image, g).is_some()) {
+                call(h.image + PROMPT_ON.0, &[u64::from(g)]);
+                tracing::info!("hud: the game's own prompt {g:#x} on {} is on again", p.name);
+            }
+        }
+        tracing::info!("hud: the prompt {:#x} on {} removed ({})", p.group, p.name, p.text);
     }
     if let Some(s) = h.shown.take() {
         // SAFETY: by contract.
@@ -566,13 +649,28 @@ fn person_ok(image: usize) -> bool {
     CHECKED.load(Ordering::Relaxed) == 1
 }
 
+const BUYER: &str = "Buyer";
+/// The second choice at a fence: the game's own sale.
+const SELL_OTHER: &str = "Sell your other goods";
+const UNSEEN: &str = "Hold LT and Y to sell your contraband";
+/// How often the game's prompt is looked for, and how long he is
+/// by a fence with ours not taken up before the objective line tells him how.
+const LOOK: Duration = Duration::from_secs(1);
+const DIM: Duration = Duration::from_millis(1_200);
+
+/// The prompt's words under his name: "Talk to Tyrone" is "Talk" there.
+fn to_him(text: &str, name: &str) -> String {
+    let s = short(text);
+    s.strip_suffix(&format!(" to {name}")).map_or(s.clone(), str::to_owned)
+}
+
 /// The title's own prompt on the buyer `him`: "BUYER LT" in the corner, and
-/// what he does while LT is held (the owner, 2026-12-30: "implement buying with
+/// what he does while LT is held (`name` says who he is; the owner, 2026-12-30: "implement buying with
 /// the lt prompt like it does native"). Whether it stands.
 ///
 /// # Safety
 /// As `shop::call`; `him` is a ped.
-unsafe fn on_him(h: &mut Hud, him: [u64; 2], text: &str, settled: bool, near: bool) -> bool {
+unsafe fn on_him(h: &mut Hud, me: [u64; 2], (him, name): ([u64; 2], &'static str), text: &str, settled: bool, near: bool) -> bool {
     let image = h.image;
     if !person_ok(image) {
         return false;
@@ -586,7 +684,7 @@ unsafe fn on_him(h: &mut Hud, him: [u64; 2], text: &str, settled: bool, near: bo
             if !settled {
                 return true;
             }
-            let Some(name) = crate::shoppopup::own_label(image, &larp_i18n::tr("Buyer")) else { return false };
+            let Some(label) = crate::shoppopup::own_label(image, &larp_i18n::tr(name)) else { return false };
             let group = call(image + CREATE_PROMPT.0, &[PERSON_GROUP, 0, 0, him[0], him[1], 0, 0, 1, 0, 0, 0, 0])[0] as u32;
             if group == 0 {
                 return false;
@@ -598,38 +696,77 @@ unsafe fn on_him(h: &mut Hud, him: [u64; 2], text: &str, settled: bool, near: bo
                 return false;
             }
             for set in [NAME_LT, GROUP_NAME] {
-                call(image + set.0, &[u64::from(group), u64::from(name)]);
+                call(image + set.0, &[u64::from(group), u64::from(label)]);
             }
-            with_text(&larp_i18n::tr(&short(text)), |v| call(image + SET_ACTION_TEXT.0, &[u64::from(option), v]));
-            if object(image, other).is_some() {
+            with_text(&larp_i18n::tr(&to_him(text, name)), |v| call(image + SET_ACTION_TEXT.0, &[u64::from(option), v]));
+            let fence = text == crate::shoprooms::grouper::SELL_FENCE;
+            let second = Some(other).filter(|&o| fence && object(image, o).is_some());
+            if let Some(o) = second {
+                with_text(&larp_i18n::tr(SELL_OTHER), |v| call(image + SET_ACTION_TEXT.0, &[u64::from(o), v]));
+            } else if object(image, other).is_some() {
                 call(image + DISABLE_OPTION.0, &[u64::from(other)]);
             }
-            tracing::info!("hud: the prompt {group:#x} on the buyer {him:x?}, option {option:#x}, the other {other:#x}: {}", short(text));
-            h.on_him = Some(OnHim { him, group, option, text: text.to_owned(), done: false, y: None, seen: (false, false) });
+            tracing::info!("hud: the prompt {group:#x} on {name} {him:x?}, option {option:#x}, the other {other:#x}: {}", to_him(text, name));
+            h.on_him = Some(OnHim { him, name, group, option, second, games: None, looked: Instant::now() - LOOK, dim: None, text: text.to_owned(), done: false, y: None, seen: (false, false) });
         }
         let Some(p) = h.on_him.as_mut() else { return false };
         if p.text != text {
             if short(&p.text) != short(text) {
-                with_text(&larp_i18n::tr(&short(text)), |v| call(image + SET_ACTION_TEXT.0, &[u64::from(p.option), v]));
+                with_text(&larp_i18n::tr(&to_him(text, name)), |v| call(image + SET_ACTION_TEXT.0, &[u64::from(p.option), v]));
             }
             p.text = text.to_owned();
         }
         let trigger = menu::trigger_down();
         let with = object(image, p.option).and_then(|o| read(o + 0x1f0, 8)).is_some_and(|b| b != [0; 8]);
+        if text == crate::shoprooms::grouper::SELL_FENCE {
+            crate::shoprooms::grouper::aimed(him, trigger, with);
+        }
         if (trigger, with) != p.seen {
             p.seen = (trigger, with);
-            tracing::info!("hud: on the buyer: LT {trigger}, option taken up {with}");
+            tracing::info!("hud: on {name}: LT {trigger}, option taken up {with}");
+        }
+        if text == crate::shoprooms::grouper::SELL_FENCE {
+            // The game's own goes off; its script may have made it anew.
+            if p.games.is_none_or(|g| object(image, g).is_none()) && p.looked.elapsed() >= LOOK {
+                p.looked = Instant::now();
+                p.games = games_prompt(image, p.group);
+                if let Some(g) = p.games {
+                    call(image + PROMPT_OFF.0, &[u64::from(g)]);
+                    tracing::info!("hud: the game's own prompt {g:#x} on {name} is off while ours stands");
+                }
+            }
+            if call(image + HAS_PED_FLAG, &[me[0], me[1], PCF_NO_LOCKON_PROMPTS])[0] & 0xff != 0 {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Ordering::Relaxed) {
+                    tracing::info!("hud: the contact's script had his lock-on prompts off: on for ours");
+                }
+                call(image + PED_FLAG, &[me[0], me[1], PCF_NO_LOCKON_PROMPTS, 0]);
+            }
+            // The second choice: the game's own list, as it always was.
+            if p.second.is_some_and(|o| call(image + COMPLETED.0, &[u64::from(o)])[0] & 0xff != 0) || trigger && menu::b_down() {
+                tracing::info!("hud: {name}: his other goods, so the game's own prompt");
+                crate::shoprooms::grouper::other_goods();
+                remove(h);
+                return true;
+            }
+            p.dim = (!with).then(|| p.dim.unwrap_or_else(Instant::now));
         }
         p.y = menu::y_down().then(|| p.y.unwrap_or_else(Instant::now));
         let title = call(image + COMPLETED.0, &[u64::from(p.option)])[0] & 0xff != 0;
-        // (With a car near, Y alone is the car's.)
-        let held = (trigger || !near) && p.y.is_some_and(|t| t.elapsed() >= HELD);
+        // (With a car near, Y alone is the car's. Tyrone's is LT's only: the
+        // owner, 2026-12-31, "it should be hold lt".)
+        let held = (trigger || !near && name == BUYER) && p.y.is_some_and(|t| t.elapsed() >= HELD);
         if !(title || held) {
             p.done = false;
         } else if !p.done {
             p.done = true;
-            tracing::info!("hud: sold by the prompt on the buyer (the title's {title}, held {held}): {}", p.text);
+            tracing::info!("hud: done by the prompt on {name} (the title's {title}, held {held}): {}", p.text);
             menu::press_door_native();
+        }
+        // Should the game not draw ours after all, he is told on the objective
+        // line; the buttons work all the same.
+        if p.dim.is_some_and(|t| t.elapsed() >= DIM) {
+            tell(h, UNSEEN);
         }
     }
     true
@@ -648,7 +785,9 @@ unsafe fn step(h: &mut Hud) {
     }
     // SAFETY: by contract; always this script.
     unsafe { crate::shoppad::step(image) };
-    let want = h.want.clone();
+    let fence = (true, crate::shoprooms::grouper::SELL_FENCE);
+    // (He picked his other goods there: the game's own prompt, not ours.)
+    let want = h.want.clone().filter(|(src, line)| *src != Source::Pete || split(line) != fence || !crate::shoprooms::grouper::others_turn());
     let mut native = false;
     let mut title_y = false;
     let mut quiet = false;
@@ -681,16 +820,21 @@ unsafe fn step(h: &mut Hud) {
                 _ => jump.elapsed() >= NO_BLANK,
             });
         let buyer = match want.as_ref() {
-            Some((Source::Alley, line)) if split(line).0 => crate::shoprooms::alley::buyer(),
+            Some((Source::Alley, line)) if split(line).0 => crate::shoprooms::alley::buyer().map(|him| (him, BUYER)),
+            Some((Source::Casita, line)) if split(line).0 => crate::shoprooms::casita::talks_to().map(|him| (him, crate::shoprooms::trap::NAME)),
+            Some((Source::Dealer, line)) if split(line).0 => crate::shoprooms::dealer::talks_to(),
+            Some((Source::Pete, line)) if split(line) == fence => crate::shoprooms::grouper::fence_ped(),
             _ => None,
         };
         if buyer.is_none() && h.on_him.is_some() {
             remove(h);
         }
         match want.as_ref().map(|(src, line)| (*src, split(line))) {
-            Some((_, (true, text))) if buyer.is_some_and(|him| on_him(h, him, text, settled, near)) => {
+            Some((_, (true, text))) if buyer.is_some_and(|him| on_him(h, me, him, text, settled, near)) => {
                 (native, title_y) = (true, true);
-                tell(h, text);
+                if buyer.is_some_and(|b| b.1 == BUYER) {
+                    tell(h, text);
+                }
             }
             // A vehicle within reach: the title gives a tap of Y to a prompt
             // it has taken up (run 505: a 150 ms tap ran the hold ring to
@@ -702,17 +846,20 @@ unsafe fn step(h: &mut Hud) {
             // owner, 2026-12-24. The same at the Key Lento buyer, a business, an
             // operation and Skeeter: the panel has no ring that fills, and he
             // sold there with his car near, 2026-12-27.)
-            Some((src, (true, _))) if near && !beside_a_car(src) => remove(h),
+            // (So too at a trunk with his backpack in it: a press of Y is the
+            // trunk's own open and shut, held it is ours.)
+            Some((src, (true, text))) if near && (!beside_a_car(src) || text == crate::shoprooms::grouper::TAKE_PACK) => remove(h),
             Some((src, (true, text))) => {
                 // Gone with its script, a load or the title's own clean-up.
                 if h.shown.as_ref().is_some_and(|s| object(image, s.action).is_none()) {
                     tracing::info!("hud: prompt {:#x} is gone; made again", h.shown.as_ref().map_or(0, |s| s.prompt));
                     h.shown = None;
                 }
+                let hang = crate::shopprompt::hangs(src);
                 // Another thing's line right after the last one's: that prompt
                 // hangs at the other place (dev327: from the trailer's fridge
                 // to its couch, "i still cant sit on the couch").
-                if h.shown.as_ref().is_some_and(|s| s.src != src || reanchor_door(src, &s.text, text)) {
+                if h.shown.as_ref().is_some_and(|s| s.src != src || elsewhere(s.hang, hang) || reanchor_door(src, &s.text, text)) {
                     remove(h);
                 }
                 // A new exit must not consume the trailing hold that opened
@@ -727,12 +874,20 @@ unsafe fn step(h: &mut Hud) {
                     // stash in the interiors branch) goes on the player's own
                     // entity, ahead of him (OFFSET), as the title's rental
                     // prompts sit on their cars (run 300).
-                    let at = place(src, pos);
+                    let at = match hang {
+                        Some(Hang::At(p)) => Some(p),
+                        Some(Hang::On(_)) => None,
+                        None => place(src, pos),
+                    };
                     let cells = match at {
                         Some(p) => [DEFINITION, u64::from(p[0].to_bits()) | u64::from(p[1].to_bits()) << 32, u64::from(p[2].to_bits()), 0, 0, 0, 0, 1, 0, 0, 0, 0],
                         None => {
                             let off_xy = u64::from(OFFSET[0].to_bits()) | u64::from(OFFSET[1].to_bits()) << 32;
-                            [DEFINITION, 0, 0, me[0], me[1], off_xy, u64::from(OFFSET[2].to_bits()), 1, 0, 0, 0, 0]
+                            let (on, off_xy) = match hang {
+                                Some(Hang::On(e)) => (e, u64::from(0.35f32.to_bits()) << 32),
+                                _ => (me, off_xy),
+                            };
+                            [DEFINITION, 0, 0, on[0], on[1], off_xy, u64::from(OFFSET[2].to_bits()), 1, 0, 0, 0, 0]
                         }
                     };
                     let prompt = call(image + CREATE_PROMPT.0, &cells)[0] as u32;
@@ -746,9 +901,9 @@ unsafe fn step(h: &mut Hud) {
                         }
                         match at {
                             Some(p) => tracing::info!("hud: prompt {prompt:#x} action {action:#x} at the place ({:.2} {:.2} {:.2}), the player at ({:.2} {:.2} {:.2}): {}", p[0], p[1], p[2], pos[0], pos[1], pos[2], short(text)),
-                            None => tracing::info!("hud: prompt {prompt:#x} action {action:#x} on the player at ({:.2} {:.2} {:.2}): {}", pos[0], pos[1], pos[2], short(text)),
+                            None => tracing::info!("hud: prompt {prompt:#x} action {action:#x} on {}, the player at ({:.2} {:.2} {:.2}): {}", if matches!(hang, Some(Hang::On(_))) { "somebody" } else { "the player" }, pos[0], pos[1], pos[2], short(text)),
                         }
-                        h.shown = Some(Shown { src, prompt, action, text: text.to_owned(), made: Instant::now(), held: false, seen: (0, 0), last: 0.0, y_seen: None, ring });
+                        h.shown = Some(Shown { src, prompt, action, text: text.to_owned(), made: Instant::now(), held: false, seen: (0, 0), last: 0.0, y_seen: None, ring, hang });
                     } else {
                         tracing::warn!("hud: the title made no prompt for {text}");
                     }
@@ -874,7 +1029,7 @@ fn shown(text: &str) -> String {
 
 // A line that asks for a press stays; one-off notices fade.
 fn refresh_due(line: &str, age: Duration) -> bool {
-    line.starts_with("Hold Y")
+    (line.starts_with("Hold Y") || line == UNSEEN)
         && age >= Duration::from_millis(TOLD_MS - 1000)
 }
 
@@ -980,7 +1135,7 @@ pub(crate) unsafe fn name_blip(image: usize, handle: u32, name: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Source, TOLD_MS, place, reanchor_door, refresh_due, short};
+    use super::{Duration, Hang, Source, TOLD_MS, elsewhere, place, reanchor_door, refresh_due, short};
 
     #[test]
     fn a_hold_line_refreshes_before_fading_and_a_notice_does_not() {
@@ -1001,6 +1156,13 @@ mod tests {
         assert!(!reanchor_door(Source::Business, "Collect $5", "Collect $6"));
         assert_eq!(place(Source::Door, front).unwrap()[1], front[1]);
         assert_eq!(place(Source::Door, inside).unwrap()[1], inside[1]);
+    }
+
+    #[test]
+    fn a_prompt_is_made_anew_only_at_another_place() {
+        let at = |x| Some(Hang::At([x, 0.0, 0.0]));
+        assert!(!elsewhere(at(0.0), at(0.5)) && elsewhere(at(0.0), at(1.0)) && elsewhere(at(0.0), None));
+        assert!(!elsewhere(None, None) && elsewhere(Some(Hang::On([1, 0])), Some(Hang::On([2, 0]))));
     }
 
     /// Every action line the sources offer (phone-mod, the interiors branch's
@@ -1030,6 +1192,24 @@ mod tests {
         }
     }
 }
+
+    #[test]
+    fn the_games_prompt_on_the_same_person_is_the_one_put_off() {
+        let (a, b) = (vec![1u8; 16], vec![2u8; 16]);
+        assert_eq!(same_person(&a, &[(b.clone(), 7), (a.clone(), 9)]), Some(9));
+        // It can't be told by what it hangs on: only if there is no doubt.
+        assert_eq!([same_person(&a, &[(b.clone(), 7)]), same_person(&a, &[(b.clone(), 7), (b, 8)]), same_person(&a, &[])], [Some(7), None, None]);
+    }
+
+    #[test]
+    fn under_his_name_the_words_leave_it_out() {
+        assert_eq!(to_him("Talk to Raymond", "Raymond"), "Talk");
+        assert_eq!(to_him("Sell pills", BUYER), "Sell pills");
+        // On one of the game's own fences: the owner's words, whole.
+        let line = format!("Hold Y   {}", crate::shoprooms::grouper::SELL_FENCE);
+        assert_eq!(split(&line), (true, "Sell your contraband"));
+        assert_eq!(to_him(split(&line).1, "Yasmani"), "Sell your contraband");
+    }
 
 #[test]
 fn a_car_near_keeps_the_ring_only_where_the_line_goes_when_done() {

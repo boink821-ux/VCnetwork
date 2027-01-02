@@ -32,8 +32,10 @@ shopbooks.rs, shopcasita.rs, shopchair.rs, shopcook.rs, shopflight.rs, shopgang.
 shophands.rs, shophotel.rs, shophotelway.rs, shoplucia.rs, shoppopup.rs, shoptrap.rs,
 shopwhole.rs, shopworn.rs, shopbedprompt.rs, shopchaos.rs, shopcloset.rs, shopcouch.rs,
 shopdesk.rs, shopdrunk.rs, shopflood.rs, shophouseboat.rs, shopjason.rs, shopmine.rs,
-shoppad.rs, shoppins.rs, shoppolice.rs, shoppower.rs, shopresale.rs, shopsettings.rs,
-shopspawn.rs, shopspeedo.rs, shoptv.rs, shopurge.rs, vehicleslater.tsv
+shoppad.rs, shoppins.rs, shoppower.rs, shopresale.rs, shopsettings.rs,
+shopspawn.rs, shoptv.rs, shopurge.rs, shopcargo.rs,
+shopcooks.rs, shopcops.rs, shopdealer.rs, shopdoormen.rs, shopfirstcars.rs, shoplaw.rs,
+shoplawlink.rs, shoprespect.rs, shopstranger.rs, vehicleslater.tsv
 and the phone pages that go with them.
 The furniture shop of the original (Pandakea) is not included.
 

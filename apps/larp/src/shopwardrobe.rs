@@ -117,6 +117,15 @@ pub(crate) unsafe fn wears(image: usize, ped: [u64; 2], want: &[[u32; 2]], head:
     unsafe { visual::wears(image, ped, want, head) }
 }
 
+/// All it has on, for `dress_as` another day.
+///
+/// # Safety
+/// As `outfit_of`.
+pub(crate) unsafe fn clothes_of(image: usize, ped: [u64; 2]) -> Option<Vec<[u32; 2]>> {
+    // SAFETY: by contract.
+    unsafe { visual::pairs_of(image, ped) }
+}
+
 /// What a ped of the story has on: the hash of his outfit (0 for none), and
 /// whether he is dressed (something over or in place of his underwear), if
 /// that can be told.

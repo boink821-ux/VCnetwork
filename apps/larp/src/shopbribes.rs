@@ -38,13 +38,16 @@ const SET_WANTED: Addr = Addr(0x3e9_1db0);
 const SET_MAX_WANTED: Addr = Addr(0x3e9_0b70);
 const GET_MAX_WANTED: Addr = Addr(0x3e8_6760);
 /// SET_POLICE_IGNORE_PLAYER (ped 2, bool) (vise: toggles CWanted+0x10 bit 11).
-const POLICE_IGNORE: Addr = Addr(0x3e9_0ff0);
+pub(super) const POLICE_IGNORE: Addr = Addr(0x3e9_0ff0);
 /// GET_INVENTORY_ID_FROM_PED (ped 2): the money's inventory.
 pub(super) const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
 
 /// The rows' keys ("BR").
 pub(crate) const CLEAR: u32 = 0x4252_0001;
 pub(crate) const LOOK: u32 = 0x4252_0002;
+/// "add the option to bond out of jail on grifer and grifts" (the owner,
+/// 2027-01-02): Leonida Law's cell (shoplaw.rs); only there with that mod.
+pub(crate) const BOND: u32 = 0x4252_0003;
 /// The time to get away after a paid clear (the lead, 2026-12-12 19:40).
 /// (shopconfig's `clear_wanted_grace_seconds`.)
 fn grace_secs() -> u64 {
@@ -130,7 +133,7 @@ fn step_text() -> String {
 }
 
 pub(crate) fn is_ours(key: u32) -> bool {
-    key == CLEAR || key == LOOK
+    key == CLEAR || key == LOOK || key == BOND
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -167,6 +170,8 @@ struct State {
     storm: Option<(i32, u64)>,
     score: i32,
     incident: i32,
+    /// What a bond could be paid with, while there is one.
+    has: Option<i64>,
 }
 
 impl State {
@@ -193,6 +198,7 @@ impl State {
             storm: None,
             score: 0,
             incident: 0,
+            has: None,
         }
     }
     fn ms(&self) -> u64 {
@@ -215,6 +221,7 @@ pub(crate) fn rows() -> Vec<menu::Entry> {
     vec![
         menu::Entry { key: CLEAR, name: "  Clear wanted level".to_owned() },
         menu::Entry { key: LOOK, name: "  Police look away".to_owned() },
+        menu::Entry { key: BOND, name: "  Bond out of jail".to_owned() },
     ]
 }
 
@@ -223,8 +230,34 @@ pub(crate) fn detail(key: u32) -> Option<(String, String)> {
     match key {
         CLEAR => Some(("Clear wanted level".to_owned(), format!("Your wanted level is withdrawn, and the police leave you alone for {}. The fee is {} for one star, {} for each star more.", cfg::count(grace_secs() as i64, "second", "seconds"), money(i64::from(clear_price(1))), step_text()))),
         LOOK => Some(("Police look away".to_owned(), format!("For {} the police are otherwise engaged: they ignore you and you cannot become wanted. Not available while you are wanted.", cfg::count(look_minutes_set() as i64, "minute", "minutes")))),
+        BOND => Some(("Bond out of jail".to_owned(), "Locked up at the Hamlet police station? We pay your bond and you walk out the front door. The bond goes up with every star you had.".to_owned())),
         _ => None,
     }
+}
+
+/// The bond's row, by what Leonida Law says he owes, and what he can pay with.
+fn bond_row(due: i64, has: Option<i64>) -> menu::Live {
+    let button = || Some("Bond out of jail".to_owned());
+    match due {
+        0 => menu::Live { button: button(), tag: Some("Not in jail".into()), disabled: true, lines: vec!["You are not in jail.".into()], ..Default::default() },
+        d if d < 0 => menu::Live { button: button(), tag: Some("Paying".into()), disabled: true, lines: vec!["Your bond is being paid.".into()], ..Default::default() },
+        d if has.is_some_and(|h| h < d) => menu::Live { button: button(), price: Some(money(d)), tag: Some("Not enough money".into()), disabled: true, lines: vec!["You can't pay this bond. Wait in the cell, or find another way out.".into()], ..Default::default() },
+        d => menu::Live { button: Some(larp_i18n::tr_args("Pay {0}", &[&money(d)])), price: Some(money(d)), lines: vec!["You are in a cell at the Hamlet police station.".into()], ..Default::default() },
+    }
+}
+
+#[test]
+fn a_bond_only_in_the_cell_and_with_the_money() {
+    let of = |due, has| {
+        let l = bond_row(due, has);
+        (l.disabled, l.tag.unwrap_or_default(), l.price.unwrap_or_default())
+    };
+    assert_eq!(of(0, Some(5)), (true, "Not in jail".into(), String::new()));
+    assert_eq!(of(-1, Some(5)).1, "Paying");
+    assert_eq!(of(10_000, Some(9_999)).1, "Not enough money");
+    assert_eq!(of(10_000, Some(10_000)), (false, String::new(), "$10,000".into()));
+    assert_eq!(of(10_000, None).0, false);
+    assert!(is_ours(BOND) && detail(BOND).is_some() && rows().iter().any(|r| r.key == BOND));
 }
 
 /// Another part's line, shown on the screen and the phone in turn.
@@ -274,7 +307,14 @@ pub(crate) fn live() -> Vec<(u32, menu::Live)> {
         None if s.objective => off("Police look away", "Not now", "Not during a mission.", Some(look_price())),
         None => menu::Live { button: Some(larp_i18n::tr_args("Pay {0}", &[&money(i64::from(look_price()))])), price: Some(money(i64::from(look_price()))), ..Default::default() },
     };
-    vec![(CLEAR, clear), (LOOK, look)]
+    let bond = super::law::bond();
+    menu::set_hidden_part("bond", if bond.is_none() { vec![BOND] } else { Vec::new() });
+    vec![(CLEAR, clear), (LOOK, look), (BOND, bond_row(bond.unwrap_or(0), s.has))]
+}
+
+/// Whether the police leave him alone now, paid for or in the hurricane.
+pub(crate) fn left_alone() -> bool {
+    STATE.try_lock().is_ok_and(|g| g.as_ref().is_some_and(|s| s.look.is_some() || s.grace.is_some() || s.storm.is_some()))
 }
 
 /// A row's button pressed (the phone): handled on the next tick.
@@ -283,6 +323,22 @@ pub(crate) fn ask(key: u32) {
     let s = g.get_or_insert_with(State::new);
     if !crate::modsave::ready() {
         menu::status("Nothing done. Wait until the game has loaded.");
+        return;
+    }
+    if key == BOND {
+        // (Leonida Law takes the money itself, as it knows the cell.)
+        match super::law::bond() {
+            Some(d) if d > 0 => {
+                tracing::info!("bribes: a bond of {d} asked for on the phone");
+                super::law::pay_bond();
+                menu::status("Your bond is being paid.");
+            }
+            _ => menu::status("Nothing done. You are not in jail."),
+        }
+        return;
+    }
+    if crate::shoprooms::stranger::on() {
+        menu::status("Nothing done. Nobody can call this many police off.");
         return;
     }
     s.asked = Some(key);
@@ -328,13 +384,17 @@ pub(crate) fn tick(image: usize, original: usize) {
         s.incident = incident;
         s.stars = stars;
         s.objective = crate::shophud::title_objective_shows(image);
+        s.has = super::law::bond().filter(|&d| d > 0).map(|_| {
+            let inventory = call(image + INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
+            super::law::could_pay(inventory)
+        });
         // (The look-away and a paid clear keep the police off him: nothing then.)
         let left_alone = s.look.is_some() || s.grace.is_some() || s.storm.is_some();
         // ("in story missions the new police system doesnt apply", the owner: by the
         // title's own mark too, as its objective comes and goes.)
         let off = s.objective || left_alone || crate::shopweather::story_now(image);
         super::police::says(if left_alone { 0 } else { stars }, off);
-        super::police::hook(image, [me[0], me[1]], if left_alone { 0 } else { stars }, incident, off, now);
+        super::police::looks(image, [me[0], me[1]], if left_alone { 0 } else { stars });
         let pos = unplace(&call(image + GET_COORDS, &[me[0], me[1], 1]));
         s.airport.update(image, [me[0], me[1]], pos, stars, score, incident, s.objective);
         // Test switches.
@@ -541,7 +601,7 @@ pub(crate) fn tick(image: usize, original: usize) {
 ///
 /// # Safety
 /// As `call`, on the hook's script thread.
-unsafe fn clear(image: usize, me: [u64; 2]) {
+pub(super) unsafe fn clear(image: usize, me: [u64; 2]) {
     // SAFETY: by contract.
     unsafe {
         call(image + SET_WANTED, &[me[0], me[1], 0]);
@@ -585,7 +645,7 @@ unsafe fn ceiling(image: usize, s: &State) -> i32 {
 /// # Safety
 /// As `call`, on the hook's script thread.
 unsafe fn start_grace(image: usize, me: [u64; 2], s: &mut State) {
-    super::police::forget();
+    super::law::forget();
     // SAFETY: by contract.
     unsafe {
         let other = s.look.is_some();
@@ -655,8 +715,8 @@ mod tests {
     #[test]
     fn prices() {
         assert_eq!([0, 1, 2, 3, 4, 5].map(clear_price), [0, 5_000, 10_000, 20_000, 40_000, 80_000]);
-        assert!(is_ours(CLEAR) && is_ours(LOOK) && !is_ours(0x4252_0003) && !is_ours(0x4247_0001));
-        assert_eq!(rows().len(), 2);
+        assert!(is_ours(CLEAR) && is_ours(LOOK) && !is_ours(0x4252_0004) && !is_ours(0x4247_0001));
+        assert_eq!(rows().len(), 3);
         assert!(detail(CLEAR).is_some_and(|d| !d.1.contains('!')) && detail(LOOK).is_some());
     }
 }

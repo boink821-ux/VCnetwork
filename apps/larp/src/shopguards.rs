@@ -250,8 +250,18 @@ const CAMERA_ROT: Addr = Addr(0x3cd_1fc0);
 /// game to take him away out of sight; and how long he is in the hospital
 /// then, in seconds of the game's clock (two hours, some 14 minutes).
 const SPARE: i32 = 20;
+/// How much more than his tier's a friend takes (DWNPLY went down in 22 s among
+/// fifteen, the owner, 2026-12-31).
+const FRIEND_HEALTH: f32 = 2.5;
+/// SET_RAGDOLL_BLOCKING_FLAGS (ped 2, bits): a bullet, a push, a blow doesn't
+/// put him on the ground (1, 16, 128, 8192, 16384 by the earlier games).
+const RAGDOLL_BLOCKS: Addr = Addr(0x4bd_b3b0);
+/// SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT and the same for running into things
+/// (ped 2, bool).
+const NOT_PUSHED: [Addr; 2] = [Addr(0x4bd_8330), Addr(0x4bd_a460)];
+const STANDS_FIRM: u64 = 1 | 16 | 128 | 8_192 | 16_384;
 const LIES_MS: u64 = 600_000;
-const WARD_S: i64 = 2 * 3_600;
+pub(super) const WARD_S: i64 = 2 * 3_600;
 const IS_PISTOL: Addr = Addr(0x4a8_b550);
 const IS_RIFLE: Addr = Addr(0x4a8_b670);
 const IS_SHOTGUN: Addr = Addr(0x4a8_b790);
@@ -727,6 +737,8 @@ struct Body {
     told_at: u64,
     told: u32,
     told_clock: i64,
+    /// Whom he was last put on to.
+    foe: [u64; 2],
     /// The gun last told in the log.
     fights_with: u32,
     /// Until when he keeps his gun out, when he is next told to put it away,
@@ -824,6 +836,7 @@ impl Body {
             told_at: 0,
             told: 0,
             told_clock: 0,
+            foe: [0; 2],
             fights_with: 0,
             alert_until: 0,
             stow_at: 0,
@@ -873,6 +886,8 @@ struct State {
     /// Rooms ms the player last fired, and who he then had his gun on.
     he_fired_at: u64,
     his_target: Option<([u64; 2], u64)>,
+    /// When somebody last fought him or his friends.
+    foes_at: u64,
     /// Mission or cutscene: guards kept away until (rooms ms), and why.
     away_until: u64,
     away_why: &'static str,
@@ -990,6 +1005,7 @@ impl State {
             group_made: None,
             he_fired_at: 0,
             his_target: None,
+            foes_at: 0,
             away_until: 0,
             away_why: "",
             away: false,
@@ -1099,7 +1115,7 @@ fn warded(lines: &[String]) -> [i64; chat::FRIENDS] {
 
 /// Whether one there until `until` is out again (a clock set back counts too:
 /// nobody stays longer than that).
-fn discharged(until: i64, clock: i64) -> bool {
+pub(super) fn discharged(until: i64, clock: i64) -> bool {
     clock != 0 && (clock >= until || until - clock > WARD_S)
 }
 
@@ -1604,6 +1620,137 @@ pub(super) unsafe fn make_ally(image: usize, ped: [u64; 2]) {
     unsafe { call(image + SET_REL, &[ped[0], ped[1], u64::from(REL_PLAYER_ALLY)]); }
 }
 
+/// Hits and being run into don't throw him down.
+///
+/// # Safety
+/// As `call`, on the maker thread; he exists.
+pub(super) unsafe fn stands_firm(image: usize, p: [u64; 2]) {
+    if image + RAGDOLL_BLOCKS != 0 {
+        // SAFETY: by contract.
+        unsafe { call(image + RAGDOLL_BLOCKS, &[p[0], p[1], STANDS_FIRM]) };
+    }
+    for native in NOT_PUSHED {
+        if image + native != 0 {
+            // SAFETY: by contract.
+            unsafe { call(image + native, &[p[0], p[1], 0]) };
+        }
+    }
+}
+
+/// A man who guards a door (shopdoormen.rs): as a hired one, but he belongs to
+/// no group and keeps his place. `share` of his model's health; how much it is.
+///
+/// # Safety
+/// As `stands_firm`.
+pub(super) unsafe fn doorman(image: usize, p: [u64; 2], share: f32, pistol: bool) -> i32 {
+    // SAFETY: by contract, throughout.
+    unsafe {
+        make_ally(image, p);
+        call(image + FLEE_ATTRIBUTES, &[p[0], p[1], 0, 0]);
+        for (a, on) in [(CA_ALWAYS_FIGHT, 1), (CA_DISABLE_FLEE, 1), (CA_ALWAYS_FLEE, 0), (CA_USE_COVER, 1), (CA_EQUIP_BEST, 1)] {
+            call(image + COMBAT_ATTR, &[p[0], p[1], a, on]);
+        }
+        call(image + COMBAT_ABILITY, &[p[0], p[1], 2]);
+        call(image + ACCURACY, &[p[0], p[1], 60]);
+        if image + SHOOT_RATE != 0 {
+            call(image + SHOOT_RATE, &[p[0], p[1], 1000]);
+        }
+        if image + COMBAT_RANGE != 0 && image + COMBAT_MOVEMENT != 0 {
+            call(image + COMBAT_RANGE, &[p[0], p[1], 2]);
+            call(image + COMBAT_MOVEMENT, &[p[0], p[1], 2]);
+        }
+        for flag in [PCF_NO_WANTED, PCF_NO_BLAST_REACTION, PCF_NO_SURRENDER, PCF_CANT_WITNESS_CRIMES] {
+            call(image + CONFIG_FLAG, &[p[0], p[1], flag, 1]);
+        }
+        call(image + SUPPRESS_WITNESSES, &[p[0], p[1], 1]);
+        call(image + SUPPRESS_REPORTS, &[p[0], p[1], 1]);
+        call(image + ALL_IGNORE_CRIMES, &[p[0], p[1], 1]);
+        stands_firm(image, p);
+        no_robbery_victim(image, p);
+        let base = call(image + GET_MAX_HEALTH, &[p[0], p[1], 0])[0] as i32;
+        let most = (base.max(100) as f32 * share).round() as i32;
+        call(image + SET_MAX_HEALTH, &[p[0], p[1], most as u64]);
+        call(image + SET_HEALTH, &[p[0], p[1], most as u64, 0, 0, 0, 0]);
+        for lo in if pistol { &[PISTOL, SMG][..] } else { &[PISTOL, SMG, CARBINE][..] } {
+            call(image + GIVE_LOADOUT, &[p[0], p[1], u64::from(*lo), u64::from(LOADOUT_STAGE)]);
+        }
+        call(image + GET_HEALTH, &[p[0], p[1]])[0] as i32
+    }
+}
+
+/// His wounds are seen to after a fight. What his health was.
+///
+/// # Safety
+/// As `stands_firm`.
+pub(super) unsafe fn mended(image: usize, p: [u64; 2]) -> i32 {
+    // SAFETY: by contract, throughout.
+    unsafe {
+        let was = call(image + GET_HEALTH, &p)[0] as i32;
+        let most = call(image + GET_MAX_HEALTH, &[p[0], p[1], 0])[0];
+        call(image + SET_HEALTH, &[p[0], p[1], most, 0, 0, 0, 0]);
+        was
+    }
+}
+
+/// His gun out for a fight, or away after it.
+///
+/// # Safety
+/// As `stands_firm`.
+pub(super) unsafe fn doorman_gun(image: usize, p: [u64; 2], out: bool) {
+    // SAFETY: by contract, throughout.
+    unsafe {
+        if out {
+            // (The gun itself comes with the word to fight: given twice at once he
+            // lost the one he had.)
+            hardened(image, p);
+        } else {
+            if image + BEHAVIOR_TAG_OFF != 0 {
+                call(image + BEHAVIOR_TAG_OFF, &[p[0], p[1], u64::from(TAG_FORCE_ARMED)]);
+            }
+            call(image + SET_WEAPON, &[p[0], p[1], u64::from(crate::shop::joaat(b"weapon_unarmed")), 1, 0, 0, 0, 4]);
+        }
+    }
+}
+
+/// Whether he fires, what he holds, whether he lies on the ground, his health.
+///
+/// # Safety
+/// As `stands_firm`.
+pub(super) unsafe fn how_he_does(image: usize, p: [u64; 2]) -> (bool, u32, bool, i32) {
+    // SAFETY: by contract, throughout.
+    unsafe {
+        (image + IS_SHOOTING != 0 && yes(call(image + IS_SHOOTING, &p)), call(image + HELD_WEAPON, &p)[0] as u32, yes(call(image + IS_RAGDOLL, &p)), call(image + GET_HEALTH, &p)[0] as i32)
+    }
+}
+
+/// Whether he stands with the player (his side, or a gang that made peace).
+///
+/// # Safety
+/// As `stands_firm`.
+pub(super) unsafe fn takes_his_side(image: usize, p: [u64; 2], now: u64) -> bool {
+    // SAFETY: by contract.
+    let side = unsafe { call(image + GET_REL, &p)[0] as u32 };
+    side == REL_PLAYER_ALLY || super::palmer::at_peace(side, now)
+}
+
+/// He falls and is left lying, for the game to take away out of sight.
+///
+/// # Safety
+/// As `stands_firm`.
+pub(super) unsafe fn falls(image: usize, p: [u64; 2]) {
+    // SAFETY: by contract, throughout.
+    unsafe {
+        if !yes(call(image + DEAD_OR_DYING, &[p[0], p[1], 1])) && image + KNOCK_OUT != 0 {
+            call(image + INVINCIBLE, &[p[0], p[1], 1]);
+            call(image + BLOCK_EVENTS, &[p[0], p[1], 1]);
+            call(image + KNOCK_OUT, &[p[0], p[1], LIES_MS, 0]);
+            call(image + KNOCK_TIME, &[p[0], p[1], LIES_MS]);
+        }
+        let mut h = p;
+        call(image + NO_LONGER_NEEDED, &[h.as_mut_ptr() as u64]);
+    }
+}
+
 /// A person of the street told to fight: armed by the game's own companions'
 /// tag, does not give up, is no robbery's customer. Without these one of them
 /// held nothing and ran, whatever the combat attributes said (the owner's log,
@@ -1721,6 +1868,7 @@ unsafe fn configure(image: usize, me: [u64; 2], s: &mut State, i: usize, now: u6
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NEVER_LEAVES_GROUP, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_BLAST_REACTION, 1]);
         call(image + CONFIG_FLAG, &[p[0], p[1], PCF_NO_SURRENDER, 1]);
+        stands_firm(image, p);
         no_robbery_victim(image, p);
         if switch("LARP_GUARDS_WITNESS").as_deref() != Some("0") {
             call(image + SUPPRESS_WITNESSES, &[p[0], p[1], 1]);
@@ -1739,7 +1887,7 @@ unsafe fn configure(image: usize, me: [u64; 2], s: &mut State, i: usize, now: u6
             s.bodies[i].forced = true;
         }
         let base = call(image + GET_MAX_HEALTH, &[p[0], p[1], 0])[0] as i32;
-        let own = ((base.max(100) as f32) * tier.health).round() as i32;
+        let own = ((base.max(100) as f32) * tier.health * if tier.friend { FRIEND_HEALTH } else { 1.0 }).round() as i32;
         // A friend is never killed: he has far more than his own, and is out
         // cold once he has lost what is his.
         let most = if tier.friend { own * SPARE } else { own };
@@ -2328,7 +2476,16 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                         call(image + EASE_INTIMIDATED, &[p[0], p[1], 1]);
                     }
                     // (Out of a car his tasks are his seat's: left alone.)
-                    if !rides {
+                    // In a fight he is put back into it: told to come along instead,
+                    // DWNPLY stood among fifteen of them and never fired ("why
+                    // didnt downplay fire", the owner, 2026-12-31 22:26 UTC).
+                    let foe = b.foe;
+                    let fights = !rides && !b.held && s.foes_at != 0 && now < s.foes_at + 3_000 && foe != [0; 2] && exists(image, foe) && !yes(call(image + DEAD_OR_DYING, &[foe[0], foe[1], 1]));
+                    if fights {
+                        call(image + CLEAR_TASKS, &[p[0], p[1], 1, 0]);
+                        call(image + COMBAT_PED, &[p[0], p[1], foe[0], foe[1], 0, 0, u64::from(u32::MAX), 0]);
+                        s.bodies[i].pushed_at = now;
+                    } else if !rides {
                         call(image + CLEAR_TASKS, &[p[0], p[1], 1, 0]);
                         if d > 4.0 && !b.arrives && my_car.is_none() {
                             follow_task(image, me, p, i, true);
@@ -2338,7 +2495,7 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
                     // (One that will not stop is not told twice a second.)
                     if n.told() {
                         let what = if kneels { "was scared in a robbery" } else { "ran from trouble" };
-                        tracing::info!("guards: guard {} ({}) {what}, {d:.0} m off, in a car {rides}: stopped, calm for {} s", i + 1, TIERS[b.tier].name, (n.calm_until - now) / 1000);
+                        tracing::info!("guards: guard {} ({}) {what}, {d:.0} m off, in a car {rides}: stopped, calm for {} s{}", i + 1, TIERS[b.tier].name, (n.calm_until - now) / 1000, if fights { ", back into the fight" } else { "" });
                     }
                 }
                 Steady::Release => {
@@ -2721,6 +2878,17 @@ unsafe fn dud(image: usize, s: &mut State, i: usize) -> bool {
     true
 }
 
+/// One who has not fired is put on to somebody again only after so long: told
+/// every four seconds, each time to whoever was nearest then, he began his aim
+/// anew each time (DWNPLY, five times in 17 s and not one shot, 2026-12-31).
+const PUSH_MS: u64 = 9_000;
+
+/// Whom one at `at` fights: the one he is on to as long as that one is in it,
+/// else the nearest.
+pub(super) fn foe_of(foe: [u64; 2], all: &[([u64; 2], [f32; 3])], at: [f32; 3]) -> Option<([u64; 2], [f32; 3])> {
+    all.iter().find(|a| a.0 == foe).or_else(|| all.iter().min_by(|a, c| dist(a.1, at).total_cmp(&dist(c.1, at)))).copied()
+}
+
 /// Guard `i` in a fight: one who has not fired for a while is put on to the
 /// nearest of them again; in the player's car he shoots out of it.
 ///
@@ -2736,7 +2904,7 @@ unsafe fn press(image: usize, my_car: Option<[u64; 2]>, s: &mut State, i: usize,
         let p = b.ped;
         let at = coords(image, p);
         let rides = my_car.is_some() && vehicle_of(image, p) == my_car;
-        let Some((target, tp)) = attackers.iter().min_by(|a, c| dist(a.1, at).total_cmp(&dist(c.1, at))).copied() else { return };
+        let Some((target, tp)) = foe_of(b.foe, attackers, at) else { return };
         if now >= b.fire_line_at {
             let bm = &mut s.bodies[i];
             bm.fire_line_at = now + 8_000;
@@ -2747,7 +2915,7 @@ unsafe fn press(image: usize, my_car: Option<[u64; 2]>, s: &mut State, i: usize,
         if !rides {
             s.bodies[i].drives_by = false;
         }
-        if now < b.fired_at + 2_500 || now < b.pushed_at + 4_000 {
+        if now < b.fired_at + 2_500 || now < b.pushed_at + if rides { 4_000 } else { PUSH_MS } || !rides && now < b.told_at + PUSH_MS {
             return;
         }
         if rides {
@@ -2763,9 +2931,16 @@ unsafe fn press(image: usize, my_car: Option<[u64; 2]>, s: &mut State, i: usize,
         } else {
             return;
         }
-        s.bodies[i].pushed_at = now;
-        tracing::info!("guards: guard {} had not fired: put on to one {:.0} m off{}", i + 1, dist(tp, at), if rides { ", out of the car" } else { "" });
+        (s.bodies[i].pushed_at, s.bodies[i].foe) = (now, target);
+        let held = call(image + HELD_WEAPON, &[p[0], p[1]])[0] as u32;
+        let floored = yes(call(image + IS_RAGDOLL, &[p[0], p[1]]));
+        tracing::info!("guards: guard {} had not fired: put on to one {:.0} m off{}, held {held:08x}, on the ground {floored}, health {}", i + 1, dist(tp, at), if rides { ", out of the car" } else { "" }, call(image + GET_HEALTH, &[p[0], p[1]])[0] as i32);
     }
+}
+
+/// The game's clock, as last read here.
+pub(super) fn clock() -> i64 {
+    EPOCH.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub(super) const IS_PLAYER: Addr = Addr(0x4bc_fb50);
@@ -2852,6 +3027,9 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
                 foes.push((h, p));
             }
         }
+        if !foes.is_empty() || !attackers.is_empty() {
+            s.foes_at = now;
+        }
         if !friends.is_empty() && !foes.is_empty() {
             s.assist_at = now + 500;
         }
@@ -2932,7 +3110,7 @@ unsafe fn assist(image: usize, me: [u64; 2], pos: [f32; 3], s: &mut State, now: 
             call(image + COMBAT_PED, &[b.ped[0], b.ped[1], target[0], target[1], 0, 0, u64::from(u32::MAX), 0]);
             let clock = EPOCH.load(std::sync::atomic::Ordering::Relaxed);
             let bm = &mut s.bodies[i];
-            bm.told_at = now;
+            (bm.told_at, bm.foe) = (now, target);
             // (Nobody can while the game is paused.)
             bm.told += u32::from(clock != b.told_clock);
             bm.told_clock = clock;
@@ -3320,6 +3498,14 @@ mod tests {
             assert!(t.loadouts.len() == 2 && t.loadouts[0] != t.loadouts[1], "{}", t.name);
         }
         assert_eq!(TIERS.iter().filter(|t| t.friend).count(), 5);
+    }
+
+    #[test]
+    fn a_fighter_stays_on_his_man() {
+        let all = [([1, 1], [5.0, 0.0, 0.0]), ([2, 2], [2.0, 0.0, 0.0])];
+        assert_eq!(foe_of([1, 1], &all, [0.0; 3]).map(|f| f.0), Some([1, 1]));
+        assert_eq!(foe_of([3, 3], &all, [0.0; 3]).map(|f| f.0), Some([2, 2]));
+        assert_eq!(foe_of([1, 1], &[], [0.0; 3]), None);
     }
 
     #[test]

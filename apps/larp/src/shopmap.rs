@@ -102,6 +102,19 @@ fn friend_markers() -> Vec<Marker> {
     }).collect()
 }
 
+/// A job's bag that is off his back (shopworn.rs), in the look the title gives
+/// one of its own stash bags left somewhere: its style, icon and colour.
+const JOB_BAG: u32 = 0x504b_0005;
+const JOB_BAG_STYLE: u32 = crate::shop::joaat(b"blip_style_ambient_bag");
+/// The title made none of that style: the bag's icon on the style of a goal.
+static NO_BAG_STYLE: AtomicBool = AtomicBool::new(false);
+
+fn job_bag(at: Option<Pos>) -> Option<Marker> {
+    let at = at.filter(|p| p.iter().all(|v| v.is_finite()))?;
+    let sprite = if NO_BAG_STYLE.load(Ordering::Relaxed) { crate::shop::joaat(b"blip_bag") } else { PLAIN };
+    Some(Marker::new(Want { key: JOB_BAG, at, sprite, label: 0 }, "Stash Bag (Brian's job)", Status::Destination))
+}
+
 /// The markers that go with a person every frame: his target's skull and the
 /// buyer of Silk Alley.
 fn follows(key: u32) -> bool {
@@ -109,7 +122,7 @@ fn follows(key: u32) -> bool {
 }
 
 fn pickup(key: u32) -> bool {
-    key == COLLECTION || key == HIS_CAR || key & 0xffff_ff00 == FRIEND || follows(key)
+    key == COLLECTION || key == HIS_CAR || key == JOB_BAG || key & 0xffff_ff00 == FRIEND || follows(key)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +200,9 @@ impl Marker {
         if self.pin.key == HIS_CAR {
             return HIS_CAR_STYLE;
         }
+        if self.pin.key == JOB_BAG && self.pin.sprite == PLAIN {
+            return JOB_BAG_STYLE;
+        }
         // The marked bay is a single explicit selection. The six possible
         // buyers shown while carrying a load are alternatives, not six goals.
         if self.status == Status::Destination && (self.pin.key == crate::shoprooms::lot::LOT || pickup(self.pin.key) || crate::shoprooms::grouper::is_marker(self.pin.key) || crate::shoprooms::flight::is_marker(self.pin.key)) {
@@ -199,7 +215,7 @@ impl Marker {
     fn visibility(&self) -> Option<u32> {
         match self.status {
             Status::Locked | Status::ForSale => Some(crate::shop::joaat(b"blip_modifier_pause_map_only")),
-            Status::Destination if matches!(self.style(), OBJECTIVE_STYLE | HIS_CAR_STYLE) => None,
+            Status::Destination if matches!(self.style(), OBJECTIVE_STYLE | HIS_CAR_STYLE | JOB_BAG_STYLE) => None,
             // (On the minimap from any distance: that is where he is to go.)
             Status::Destination if crate::shopempire::is_buyer(self.pin.key) || crate::shopempire::is_acid_lab(self.pin.key) => None,
             Status::Owned | Status::Destination => Some(crate::shop::joaat(b"blip_modifier_short_range")),
@@ -674,6 +690,7 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
             if pins.is_empty() {
                 pins.extend(his_car());
             }
+            pins.extend(job_bag(crate::shoprooms::worn::mark()));
             pins.extend(friend_markers());
             pins.extend(crate::shoprooms::hits::marker().into_iter().chain(crate::shoprooms::alley::marker()).map(|mut m| {
                 // (`follow` is ahead of what is known here.)
@@ -777,6 +794,11 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
             let w = marker.pin;
             let args = marker.coordinate_args();
             let h = call(image + BLIP_ADD_FOR_COORDS, &args)[0] as u32;
+            if h == 0 && args[0] == u64::from(JOB_BAG_STYLE) {
+                tracing::warn!("shop map: no blip of the style of a stash bag: the bag's icon on a goal's");
+                NO_BAG_STYLE.store(true, Ordering::Relaxed);
+                continue;
+            }
             if h == 0 {
                 tracing::warn!("shop map: no blip made for {:08x} at ({:.2} {:.2} {:.2})", w.key, w.at[0], w.at[1], w.at[2]);
                 failed_batch(s, now);
@@ -805,6 +827,14 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jobs_bag_looks_like_the_titles_own() {
+        let m = job_bag(Some([1., 2., 3.])).unwrap();
+        // (The style as the title's own text and map have it.)
+        assert_eq!((m.style(), m.pin.sprite, m.visibility()), (0x871c_fc35, PLAIN, None));
+        assert!(pickup(m.pin.key) && job_bag(None).is_none() && job_bag(Some([f32::NAN, 0., 0.])).is_none());
+    }
 
     #[test]
     fn collections_reject_stale_poses() {

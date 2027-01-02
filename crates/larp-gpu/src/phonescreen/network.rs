@@ -4,7 +4,7 @@
 use super::{Canvas, SANS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppIcon { Shillow, Market, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, WxDynamic, WxHaarp, Wait, RealTime, Help, Alley, Quit, Garage, Hits, Settings, Police, Drinks, Terminal }
+pub enum AppIcon { Shillow, Market, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, WxDynamic, WxHaarp, Wait, RealTime, Help, Alley, Quit, Garage, Hits, Ranks, Settings, Police, Drinks, Terminal }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Network {
@@ -165,6 +165,7 @@ pub(super) fn picture(icon: AppIcon) -> Option<&'static [u8]> {
             AppIcon::Drinks => include_bytes!("icons/drinks.png"),
             AppIcon::Terminal => include_bytes!("icons/terminal.png"),
             AppIcon::Alley => include_bytes!("icons/alley.png"),
+            AppIcon::Ranks => include_bytes!("icons/ranks.png"),
             AppIcon::Hits => include_bytes!("icons/hits.png"),
             AppIcon::WxDynamic => include_bytes!("icons/wx_dynamic.png"),
             AppIcon::WxSunny => include_bytes!("icons/wx_sunny.png"),
@@ -183,7 +184,7 @@ pub(super) fn picture(icon: AppIcon) -> Option<&'static [u8]> {
 #[test]
 fn every_app_has_its_picture() {
     use AppIcon::*;
-    for icon in [Terminal, Settings, Police, Drinks, Shillow, Market, Garage, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, WxDynamic, WxHaarp, Wait, RealTime, Help, Alley, Quit, Hits] {
+    for icon in [Terminal, Settings, Police, Drinks, Shillow, Market, Garage, Homes, Mine, Business, Underworld, Crew, Casino, Weather, Lawyer, WxNormal, WxSunny, WxClear, WxCloudy, WxOvercast, WxFoggy, WxRain, WxStorm, WxHurricane, Bank, Dock, Messages, EmKiss, EmEyes, EmHeart, EmLips, EmLaugh, EmBeer, WxDynamic, WxHaarp, Wait, RealTime, Help, Alley, Quit, Hits, Ranks] {
         let p = picture(icon).unwrap_or_else(|| panic!("{icon:?}"));
         // A clear corner, a full middle.
         assert_eq!((p.len(), p[3], p[(SIDE / 2 * SIDE + SIDE / 2) * 4 + 3]), (SIDE * SIDE * 4, 0, 255));

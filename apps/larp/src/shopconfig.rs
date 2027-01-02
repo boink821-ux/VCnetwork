@@ -74,8 +74,9 @@ pub(crate) const SECTIONS: &[(&str, &str)] = &[
          luxury = Pegassi Penthouse, Vice Seven Sky Loft.\n\
          0 makes it free.",
     ),
+    ("respect", "Respect and the ranks, from Prospect to Kingpin."),
+    ("screen", "What VC Network shows on the screen."),
     ("driving", "Driving. The steering is only for cars under a controller: nothing in it touches boats, planes, bikes or the keyboard."),
-    ("police", "Harder police. Nothing here works in a mission, in the hurricane or while the police look away."),
     ("staff", "House staff. The fee is taken once; there is no wage. 0 makes it free."),
     ("home_life", "Sleeping, eating, the shower and working out."),
     ("businesses", "Businesses: the price, the takings each in-game day before upgrades, and how long takings wait."),
@@ -96,20 +97,11 @@ tunables! {
     UNSOLD_VEHICLE: "vehicles" "unsold_vehicle" 5_400 [0, MONEY] 0 "dollars" "A vehicle the game never sells (helicopters, planes, service vehicles). Built in: the Sultan's price. Only with real_life_prices = 0.";
 
     CALM_STEERING: "driving" "calm_steering" 30 [0, 100] 0 "0 to 100" "How calm car steering is: softer round the middle of the stick, slower to turn at speed, full lock when slow. 0 is the game's own steering.";
-    SPEEDOMETER: "driving" "speedometer" 1 [0, 1] 0 "1 on, 0 off" "A small speedometer at the bottom of the screen while you drive: speed, engine speed and fuel. Red numbers mean fast enough for a star.";
 
-    POLICE_HIDE_PERCENT: "police" "hide_time_percent" 150 [100, 500] 0 "percent" "How long you must stay hidden before your stars go, against the game's own time. Each star after the first adds 25. 100 is the game's own time.";
-    POLICE_FINE_PERCENT: "police" "busted_fine_percent" 100 [0, 1000] 0 "percent" "The fine when you are busted, or die while wanted: $1,000 for one star up to $20,000 for five. 200 doubles it, 0 is no fine. It comes out of your cash, never the Bank of Hialeah.";
-    POLICE_CASH_PERCENT: "police" "busted_cash_percent" 10 [0, 50] 0 "percent" "The share of your cash taken on top of the fine, $25,000 at most. Fine and share together never take more than half of your cash.";
-    POLICE_TAKE_DRUGS: "police" "busted_take_drugs" 1 [0, 1] 0 "1 on, 0 off" "Busted, or dead while wanted, you also lose the drugs on you that the empire doesn't make. Its own are always lost.";
-    POLICE_CHASE_POWER: "police" "chase_extra_power_percent" 25 [0, 100] 0 "percent" "Police cars that fall behind in a chase get this much more power till they are close again. 0 is off.";
-    POLICE_TRAFFIC_STAR: "police" "traffic_star" 1 [0, 1] 0 "1 on, 0 off" "Speeding, driving on the wrong side of the road or running a red light where a cop sees it gives you one star.";
-    POLICE_SPEEDING_OVER: "police" "speeding_over_mph" 15 [0, 60] 0 "mph" "How far over the road's own speed limit you can go before a cop minds.";
-    POLICE_CHASE_STAR_SECONDS: "police" "chase_star_seconds" 90 [0, 600] 0 "seconds" "Running from the police in their sight this long at one star brings the second, half as much longer the third. Never more than 3 stars this way. 0 is off.";
-    LHP_PATROL_MINUTES: "police" "highway_patrol_minutes" 2 [0, 60] 0 "minutes of fast driving" "About how often a Leonida Highway Patrol car turns up while you drive fast. In a chase on a fast road one joins in sooner. 0 is off.";
-    LHP_SPEED_TRAPS: "police" "highway_patrol_speed_traps" 1 [0, 1] 0 "1 on, 0 off" "On highways those patrol cars stand by the road ahead of you as speed traps. Off, they drive along.";
-    LHP_BACKUP: "police" "highway_patrol_backup" 3 [0, 5] 0 "patrol cars" "The most Highway Patrol cars that join in once one of them is after you; often it is one fewer. 0 is off.";
-    LHP_CALLED_SECONDS: "police" "highway_patrol_called_seconds" 45 [0, 600] 0 "seconds" "After speeding this long a Leonida Highway Patrol car waits by the road ahead of you. 0 is off.";
+    RESPECT_ON: "respect" "ranks" 1 [0, 1] 0 "1 on, 0 off" "Respect and its ranks: buyers pay more and want more the higher you are. 0: no ranks, no bar, and everybody treats you the same.";
+    RESPECT_ON_SCREEN: "screen" "respect_bar" 1 [0, 1] 0 "1 on, 0 off" "Your respect as a bar with your rank's mark under the game's own bars at the top left, whenever those show.";
+    BANK_ON_SCREEN: "screen" "bank_money" 1 [0, 1] 0 "1 on, 0 off" "Your Bank of Hialeah money as a third line under the game's own BuckMe and wallet lines, whenever those show.";
+
 
     HOME_LEONIDA_KEYS_TRAILER: "homes" "leonida_keys_trailer" 45_000 [0, MONEY] 0 "dollars" "Leonida Keys Trailer.";
     HOME_PORT_GELLHORN_MOTEL_ROOM: "homes" "port_gellhorn_motel_room" 60_000 [0, MONEY] 0 "dollars" "Port Gellhorn Motel Room.";
@@ -124,7 +116,7 @@ tunables! {
     HOME_STAR_POINT: "homes" "star_point_house" 1_650_000 [0, MONEY] 0 "dollars" "Star Point House.";
     HOME_CUBA_UPSTAIRS: "homes" "little_cuba_upstairs" 65_000 [0, MONEY] 0 "dollars" "Little Cuba Upstairs.";
     HOME_RAULS_HOUSEBOAT: "homes" "rauls_houseboat" 220_000 [0, MONEY] 0 "dollars" "Raul's Houseboat.";
-    HOME_WANING_SANDS_HOUSE: "homes" "waning_sands_house" 140_000 [0, MONEY] 0 "dollars" "Waning Sands House.";
+    HOME_WANING_SANDS_HOUSE: "homes" "waning_sands_house" 350_000 [0, MONEY] 0 "dollars" "Waning Sands House.";
     HOME_SALTON_HOUSE: "homes" "salton_house" 165_000 [0, MONEY] 0 "dollars" "Salton House.";
     HOME_SOUTHSIDE_HOUSE: "homes" "southside_house" 185_000 [0, MONEY] 0 "dollars" "Southside House.";
     HOME_KELLY_COUNTY_HOUSE: "homes" "kelly_county_house" 150_000 [0, MONEY] 0 "dollars" "Kelly County House.";
@@ -206,13 +198,27 @@ tunables! {
     PETE_BIG_COPS: "yachts" "pete_cocaine_cops_per_bale_percent" 15 [0, 100] 0 "percent" "The same on a cocaine run (4 stars).";
     PETE_GANG: "yachts" "pete_rivals_percent" 100 [0, 100] 0 "percent" "How often a Kingfisher airboat comes after you on a run for Brian, after one of the bales, any of them. How many come differs. 0 is never.";
     PETE_BIG_PAY: "yachts" "pete_cocaine_run_pays" 75_000 [0, 10_000_000] 0 "dollars" "About what a cocaine run for Brian pays, from a quarter less to a third more each time: 6 bales. He offers it after 5 runs.";
+    RAID_TEST_COAST: "yachts" "brian_test_coast_guard_job" 0 [0, 1] 0 "1 on, 0 off" "For testing: ask Brian for a big job and he always has the Coast Guard job, with no two days between.";
+    RAID_TEST_BASE: "yachts" "brian_test_air_base_job" 0 [0, 1] 0 "1 on, 0 off" "For testing: ask Brian for a big job and he always has the Mile Zero job, with no two days between.";
+    RAID_TEST_STATION: "yachts" "brian_test_police_station_job" 0 [0, 1] 0 "1 on, 0 off" "For testing: ask Brian for a big job and he always has the Hamlet police station job, with no two days between.";
+    BIG_JOBS_AT_SOLDIER: "yachts" "brian_big_jobs_at_soldier" 1 [0, 1] 0 "1 on, 0 off" "Brian tells of his big jobs once you are a Soldier. 0: from the start.";
+    RAID_COAST_PAY: "yachts" "brian_coast_guard_job_pays" 1_000_000 [0, 10_000_000] 0 "dollars" "What Brian's Coast Guard station job pays: two bags of seized drugs, sold to Skeeter.";
+    RAID_BASE_PAY: "yachts" "brian_air_base_job_pays" 2_000_000 [0, 10_000_000] 0 "dollars" "What Brian's Mile Zero air base job pays: two bags of marked bills, taken to Skeeter.";
+    RAID_STATION_PAY: "yachts" "brian_police_station_job_pays" 700_000 [0, 10_000_000] 0 "dollars" "What Brian's Hamlet police station job pays: a bag of seized drugs, sold to Skeeter.";
+    STRANGER_TEST: "yachts" "unknown_number_test" 0 [0, 1] 0 "1 on, 0 off" "For testing: the IAA Agent writes at once, with no need for Brian's three big jobs and no days between.";
+    STRANGER_FIRST_PAY: "yachts" "unknown_number_first_run_pays" 5_000_000 [0, 100_000_000] 0 "dollars" "What the IAA Agent wires you the first time you get to 5 stars and get away. The bonus comes on top.";
+    STRANGER_PAY: "yachts" "unknown_number_later_runs_pay" 500_000 [0, 100_000_000] 0 "dollars" "The runs after the first pay by the score, and this much at most.";
+    STRANGER_COP: "yachts" "unknown_number_per_police" 25_000 [0, 1_000_000] 0 "dollars" "The bonus for each cop or soldier in the first run. All of the bonus is $2,500,000 at most.";
+    STRANGER_SCORE_COP: "yachts" "unknown_number_score_per_police" 10_000 [0, 1_000_000] 0 "dollars" "What each cop or soldier scores in a later run, when they count. Quick ones score up to 5 times as much.";
+    STRANGER_OTHER: "yachts" "unknown_number_per_bystander" 1_000 [0, 1_000_000] 0 "dollars" "The same for anyone else, in the first run and in the later ones where they count.";
+    STRANGER_MINUTES: "yachts" "unknown_number_minutes" 10 [1, 60] 0 "real minutes" "How long you have to get to 5 stars. The score is final there, then you have to lose the cops.";
+    STRANGER_DAYS: "yachts" "unknown_number_days_between" 3 [0, 60] 0 "in-game days" "From a paid run to the next offer.";
     PETE_BIG_GANG: "yachts" "pete_cocaine_rivals_percent" 100 [0, 100] 0 "percent" "The same on a cocaine run (more of them). 0 is never.";
     FLOOD: "yachts" "hurricane_flood_feet" 8 [0, 40] 0 "feet" "How high the sea rises in a hurricane, at least: it goes up to 20 feet to reach low streets round you. 0 is no flood.";
     DRUNK_FALLS: "yachts" "drunk_falls_percent" 100 [0, 300] 0 "percent" "How often Jason falls over when he is drunk. 100 is as made, 200 is twice as often, 0 is never, as in the plain game.";
     DRUNK_TALKS: "yachts" "drunk_talks_percent" 100 [0, 300] 0 "percent" "How often Jason says something when he is drunk. 100 is as made, 200 is twice as often, 0 is never.";
     DRUNK_URGES: "yachts" "drunk_piss_and_puke" 1 [0, 1] 0 "1 or 0" "1: when Jason is drunk he can take a piss (left trigger and Y together, any time), and throws up now and then when he is very drunk. 0: neither.";
     DRUNK_REAL: "yachts" "drunk_real_time" 1 [0, 1] 0 "1 or 0" "1: Jason sobers up as slowly as a real person, up to 13 in-game hours, unless he eats or sleeps. 0: it wears off as in the plain game.";
-    STREET_PICKUPS: "yachts" "street_pickups" 1 [0, 1] 0 "1 or 0" "1: at night women work some street corners, as in the older games. Stop beside one in a car and honk. The screen goes black, nothing is shown. 0: none.";
     DOCK_FEE: "yachts" "dock_tease_fee" 150 [0, MONEY] 0 "dollars" "The handling fee each time a boat of yours is put in the water.";
     YACHT_DECKHAND: "yachts" "yacht_deckhand" 40_000 [0, MONEY] 0 "dollars" "A deckhand for a yacht.";
     YACHT_BARTENDER: "yachts" "yacht_bartender" 60_000 [0, MONEY] 0 "dollars" "A bartender for a yacht.";
@@ -442,6 +448,8 @@ tunables! {
     SECURITY_PRICE_PERCENT: "empire" "security_price_percent" 15 [0, 400] 0 "percent" "An operation's security costs this share of the operation's price.";
     RAID_AFTER_HOURS: "empire" "raid_after_hours" 24 [1, 720] 0 "in-game hours" "A raid comes when an operation's stock has been full this long (never with security).";
     RAID_PERCENT: "empire" "raid_takes_percent" 25 [0, 100] 0 "percent" "The share of the stock a raid takes.";
+    COOK_CUT: "empire" "cook_cut_percent" 25 [0, 90] 0 "percent" "What a cook you hired takes of every sale of what they made.";
+    COOK_MINUTES: "empire" "cook_batch_minutes" 10 [1, 1000] 0 "real minutes" "How long a cook you hired needs for one batch.";
     LAB_RAIDS: "empire" "lab_trouble" 1 [0, 1] 0 "1 on, 0 off" "Now and then the police raid the acid lab, or thieves rob it.";
     LAB_RAID_EVERY: "empire" "lab_trouble_every_minutes" 40 [5, 1000] 0 "real minutes" "About how often, while enough acid lies in the lab.";
     LAB_RAID_SECURITY: "empire" "lab_trouble_with_security_percent" 50 [1, 100] 0 "percent" "With security they come this often, of what it is without. 100: security changes nothing.";
@@ -465,10 +473,12 @@ tunables! {
 /// What Brian's runs paid before 2026-12-28 (the owner: "reduce payouts"), and
 /// the two labs' numbers before that evening ("rework the economy for the meth
 /// lab and acid lab").
-const WAS: [(&str, u32); 8] = [
-    ("pete_run_pays", 60_000), ("pete_cocaine_run_pays", 150_000),
+const WAS: [(&str, u32); 12] = [
+    ("pete_run_pays", 60_000), ("pete_cocaine_run_pays", 150_000), ("waning_sands_house", 140_000),
     ("cottonmouth_lab_price", 80_000), ("cottonmouth_lab_per_hour", 100), ("cottonmouth_lab_supply_price", 300),
     ("acid_lab_per_hour", 10), ("acid_lab_supply_price", 200), ("acid_lab_sell_price", 1_000),
+    // (And his big jobs before the evening of 2027-01-01.)
+    ("brian_coast_guard_job_pays", 250_000), ("brian_air_base_job_pays", 400_000), ("brian_police_station_job_pays", 300_000),
 ];
 
 /// Every number's built-in value, in TABLE's order.
@@ -569,6 +579,12 @@ fn every_vehicle_but_the_yachts_has_a_real_life_price() {
     assert_eq!(vehicle_price(models()["sultan"]), Some(33_000));
 }
 
+/// The police's numbers, Leonida Law's now.
+const LEFT: [&str; 14] = [
+    "hide_time_percent", "busted_fine_percent", "busted_cash_percent", "busted_take_drugs", "chase_extra_power_percent", "traffic_star", "pull_over", "speeding_over_mph", "chase_star_seconds",
+    "highway_patrol_minutes", "highway_patrol_speed_traps", "highway_patrol_backup", "highway_patrol_called_seconds", "speedometer",
+];
+
 /// Reads the file's text. Never fails: what it cannot use is a fault and the
 /// built-in number stays.
 pub(crate) fn parse(text: &str) -> Read {
@@ -620,7 +636,8 @@ pub(crate) fn parse(text: &str) -> Read {
         let Some(i) = TABLE.iter().position(|t| t.key == key) else {
             // (An older file still has the furniture shop's prices: no line
             // in the log for each.)
-            if key.starts_with("furniture_") {
+            // (Or what Leonida Law has in its own file since dev414.)
+            if key.starts_with("furniture_") || LEFT.contains(&key.as_str()) {
                 continue;
             }
             if let Some(i) = SHIP.iter().position(|s| s.0 == key) {
@@ -940,12 +957,12 @@ mod tests {
     #[test]
     fn a_change_in_the_app_touches_only_its_line() {
         let at = |key: &str| TABLE.iter().position(|t| t.key == key).unwrap();
-        let (hide, pay, stars) = (at("hide_time_percent"), at("pete_run_pays"), at("chase_star_seconds"));
-        let text = "\u{feff}# mine\r\n[police]\r\nHide_Time_Percent = 200 # hard\r\nold_key = 4\r\nsultan = 12\r\n\r\npete_run_pays = 30000";
-        let new = with_changes(text, &BTreeMap::from([(hide, 350.0), (pay, 60_000.0), (stars, 0.0)]));
-        assert_eq!(new, "\u{feff}# mine\r\n[police]\r\nhide_time_percent = 350 # hard\r\nold_key = 4\r\nsultan = 12\r\n\r\npete_run_pays = 60000 # picked in Settings\r\n\r\n[police]\r\nchase_star_seconds = 0\r\n");
+        let (hide, pay, stars) = (at("calm_steering"), at("pete_run_pays"), at("bank_money"));
+        let text = "\u{feff}# mine\r\n[police]\r\nCalm_Steering = 20 # hard\r\nold_key = 4\r\nsultan = 12\r\n\r\npete_run_pays = 30000";
+        let new = with_changes(text, &BTreeMap::from([(hide, 35.0), (pay, 60_000.0), (stars, 0.0)]));
+        assert_eq!(new, "\u{feff}# mine\r\n[police]\r\ncalm_steering = 35 # hard\r\nold_key = 4\r\nsultan = 12\r\n\r\npete_run_pays = 60000 # picked in Settings\r\n\r\n[screen]\r\nbank_money = 0\r\n");
         let read = parse(&new);
-        assert_eq!([hide, pay, stars].map(|i| read.values[i]), [350.0, 60_000.0, 0.0]);
+        assert_eq!([hide, pay, stars].map(|i| read.values[i]), [35.0, 60_000.0, 0.0]);
         // Changed once more: no second remark, and the old file's 60,000 is still the new 30,000.
         let again = with_changes(&new, &BTreeMap::from([(pay, 45_000.0)]));
         assert!(again.contains("pete_run_pays = 45000\r\n") && !again.contains(CHOSEN));
@@ -962,7 +979,9 @@ mod tests {
         let read = |text: &str, key| parse(text).values[at(key)];
         assert_eq!(read("pete_run_pays = 60000", "pete_run_pays"), 30_000.0);
         assert_eq!(read("pete_cocaine_run_pays = 150000", "pete_cocaine_run_pays"), 75_000.0);
+        assert_eq!(read("brian_air_base_job_pays = 400000", "brian_air_base_job_pays"), 2_000_000.0);
         assert_eq!(read("pete_run_pays = 45000", "pete_run_pays"), 45_000.0);
+        assert_eq!((read("waning_sands_house = 140000", "waning_sands_house"), read("waning_sands_house = 200000", "waning_sands_house")), (350_000.0, 200_000.0));
     }
 
     #[test]

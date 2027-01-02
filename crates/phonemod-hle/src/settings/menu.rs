@@ -67,6 +67,14 @@ pub const NEXT_PAGE: u32 = 0x80;
 pub const SHOP_KEY: u32 = 0x200;
 /// How long Y is held at a "Hold Y" line to act there (larp's DOOR_HOLD).
 const DOOR_HOLD: Duration = Duration::from_millis(600);
+/// Since when Y is held at such a line, for the ring that fills.
+static HELD_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How far Y is held at the line, 0 to 1.
+pub fn hold_progress() -> f32 {
+    HELD_SINCE.lock().unwrap_or_else(|e| e.into_inner()).map_or(0.0, |t| (t.elapsed().as_secs_f32() / DOOR_HOLD.as_secs_f32()).min(1.0))
+}
+
 /// A shorter press at such a line is given to the title on release, this long.
 const TAP_GIVEN: Duration = Duration::from_millis(150);
 
@@ -423,6 +431,7 @@ fn dispatch(m: &mut Menu, held: u32, anything: bool) -> Share {
     if m.panel.is_none() && !shop::phone() && pressed & SHOP_KEY != 0 && shop::door_takes_y() {
         m.door_since = Some(now);
         m.door_fired = false;
+        *HELD_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = shop::door_is_hold().then_some(now);
     }
     if let (Some(since), true) = (m.door_since, y) {
         if !m.door_fired && shop::door_is_hold() && now.duration_since(since) >= DOOR_HOLD {
@@ -431,6 +440,9 @@ fn dispatch(m: &mut Menu, held: u32, anything: bool) -> Share {
         }
         share = Share::NoY;
     } else if !y {
+        if m.door_since.is_some() {
+            *HELD_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         if let Some(since) = m.door_since.take()
             && !m.door_fired
             && now.duration_since(since) < DOOR_HOLD

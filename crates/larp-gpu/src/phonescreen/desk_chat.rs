@@ -267,7 +267,7 @@ mod tests {
             row("Brian", "Has work for you", "got the plane gassed up. you got a boat?", 1), row("Mandy", "With you", "nobody shoots at my man but me", 0),
             row("Cal", "Available", "typing...", 0), row("Dunk", "Available", "yo", 0), row("Vicki", "Available", "kid is asleep. talk quiet", 12),
             row("DWNPLY", "Available", "new shoes drop friday. i got you a pair", 1), row("Juan Gomez", "Cartel contact", "113g of crystal is there. check your stash", 0),
-            row("Lucia", "Blocked", "ill take care of ur car. keys are in the canal btw", 0), row("Tyrone", "Selling at La Casita", "cash goes on the counter", 3), row("Accountant", "Keeps your books", books, 1),
+            row("Lucia", "Blocked", "ill take care of ur car. keys are in the canal btw", 0), row("Raymond", "Selling at La Casita", "cash goes on the counter", 3), row("Accountant", "Keeps your books", books, 1),
         ];
         let b = |side, t: &str, sticker| Bubble { side, text: t.into(), sticker };
         use AppIcon::{EmEyes, EmKiss, EmLips};

@@ -1,9 +1,11 @@
 //! The cook at the Cottonmouth Meth Lab, as at La Casita (the owner,
 //! 2026-12-29: "add the same mechanic for the meth lab", "reycle animations",
 //! "same cooking mechanic should be easy"): a batch at a time by hand at the
-//! stove, then the bagging. The bags lie on the floor as the game's own pickups,
-//! for his Stash Bag and Key Lento (the owner, the same day: "like orignial
-//! 1.7.1 version except cooking mechanic"); Silk Alley can have them too.
+//! stove, then the bagging. The meth stays in the lab, nothing lies on the
+//! floor ("it should be internal"); he packs it in the mod's backpack at the
+//! stove, each batch in the same one ("from meth lab remove take stash bag replace it with
+//! pack bag", "should do the same as pack bag in silk alley", the owner,
+//! 2027-01-01), or Silk Alley has them added to the stock.
 
 use super::*;
 use crate::shoprooms::casita;
@@ -60,23 +62,27 @@ fn stops(s: &mut OpState, called: bool) -> u32 {
     lost
 }
 
-/// What he can do at the stove now; none while the bags on the floor are the
-/// game's to pick up, whose own prompt has the button then. One at a time: the
-/// two at once were "hard to choose" (the owner, 2026-12-29).
-fn line(s: &OpState, bag: bool) -> Option<String> {
-    Some(match next_batch(s) {
-        _ if s.stock > 0 && !bag => "Hold Y   Take a Stash Bag".to_owned(),
-        _ if s.stock > 0 => return None,
-        0 => "You're out of supplies. Order more on your phone.".to_owned(),
+/// The words of the line with meth there to pack.
+pub(super) const PACKS: &str = "Hold Y   Pack the backpack";
+pub(super) const FULL: &str = "Your backpack is full. Sell some of it first.";
+
+/// What he can do at the stove now, with so much `room` (grams) in his
+/// backpack. One at a time: the two at once were "hard to choose" (the owner,
+/// 2026-12-29).
+fn line(s: &OpState, room: u32) -> String {
+    match next_batch(s) {
+        _ if s.stock > 0 && room >= BAG_GRAMS => format!("{PACKS} ({}g of meth)", s.stock.min(room / BAG_GRAMS) * BAG_GRAMS),
+        0 if s.stock > 0 => FULL.to_owned(),
+        0 => "You're out of pseudoephedrine. Buy more in Silk Alley.".to_owned(),
         n => format!("Hold Y   Cook a batch of meth ({}g)", n * BAG_GRAMS),
-    })
+    }
 }
 
 /// How it stands, for the page.
 pub(super) fn now(s: &OpState) -> String {
     match (s.cooking, s.stock) {
         (1.., _) => "Cooking".into(),
-        (0, 1..) => format!("{}g to pick up", s.stock * BAG_GRAMS),
+        (0, 1..) => format!("{}g to pack", s.stock * BAG_GRAMS),
         _ if s.supplies > 0 => "Ready to cook".into(),
         _ => "Nothing cooking".into(),
     }
@@ -136,7 +142,7 @@ pub(super) unsafe fn works(image: usize, me: [u64; 2], pos: [f32; 3], e: &mut Em
                 e.call_at[0] = None;
                 let lost = stops(&mut e.ops[LAB], called);
                 tracing::info!("meth lab: the cook ends early (B {b}, well {well}, {off:.2} m off), {lost} supplies lost");
-                e.tell(now, if lost > 0 { "Stove's off before the cops came. You lost half the batch." } else { "You stopped cooking. You keep the supplies." });
+                e.tell(now, if lost > 0 { "Stove's off before the cops came. You lost half the batch." } else { "You stopped cooking. You keep the pseudoephedrine." });
             }
             ends(e);
             return None;
@@ -150,7 +156,7 @@ pub(super) unsafe fn works(image: usize, me: [u64; 2], pos: [f32; 3], e: &mut Em
                 ends(e);
                 let s = &e.ops[LAB];
                 let more = batches(s.supplies);
-                let text = format!("{}g of meth on the floor. Supplies left for {more} more.", s.stock * BAG_GRAMS);
+                let text = format!("{}g of meth ready to pack. Pseudoephedrine left for {more} more.", s.stock * BAG_GRAMS);
                 e.tell(now, &text);
                 return None;
             }
@@ -185,32 +191,26 @@ pub(super) unsafe fn works(image: usize, me: [u64; 2], pos: [f32; 3], e: &mut Em
 ///
 /// # Safety
 /// As `call`.
-pub(super) unsafe fn stove(image: usize, me: [u64; 2], inventory: u32, pressed: bool, e: &mut Empire, now: u64) {
+pub(super) unsafe fn stove(image: usize, me: [u64; 2], pressed: bool, e: &mut Empire, now: u64) {
     // (It beeps, nothing else is on the stove without him.)
     if e.ops[LAB].cooking > 0 {
         crate::shopprompt::offer(Source::Empire, None);
         return;
     }
     let (stand, heading) = place_at();
-    if matches!(e.bag, Some((_, BagJob::Load { asked: 0, .. }))) {
-        crate::shopprompt::offer(Source::Empire, Some((0.0, "Getting a Stash Bag.".to_owned())));
-        return;
-    }
-    let text = line(&e.ops[LAB], e.pile_bag);
-    let can = text.as_ref().is_some_and(|t| t.starts_with("Hold Y"));
-    crate::shopprompt::offer(Source::Empire, text.map(|t| (0.0, t)));
+    let hired = crate::shoprooms::cooks::there(1);
+    let text = if hired && e.ops[LAB].stock == 0 { "Your cook has the stove.".to_owned() } else { line(&e.ops[LAB], crate::shoprooms::alley::has_room(1)) };
+    let (can, packs) = (text.starts_with("Hold Y"), text.starts_with(PACKS));
+    crate::shopprompt::offer(Source::Empire, Some((0.0, text)));
     if !pressed || !can {
         return;
     }
-    if e.ops[LAB].stock > 0 {
-        if e.job.is_none() && e.bag.is_none() && e.drop.is_none() && e.wears.is_none() {
-            // SAFETY: by contract. (0 units: the bag alone.)
-            match unsafe { crate::shopbag::load(image, inventory, crate::shopbag::PRODUCT_ITEMS[LAB], 0) } {
-                Ok(t) => e.bag = Some((t, BagJob::Load { op: LAB, asked: 0 })),
-                Err(why) => e.tell(now, &format!("No bag: {why}")),
-            }
-            e.next_rows_ms = 0;
-        }
+    if packs {
+        let mut h = crate::shoprooms::alley::Heap { n: e.ops[LAB].stock * BAG_GRAMS, cook: 0 };
+        let text = crate::shoprooms::alley::packs_here(1, &mut h, BAG_GRAMS);
+        e.ops[LAB].stock = h.n / BAG_GRAMS;
+        e.tell(now, &text);
+        e.next_rows_ms = 0;
         return;
     }
     let l = &LABS[0];
@@ -242,12 +242,14 @@ mod tests {
     fn a_load_is_five_batches_by_hand() {
         let mut s = OpState { owned: true, supplies: 20, ..OpState::default() };
         assert_eq!((batches(20), batches(1), batches(0), next_batch(&s)), (5, 1, 0, 4));
-        assert_eq!(line(&s, false).as_deref(), Some("Hold Y   Cook a batch of meth (40g)"));
+        assert_eq!(line(&s, 1_000), "Hold Y   Cook a batch of meth (40g)");
         assert_eq!((cook_ms(OPS[LAB].rate()), cook_ms(OPS[LAB].rate() * 2.0)), (20_000, 10_000));
-        // With bags on the floor: a Stash Bag, then the game's pickups alone.
+        // With meth there: into the backpack, as much as it holds; with
+        // that full he can cook on.
         (s.supplies, s.stock) = (16, 4);
-        assert_eq!((line(&s, false).as_deref(), line(&s, true)), (Some("Hold Y   Take a Stash Bag"), None));
-        assert!(line(&OpState::default(), true).unwrap().starts_with("You're out"));
+        assert_eq!((line(&s, 1_000).as_str(), line(&s, 25).as_str()), ("Hold Y   Pack the backpack (40g of meth)", "Hold Y   Pack the backpack (20g of meth)"));
+        assert!(line(&s, 9).starts_with("Hold Y   Cook") && line(&OpState { supplies: 0, ..s }, 9).contains("full"));
+        assert!(line(&OpState::default(), 0).starts_with("You're out"));
     }
 
     #[test]

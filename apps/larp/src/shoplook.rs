@@ -233,6 +233,15 @@ fn pieces(image: usize, look: u32) -> Option<Vec<Pair>> {
 /// # Safety
 /// As `call`, on a script thread; `ped` alive.
 pub(super) unsafe fn worn_by(image: usize, ped: [u64; 2]) -> Option<Vec<u32>> {
+    // SAFETY: by contract.
+    unsafe { pairs_of(image, ped) }.map(|l| ids(&l))
+}
+
+/// The same with each one's second word.
+///
+/// # Safety
+/// As `worn_by`.
+pub(super) unsafe fn pairs_of(image: usize, ped: [u64; 2]) -> Option<Vec<Pair>> {
     /// _REQUEST_OUTFIT_COLLECTION (), _COPY_PED_OUTFIT_TO_COLLECTION (ped 2,
     /// collection), _RELEASE_OUTFIT_COLLECTION (collection).
     const NEW: Addr = Addr(0x3e8_f4a0);
@@ -250,7 +259,7 @@ pub(super) unsafe fn worn_by(image: usize, ped: [u64; 2]) -> Option<Vec<u32>> {
         let ok = call(image + COPY, &[ped[0], ped[1], u64::from(look)])[0] & 0xff != 0;
         let found = if ok { pieces(image, look) } else { None };
         call(image + FREE, &[u64::from(look)]);
-        found.map(|l| ids(&l)).filter(|l| !l.is_empty())
+        found.filter(|l| !l.is_empty())
     }
 }
 

@@ -353,6 +353,7 @@ struct Chats {
 static TYRONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 /// And the Accountant's, after him.
 /// The weather alerts' place in the list, after them all.
+static STRANGER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 static ALERTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 static BOOKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
@@ -483,6 +484,9 @@ pub(super) fn tick(s: &mut State) {
         if to == TYRONE.load(std::sync::atomic::Ordering::Relaxed) {
             super::super::trap::sent(reply);
         }
+        if to == STRANGER.load(std::sync::atomic::Ordering::Relaxed) {
+            super::super::stranger::sent(reply);
+        }
         Some((to.checked_sub(1)?, reply))
     });
     let shown = chat::shown();
@@ -497,6 +501,8 @@ pub(super) fn tick(s: &mut State) {
     BOOKS.store(if books.is_some() { FRIENDS + 2 + usize::from(lucia.is_some()) + usize::from(tyrone.is_some()) } else { usize::MAX }, std::sync::atomic::Ordering::Relaxed);
     let alerts = crate::shopweather::contact(shown == Some(ALERTS.load(std::sync::atomic::Ordering::Relaxed)));
     ALERTS.store(if alerts.is_some() { FRIENDS + 2 + [lucia.is_some(), tyrone.is_some(), books.is_some()].into_iter().map(usize::from).sum::<usize>() } else { usize::MAX }, std::sync::atomic::Ordering::Relaxed);
+    let stranger = super::super::stranger::contact(shown == Some(STRANGER.load(std::sync::atomic::Ordering::Relaxed)));
+    STRANGER.store(if stranger.is_some() { FRIENDS + 2 + [lucia.is_some(), tyrone.is_some(), books.is_some(), alerts.is_some()].into_iter().map(usize::from).sum::<usize>() } else { usize::MAX }, std::sync::atomic::Ordering::Relaxed);
     let shown = shown.and_then(|i| i.checked_sub(1));
     with(|c| {
         if let Some((to, reply)) = sent.filter(|x| x.0 < FRIENDS) {
@@ -586,6 +592,7 @@ pub(super) fn tick(s: &mut State) {
         all.extend(tyrone);
         all.extend(books);
         all.extend(alerts);
+        all.extend(stranger);
         chat::publish(all);
     });
 }

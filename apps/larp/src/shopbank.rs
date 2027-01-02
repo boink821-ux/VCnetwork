@@ -110,9 +110,30 @@ fn week(made: &VecDeque<(i64, i64)>, today: i64) -> [i64; 7] {
 /// Money in, at once.
 pub(crate) fn put(amount: i64, what: &str) {
     if amount > 0 {
-        let mut s = state();
-        s.book(amount, what);
-        s.earn(amount, what);
+        {
+            let mut s = state();
+            s.book(amount, what);
+            s.earn(amount, what);
+        }
+        crate::shoprooms::respect::earned(what, amount);
+    }
+}
+
+/// The balance, and the worth of a job's bag on him (shopcargo.rs), for the
+/// lines under the game's own money (drawn by the DLL's own window,
+/// phonemod-hle overlay/bankline.rs).
+pub(crate) fn on_screen(now: u64) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if now < NEXT.load(Ordering::Relaxed) || !crate::modsave::ready() {
+        return;
+    }
+    let bank = (crate::shopconfig::int(crate::shopconfig::K::BANK_ON_SCREEN) != 0).then(balance);
+    // (The IAA Agent's bonus and time go first; its icon is the cash alone.)
+    let bag = crate::shoprooms::stranger::on_screen().map(|(bonus, left)| (bonus, left | larp_gpu::phonescreen::CASH_ALONE, true)).or_else(|| crate::shopcargo::on_screen(now));
+    // (Often while the sum goes up.)
+    NEXT.store(now + if bag.is_some_and(|b| b.2) { 100 } else { 250 }, Ordering::Relaxed);
+    if bank.is_some() || bag.is_some() {
+        larp_hle::overlay::bankline::set(bank, bag.map(|b| (b.0, b.1)), bag.is_some_and(|b| b.2));
     }
 }
 
@@ -150,6 +171,8 @@ pub(crate) fn take(ticket: u64) -> Option<Outcome> {
     let before = s.balance;
     s.book(amount.into(), what);
     s.earn(amount.into(), what);
+    drop(s);
+    crate::shoprooms::respect::earned(what, amount.into());
     Some(Outcome { ask: Ask::Income(amount), state: Some(5), code: 0, before, after: before + i64::from(amount) })
 }
 

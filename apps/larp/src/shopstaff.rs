@@ -86,13 +86,34 @@ const POSTS: [Post; 17] = [
     // (the owner's picture and word, 2026-12-28; before: one of the San 4 San), smokes there (the
     // owner's picture; his log, 2026-12-28 21:48:20 UTC), the wall at his back:
     // turned to it he was "facing the wrong way".
-    Post { who: "Tyrone", home: super::casita::SITE, groups: &[], model: "cs_raymond|u_m_m_tower_raymond|g_m_m_san4san_00", at: [-2867.2, -3339.35, 6.64, 343.9], when: When::Near, line: None, scen: "stand_smoke" },
+    Post { who: "Raymond", home: super::casita::SITE, groups: &[], model: "cs_raymond|u_m_m_tower_raymond|g_m_m_san4san_00", at: [-2867.2, -3339.35, 6.64, 343.9], when: When::Near, line: None, scen: "stand_smoke" },
 ];
 
 /// Where Tyrone stands.
 pub(super) fn tyrone() -> [f32; 3] {
     let p = POSTS.iter().find(|p| p.home == super::casita::SITE).map_or([0.0; 4], |p| p.at);
     [p[0], p[1], p[2]]
+}
+
+/// The way Tyrone faces, in degrees.
+pub(super) fn tyrone_faces() -> f32 {
+    POSTS.iter().find(|p| p.home == super::casita::SITE).map_or(0.0, |p| p.at[3])
+}
+
+/// Tyrone himself, once he stands there.
+pub(super) fn tyrone_ped() -> Option<[u64; 2]> {
+    let staff = STAFF.try_lock().ok()?;
+    staff.iter().find(|s| POSTS[s.post].home == super::casita::SITE && s.set_up && !s.redo && s.entity != [0; 2]).map(|s| s.entity)
+}
+
+/// He is made again at his place (`false`), or is not ours any more (`true`).
+pub(super) fn tyrone_goes(for_good: bool) {
+    let mut staff = STAFF.lock().unwrap_or_else(|e| e.into_inner());
+    if for_good {
+        staff.retain(|s| POSTS[s.post].home != super::casita::SITE);
+    } else if let Some(s) = staff.iter_mut().find(|s| POSTS[s.post].home == super::casita::SITE) {
+        s.redo = true;
+    }
 }
 
 /// A post near the player is staffed within this distance (flat) and height.
@@ -303,6 +324,11 @@ pub(crate) fn line(pos: [f32; 3]) -> Option<(f32, String, Option<usize>)> {
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+/// Where the one of this post stands, for the prompt on them.
+pub(crate) fn stands(post: usize) -> Option<[f32; 3]> {
+    STAFF.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|s| s.post == post)?.at
+}
+
 /// Whether `e` is one of the staff made now (a private room's people
 /// hiding leaves them: run 743).
 pub(crate) fn is_staff(e: [u64; 2]) -> bool {
@@ -326,7 +352,9 @@ pub(super) fn is_mod_actor(ped: [u64; 2]) -> bool {
         || super::yacht::is_mod_actor(ped)
         || super::grouper::is_mod_actor(ped)
         || super::alley::is_mod_actor(ped)
-        || super::street::is_mod_actor(ped)
+        || super::doormen::is_mod_actor(ped)
+        || super::cooks::is_mod_actor(ped)
+        || super::dealer::is_mod_actor(ped)
         || super::raid::is_mod_actor(ped)
         || super::flight::is_mod_actor(ped)
         || super::gang::is_mod_actor(ped)
@@ -351,6 +379,7 @@ fn wanted(s: &Rooms, pos: [f32; 3]) -> Vec<usize> {
             When::InHome => inside == Some(p.home),
             When::Near => ((p.at[0] - pos[0]).powi(2) + (p.at[1] - pos[1]).powi(2)).sqrt() < NEAR_POST && (p.at[2] - pos[2]).abs() < NEAR_POST_UP,
         })
+        .filter(|(_, p)| p.home != super::casita::SITE || !super::trap::in_hospital())
         .filter(|(_, p)| p.home != super::casita::SITE || super::casita::inside() || super::casita::floored())
         .filter(|(_, p)| p.groups.iter().all(|g| super::has_fixture(p.home, g)))
         .map(|(i, _)| i)

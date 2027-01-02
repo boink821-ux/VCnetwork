@@ -2,7 +2,7 @@ import re,glob
 t=open('crates/modsig/src/table.rs').read()
 have={int(x.replace('_',''),16) for x in re.findall(r'0x([0-9a-fA-F_]+)',t)}
 miss={}
-for f in glob.glob('apps/larp/src/**/*.rs',recursive=True)+glob.glob('apps/phonemod/src/**/*.rs',recursive=True):
+for f in glob.glob('apps/larp/src/**/*.rs',recursive=True)+glob.glob('apps/leonidalaw/src/**/*.rs',recursive=True)+glob.glob('apps/phonemod/src/**/*.rs',recursive=True):
     s=open(f).read(); 
     for i,l in enumerate(s.splitlines(),1):
         if l.strip().startswith('//'): continue

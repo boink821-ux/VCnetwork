@@ -236,6 +236,90 @@ pub(crate) unsafe fn stash_bags(image: usize, inventory: u32) -> Vec<(Item, Vec<
     }
 }
 
+/// The bag on his back, among the children of his bag holder (the one in his
+/// hand hangs there too, in another slot, and the game's own count leaves it
+/// out): that slot.
+const ON_HIS_BACK: u32 = 0x2a0d_e6f6;
+
+/// Goods that are not on his back: the stack, the bag they lie in, and whether the
+/// police have it.
+pub(crate) struct Away {
+    pub(crate) goods: Item,
+    pub(crate) bag: [u32; 4],
+    pub(crate) seized: bool,
+}
+
+/// Whether an item up the chain says that the police hold what is in it: their
+/// containers by the game's own names, or one of their places.
+fn police_has(id: u32) -> bool {
+    use crate::shop::joaat;
+    const HOLD: [u32; 4] = [joaat(b"garage_container_impound"), joaat(b"garage_container_impound_ambient"), joaat(b"property_storage_impound"), joaat(b"container_confiscated_items_impound")];
+    HOLD.contains(&id) || crate::shop::removal::impound(id).is_some()
+}
+
+/// All of `items` that the player has anywhere but on his back: the bag in his
+/// hand, garages and the police's
+/// places included. (When he dies, and at some loads, the game has the police
+/// take his Stash Bag: the owner, 2027-01-01, "my stash bag was impounded".)
+/// Slow, as `stash_bags`.
+///
+/// # Safety
+/// As `carried`.
+pub(crate) unsafe fn away(image: usize, inventory: u32, items: &[u32]) -> Vec<Away> {
+    struct Walk<'a> {
+        image: usize,
+        inventory: u32,
+        holder: Option<[u32; 4]>,
+        items: &'a [u32],
+        seen: usize,
+        out: Vec<(Away, String)>,
+    }
+    unsafe fn walk(w: &mut Walk, guid: [u32; 4], chain: &mut Vec<u32>) {
+        // SAFETY: by contract.
+        for c in unsafe { crate::shop::children(w.image, w.inventory, guid) } {
+            w.seen += 1;
+            if c.slot == ON_HIS_BACK && w.holder == Some(guid) {
+                continue;
+            }
+            if w.items.contains(&c.id) && c.count > 0 {
+                let seized = chain.iter().any(|&id| police_has(id));
+                w.out.push((Away { goods: c, bag: guid, seized }, format!("{chain:08x?}")));
+            } else if chain.len() < 9 && w.seen < 20_000 {
+                chain.push(c.id);
+                // SAFETY: by contract.
+                unsafe { walk(w, c.guid, chain) };
+                chain.pop();
+            }
+        }
+    }
+    // SAFETY: by contract.
+    unsafe {
+        let mut key = [0u32; 16];
+        let mut res = [0u32; 64];
+        let ok = call(image + Addr(0x3e8_a200), &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
+        if ok[0] & 0xff == 0 || res[0] != 0x8000_0000 {
+            return Vec::new();
+        }
+        let began = Instant::now();
+        let mut w = Walk { image, inventory, holder: holder(image, inventory), items, seen: 0, out: Vec::new() };
+        if w.holder.is_none() {
+            return Vec::new();
+        }
+        walk(&mut w, [res[0], res[1], res[2], res[3]], &mut Vec::new());
+        tracing::info!("bag: {} items walked in {} ms; of {items:08x?} not on his back: {:?}", w.seen, began.elapsed().as_millis(), w.out.iter().map(|(a, c)| format!("{} x {:08x}{} in {c}", a.goods.count, a.goods.id, if a.seized { ", the police have it," } else { "" })).collect::<Vec<_>>());
+        w.out.into_iter().map(|x| x.0).collect()
+    }
+}
+
+/// Asks the game to take `n` of what lies away from him. Whether it took it up.
+///
+/// # Safety
+/// As `carried`.
+pub(crate) unsafe fn remove_away(image: usize, inventory: u32, what: &Item, n: i64) -> bool {
+    // SAFETY: by contract.
+    unsafe { call(image + crate::shop::REMOVE_REQUEST, &[u64::from(inventory), crate::shop::remove_struct(what.id, what.guid, n, SOLD) as u64])[0] & 0xffff_ffff != 0 }
+}
+
 /// A Stash Bag of his that is not on him, empty or not (run 527: one left in
 /// a car's trunk at a load; giving him a second one made the game say "Your
 /// stash was lost and can't be recovered"), and his bag holder to put it
@@ -258,6 +342,15 @@ unsafe fn bag_anywhere(image: usize, inventory: u32) -> Option<(Item, [u32; 4])>
             .find(|b| crate::shop::get_item(image, inventory, b.parent).is_none_or(|p| p.id != crate::shopmoney::BAG_HOLDER))?;
         Some((bag, holder.guid))
     }
+}
+
+/// The player's bag holder.
+///
+/// # Safety
+/// As `carried`.
+pub(crate) unsafe fn holder(image: usize, inventory: u32) -> Option<[u32; 4]> {
+    // SAFETY: by contract.
+    unsafe { crate::shop::children(image, inventory, current_character(image, inventory)?) }.into_iter().find(|c| c.id == crate::shopmoney::BAG_HOLDER).map(|c| c.guid)
 }
 
 /// Moves the player's Stash Bag `bag` back into his bag holder `to`. The
@@ -310,7 +403,7 @@ unsafe fn stacks_of(image: usize, inventory: u32, item: u32) -> Vec<Item> {
 unsafe fn on_him(image: usize, inventory: u32, item: u32, carries: i64) -> Option<Item> {
     // SAFETY: by contract.
     unsafe {
-        let mut stacks = stacks_of(image, inventory, item);
+        let stacks = stacks_of(image, inventory, item);
         let me = current_character(image, inventory);
         // The items each lies in, innermost first.
         let chains: Vec<Vec<Item>> = stacks
@@ -325,10 +418,22 @@ unsafe fn on_him(image: usize, inventory: u32, item: u32, carries: i64) -> Optio
                 v
             })
             .collect();
+        // (What the police have is not to be sold: thirteen of theirs beside
+        // the thirteen on his back, and none were, 2027-01-01 02:57.)
+        let (mut chains, all) = (chains, stacks);
+        let mut stacks = Vec::new();
+        let mut kept = Vec::new();
+        for (s, c) in all.into_iter().zip(chains.drain(..)) {
+            if !c.iter().any(|p| police_has(p.id)) {
+                stacks.push(s);
+                kept.push(c);
+            }
+        }
+        let chains = kept;
         let list: Vec<Lies> = stacks
             .iter()
             .zip(&chains)
-            .map(|(s, c)| Lies { count: s.count, parent: s.parent, his: me.is_some_and(|m| c.iter().any(|p| p.guid == m)), worn: c.iter().any(|p| p.id == crate::shopmoney::BAG_HOLDER) && me.is_some_and(|m| c.iter().any(|p| p.guid == m)) })
+            .map(|(s, c)| Lies { count: s.count, parent: s.parent, his: me.is_some_and(|m| c.iter().any(|p| p.guid == m)), worn: c.windows(2).any(|w| w[0].slot == ON_HIS_BACK && w[1].id == crate::shopmoney::BAG_HOLDER) && me.is_some_and(|m| c.iter().any(|p| p.guid == m)) })
             .collect();
         let pick = his_stack(&list, carries);
         let told: Vec<String> = list.iter().zip(&chains).map(|(l, c)| format!("{}{} in {:08x?}", l.count, if l.worn { " worn" } else { "" }, c.iter().map(|p| p.id).collect::<Vec<_>>())).collect();
@@ -391,6 +496,9 @@ fn his_stack(stacks: &[Lies], carries: i64) -> Option<usize> {
     places.sort_unstable();
     places.dedup();
     places.retain(|p| sum(&|s| s.parent == *p) == carries);
+    if places.len() > 1 {
+        places.retain(|p| stacks.iter().any(|s| s.parent == *p && s.his));
+    }
     match places[..] {
         [p] => biggest(&|s| s.parent == p),
         _ => None,
@@ -553,5 +661,9 @@ mod tests {
         assert_eq!(his_stack(&[s(5, trunk, false), s(1, bag, false), s(1, other, false)], 2), None);
         assert_eq!(his_stack(&[s(12, trunk, false)], 0), None);
         assert_eq!(his_stack(&[], 3), None);
+        // 13 on his back, 9 in his hand, 13 and 9 somewhere else.
+        let hand = Lies { his: true, ..s(9, other, false) };
+        assert_eq!(his_stack(&[s(9, trunk, false), s(13, trunk, false), s(13, bag, true), hand], 13), Some(2));
+        assert_eq!(his_stack(&[s(13, trunk, false), Lies { his: true, ..s(13, bag, false) }, hand], 13), Some(1));
     }
 }

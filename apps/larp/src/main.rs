@@ -26,6 +26,7 @@ mod mods;
 mod shop;
 mod shopbag;
 mod shopfence;
+mod shopcargo;
 mod shopclock;
 mod shopbrian;
 mod shopcontacts;
